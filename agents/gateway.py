@@ -3,8 +3,9 @@
 Minimal LLM gateway (decisions D-128, D-138). Every model call made by an agent goes through
 call_structured(), so agents contain no provider code. The gateway:
   * picks the model for a task from the environment (the single FORGE-1/.env),
-  * sends every call to one provider: Vertex AI (Google Cloud, uses the project's credits) or the
-    Google AI Studio API, or OpenRouter (many makers' models, D-218), chosen by LLM_PROVIDER (D-184),
+  * sends every call to one provider, chosen by one line, LLM_PROVIDER (D-184, D-258): Vertex AI (Gemini on
+    Google Cloud credits), the Google AI Studio API, or Claude (the Anthropic API, official SDK); each provider
+    has its own models, so switching never mixes them,
   * asks for structured output that matches a Pydantic schema,
   * retries an invalid output once, sending the parse error back to the model,
   * retries transient provider errors (HTTP 429/5xx, timeouts) with backoff, then tries
@@ -54,14 +55,18 @@ PRICES = {
     "gemini-2.5-pro": (1.25, 10.00),
     "gemini-3.8-flash": (0.75, 3.75),          # introductory price until 2026-12-31
     "gemini-3.1-flash-lite": (0.75, 3.75),     # not listed: priced as Flash so the estimate is never low
-    # OpenRouter (openrouter.ai/api/v1/models, 2026-11-13), D-218
-    "openai/gpt-6-luna": (0.10, 0.50),
-    "xiaomi/mimo-v2.6-pro": (0.435, 0.87),
-    "deepseek/deepseek-v4.1-flash": (0.30, 1.20),
-    "z-ai/glm-5.3-flash": (0.04, 0.078),
-    "deepseek/deepseek-v4-flash-0731": (0.043, 0.30),
+    # Claude, Anthropic API list prices (platform.claude.com pricing, checked 2026-11-27), D-258. Haiku 5.5 is
+    # priced for prompts under 100K tokens; FORGE's are far below.
+    "claude-opus-5-5": (4.00, 20.00),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-fable-5-2": (8.00, 40.00),
 }
-_UNKNOWN_PRICE = PRICES["gemini-2.5-pro"]     # an unlisted model is priced like the dearest one
+# cache read and 5-minute cache write, as a share of the input price (Anthropic prompt-caching docs, 2026-11-27)
+CACHE_READ_SHARE = {"claude-opus-5-5": 0.05, "claude-sonnet-5-5": 0.05, "claude-haiku-5-5": 0.10,
+                    "claude-fable-5-2": 0.025}
+CACHE_WRITE_SHARE = 1.25
+_UNKNOWN_PRICE = max(PRICES.values(), key=lambda p: p[1])     # an unlisted model is priced like the dearest one
 
 
 class ModelCallError(Exception):
@@ -70,6 +75,10 @@ class ModelCallError(Exception):
 
 class InvalidOutputError(ModelCallError):
     """The model returned output that does not match the schema, twice."""
+
+
+class ModelRefusedError(ModelCallError):
+    """Claude declined the request (stop_reason "refusal"); retrying the same model will not change it."""
 
 
 SPENDING_LIMIT = "the run reached its spending limit"
@@ -93,22 +102,44 @@ class CallUsage:
     models: list[str] = field(default_factory=list)
 
 
-def cost_of(model: str, prompt_tokens: int, completion_tokens: int) -> float:
+def cost_of(model: str, prompt_tokens: int, completion_tokens: int, cache_read: int = 0, cache_write: int = 0) -> float:
+    """`prompt_tokens` are uncached input; cache reads and writes are billed at their own shares of the input price."""
     price_in, price_out = PRICES.get(model, _UNKNOWN_PRICE)
-    return (prompt_tokens * price_in + completion_tokens * price_out) / 1_000_000
+    cached = cache_read * CACHE_READ_SHARE.get(model, 1.0) + cache_write * CACHE_WRITE_SHARE
+    return ((prompt_tokens + cached) * price_in + completion_tokens * price_out) / 1_000_000
+
+
+# Claude per task (D-258, from reports/Claude models for FORGE tasks.md): model, effort, output cap (thinking
+# included), thinking off. Each can be overridden in .env: CLAUDE_<TASK>_MODEL, CLAUDE_<TASK>_EFFORT.
+CLAUDE_TASKS = {
+    "clarification": ("claude-sonnet-5-5", "low", 8_000, True),       # short extraction: speed matters most
+    "planning": ("claude-sonnet-5-5", "medium", 16_000, False),
+    "planning_fix": ("claude-sonnet-5-5", "medium", 16_000, False),
+    "frontend_custom": ("claude-sonnet-5-5", "high", 16_000, False),  # the only model-written code
+    "frontend_fix": ("claude-sonnet-5-5", "medium", 16_000, False),
+}
+CLAUDE_FALLBACK_MODEL = "claude-opus-5-5"
+CLAUDE_TIMEOUT_SECONDS = 120          # a high-effort code call can pass Gemini's 60 s
 
 
 def model_for(task: str) -> str:
+    if provider() == "claude":
+        return os.getenv(f"CLAUDE_{task.upper()}_MODEL") or CLAUDE_TASKS.get(task, CLAUDE_TASKS["planning"])[0]
     own = os.getenv(_TASK_MODEL_ENV.get(task, ""), "")
     return own or (model_for(_TASK_FALLBACK[task]) if task in _TASK_FALLBACK else _DEFAULT_MODEL)
 
 
+def effort_for(task: str) -> str:
+    """Claude only: how hard the model thinks (low | medium | high | xhigh | max)."""
+    return os.getenv(f"CLAUDE_{task.upper()}_EFFORT") or CLAUDE_TASKS.get(task, CLAUDE_TASKS["planning"])[1]
+
+
 def provider() -> str:
-    """'vertex', 'studio' or 'openrouter' (D-218). LLM_PROVIDER decides; if it is not set, Vertex AI is used whenever
+    """'vertex', 'studio' or 'claude' (D-258). LLM_PROVIDER decides; if it is not set, Vertex AI is used whenever
     VERTEX_API_KEY exists. Primary and fallback model always use the same provider, so all spending
     lands on one bill (D-184)."""
     chosen = os.getenv("LLM_PROVIDER", "").strip().lower()
-    if chosen in ("vertex", "studio", "openrouter"):
+    if chosen in ("vertex", "studio", "claude"):
         return chosen
     return "vertex" if os.getenv("VERTEX_API_KEY") else "studio"
 
@@ -121,8 +152,7 @@ _SDK_KEY_VARIABLES = ("GOOGLE_API_KEY", "GEMINI_API_KEY")
 _CLIENT_LOCK = threading.Lock()
 
 
-_KEY_VARIABLE = {"vertex": "VERTEX_API_KEY", "studio": "STUDIO_API_KEY", "openrouter": "OPENROUTER_API_KEY"}
-OPENROUTER_URL = "https://openrouter.ai/api/v1"
+_KEY_VARIABLE = {"vertex": "VERTEX_API_KEY", "studio": "STUDIO_API_KEY", "claude": "CLAUDE_API_KEY"}
 
 
 def api_key() -> str:
@@ -139,45 +169,31 @@ def _check_vertex_environment() -> None:
 
 
 def _fallback_model() -> str | None:
+    if provider() == "claude":
+        return os.getenv("CLAUDE_FALLBACK_MODEL") or CLAUDE_FALLBACK_MODEL
     return os.getenv("FALLBACK_MODEL") or None
 
 
 def _is_transient(error: Exception) -> bool:
+    if isinstance(error, ModelRefusedError) or "enforced_spend_limit" in str(error):
+        return False      # a refusal or the account's monthly spend cap: the same call would fail again
     code = getattr(error, "code", None) or getattr(error, "status_code", None)
     if isinstance(code, int) and code in _TRANSIENT_CODES:
         return True
     name = type(error).__name__
-    if "RateLimit" in name or "Timeout" in name or isinstance(error, TimeoutError):
+    if "RateLimit" in name or "Timeout" in name or "Connection" in name or isinstance(error, TimeoutError):
         return True
     text = str(error)
     return any(s in text for s in ("UNAVAILABLE", "RESOURCE_EXHAUSTED", "DEADLINE_EXCEEDED", " 503", " 429"))
 
 
 def _llm(model: str):
-    if provider() == "openrouter":
-        return _openrouter_client(model)
     # Vertex AI with an API key bound to the project ("express mode"): the key carries the project,
     # and project/location would require a service-account login instead of a key.
     with _CLIENT_LOCK:   # the Google SDK sets GOOGLE_API_KEY for a moment while it builds a Vertex client
         if provider() == "vertex":
             _check_vertex_environment()
         return _google_client(model)
-
-
-def _openrouter_client(model: str):
-    """OpenRouter speaks the OpenAI API, so the OpenAI LangChain client is used with OpenRouter's address (D-218).
-    Model ids carry the maker, e.g. "xiaomi/mimo-v2.6-pro"."""
-    from langchain_openai import ChatOpenAI   # imported here: only needed when OpenRouter is the provider
-
-    return ChatOpenAI(
-        model=model,
-        api_key=api_key(),
-        base_url=OPENROUTER_URL,
-        max_tokens=MAX_OUTPUT_TOKENS,
-        temperature=0,          # extraction should be repeatable (D-127)
-        max_retries=0,          # retries are handled here
-        timeout=60,
-    )
 
 
 def _google_client(model: str):
@@ -195,8 +211,10 @@ def _google_client(model: str):
     )
 
 
-def _invoke_once(model: str, schema: type[T] | None, messages: list, usage: CallUsage) -> dict:
+def _invoke_once(model: str, schema: type[T] | None, messages: list, usage: CallUsage, task: str = "planning") -> dict:
     """One call. With a schema: structured output; without (file-output mode): the reply as plain text in "raw"."""
+    if provider() == "claude":
+        return _claude_once(model, schema, messages, usage, task)
     started = time.perf_counter()
     try:
         llm = _llm(model)
@@ -220,6 +238,132 @@ def _invoke_once(model: str, schema: type[T] | None, messages: list, usage: Call
     return result
 
 
+# ---------------------------------------------------------------- Claude (D-258)
+# Strict structured outputs allow at most 24 optional and 16 union-typed fields per request (Anthropic docs,
+# 2026-11-27). Schemas within that get constrained decoding; bigger ones (the planning designs and patches) are
+# sent as a tool's input schema and checked with Pydantic, with the usual corrective retry.
+STRICT_MAX_OPTIONAL, STRICT_MAX_UNIONS = 24, 16
+ANSWER_TOOL = "answer"
+_claude_client = None
+# Schemas the API refused to compile although within the counts: measured 2026-11-27, IntakeOutput took 87 s and then
+# "Schema is too complex" (a 2-minute first call after every restart). Any new one is added at run time as well.
+_too_complex: set[str] = {"IntakeOutput"}
+
+
+def schema_counts(schema: type[BaseModel]) -> tuple[int, int]:
+    """(optional properties, union-typed properties) across the schema, each definition counted once."""
+    js = schema.model_json_schema()
+    defs, seen, counts = js.get("$defs", {}), set(), [0, 0]
+
+    def visit(node):
+        if not isinstance(node, dict):
+            return
+        if "$ref" in node:
+            name = node["$ref"].split("/")[-1]
+            if name not in seen:
+                seen.add(name)
+                visit(defs.get(name, {}))
+            return
+        required = set(node.get("required", []))
+        for key, prop in node.get("properties", {}).items():
+            counts[0] += key not in required
+            counts[1] += "anyOf" in prop or isinstance(prop.get("type"), list)
+            visit(prop)
+        for key in ("items", "anyOf", "allOf"):
+            sub = node.get(key)
+            for part in sub if isinstance(sub, list) else [sub] if sub else []:
+                visit(part)
+        if isinstance(node.get("additionalProperties"), dict):
+            visit(node["additionalProperties"])
+
+    visit(js)
+    return counts[0], counts[1]
+
+
+def fits_strict(schema: type[BaseModel]) -> bool:
+    optional, unions = schema_counts(schema)
+    return optional <= STRICT_MAX_OPTIONAL and unions <= STRICT_MAX_UNIONS and schema.__name__ not in _too_complex
+
+
+def _claude():
+    global _claude_client
+    if _claude_client is None:
+        import anthropic          # imported here: only needed when Claude is the provider
+        _claude_client = anthropic.Anthropic(api_key=api_key(), max_retries=0,   # retries are handled here
+                                             timeout=CLAUDE_TIMEOUT_SECONDS)
+    return _claude_client
+
+
+def _claude_request(model: str, messages: list, task: str) -> dict:
+    """The parts every Claude call shares. No temperature: Claude 5 models refuse it (400)."""
+    system = "\n\n".join(m.content for m in messages if isinstance(m, SystemMessage))
+    turns = [{"role": "user", "content": m.content} for m in messages if not isinstance(m, SystemMessage)]
+    _, _, max_tokens, thinking_off = CLAUDE_TASKS.get(task, CLAUDE_TASKS["planning"])
+    effort = effort_for(task)
+    request = {"model": model, "max_tokens": max_tokens, "system": system, "messages": turns,
+               "output_config": {"effort": effort},
+               "extra_body": {"cache_control": {"type": "ephemeral"}}}   # long prompts reused across a run's calls
+    if thinking_off and effort in ("low", "medium", "high"):
+        if model.startswith("claude-sonnet"):
+            request["thinking"] = {"type": "between_tools"}    # Sonnet 5.5 refuses "disabled"
+        elif model.startswith("claude-haiku"):
+            request["thinking"] = {"type": "disabled"}
+    return request
+
+
+def _count_claude(model: str, reply, usage: CallUsage) -> None:
+    u = reply.usage
+    read, write = u.cache_read_input_tokens or 0, u.cache_creation_input_tokens or 0
+    usage.prompt_tokens += u.input_tokens + read + write
+    usage.completion_tokens += u.output_tokens                 # thinking included: it is billed as output
+    usage.cost_usd += cost_of(model, u.input_tokens, u.output_tokens, read, write)
+
+
+def _claude_once(model: str, schema: type[T] | None, messages: list, usage: CallUsage, task: str) -> dict:
+    import anthropic
+    request = _claude_request(model, messages, task)
+    started = time.perf_counter()
+    try:
+        if schema is None:
+            reply = _claude().messages.create(**request)
+        elif fits_strict(schema):
+            try:
+                reply = _claude().messages.parse(**request, output_format=schema)
+            except anthropic.BadRequestError as error:
+                if "complex" not in str(error).lower():
+                    raise
+                _too_complex.add(schema.__name__)              # e.g. the grammar is too large: use the checked way
+                return _claude_once(model, schema, messages, usage, task)
+        else:
+            request["system"] += f"\n\nAnswer only by calling the {ANSWER_TOOL} tool, with the whole answer."
+            reply = _claude().messages.create(**request, tool_choice={"type": "auto"}, tools=[{
+                "name": ANSWER_TOOL, "description": "Your whole answer, in the required structure.",
+                "input_schema": schema.model_json_schema()}])
+    finally:
+        usage.calls += 1
+        usage.latency_ms += int((time.perf_counter() - started) * 1000)
+        usage.models.append(model)
+    _count_claude(model, reply, usage)
+    if reply.stop_reason == "refusal":
+        category = getattr(getattr(reply, "stop_details", None), "category", None)
+        raise ModelRefusedError(f"Claude declined the request ({category or 'no category'})")
+    cut = reply.stop_reason == "max_tokens"
+    if schema is None:
+        return {"raw": reply, "parsed": "".join(b.text for b in reply.content if b.type == "text")}
+    if cut:
+        return {"raw": reply, "parsed": None, "parsing_error": "the answer was cut off before it ended; answer more briefly"}
+    if hasattr(reply, "parsed_output"):
+        return {"raw": reply, "parsed": reply.parsed_output,
+                "parsing_error": None if reply.parsed_output is not None else "no structured output returned"}
+    called = next((b.input for b in reply.content if b.type == "tool_use" and b.name == ANSWER_TOOL), None)
+    if called is None:
+        return {"raw": reply, "parsed": None, "parsing_error": f"you did not call the {ANSWER_TOOL} tool"}
+    try:
+        return {"raw": reply, "parsed": schema.model_validate(called), "parsing_error": None}
+    except ValueError as error:
+        return {"raw": reply, "parsed": None, "parsing_error": str(error)}
+
+
 def _invoke_with_retries(schema: type[T] | None, messages: list, task: str, usage: CallUsage) -> dict:
     """Primary model: up to 3 attempts while errors are transient. Then the fallback model once."""
     primary = model_for(task)
@@ -229,7 +373,7 @@ def _invoke_with_retries(schema: type[T] | None, messages: list, task: str, usag
         if attempt:
             time.sleep(_BACKOFF_SECONDS[attempt - 1])
         try:
-            return _invoke_once(primary, schema, messages, usage)
+            return _invoke_once(primary, schema, messages, usage, task)
         except Exception as error:  # provider SDKs raise many types; classified by _is_transient
             last_error = error
             if not _is_transient(error):
@@ -238,7 +382,7 @@ def _invoke_with_retries(schema: type[T] | None, messages: list, task: str, usag
     fallback = _fallback_model()
     if fallback and fallback != primary:
         try:
-            return _invoke_once(fallback, schema, messages, usage)
+            return _invoke_once(fallback, schema, messages, usage, task)
         except Exception as error:
             last_error = error
 
@@ -311,6 +455,11 @@ def call_files(task: str, system: str, user: str, budget_usd: float | None = Non
 
 
 RESERVE_PER_CALL_USD = 0.05          # PLACEHOLDER: held back for each call still running (a custom part on Pro ~ $0.04)
+CLAUDE_RESERVE_PER_CALL_USD = 0.15   # a custom part on Sonnet 5.5 at high effort, estimated ~$0.13 (D-258)
+
+
+def reserve_per_call() -> float:
+    return CLAUDE_RESERVE_PER_CALL_USD if provider() == "claude" else RESERVE_PER_CALL_USD
 MAX_PARALLEL_CALLS = 3               # D-228
 
 
@@ -319,13 +468,13 @@ def call_files_parallel(jobs: list[tuple[str, str, str]], budget_usd: float,
     """Several file calls (task, system, user) at once, at most `max_parallel`. The spending cap counts the calls
     still running: each call holds RESERVE_PER_CALL_USD until it ends and then pays its real cost, so parallel
     calls cannot overshoot the budget (D-216, D-228). Results keep the jobs' order; a failed job gives its error."""
-    lock, left = threading.Lock(), [budget_usd]
+    lock, left, reserve = threading.Lock(), [budget_usd], reserve_per_call()
 
     def one(job):
         with lock:
-            if left[0] - RESERVE_PER_CALL_USD < 0:
+            if left[0] - reserve < 0:
                 return BudgetExceededError(SPENDING_LIMIT), CallUsage()
-            left[0] -= RESERVE_PER_CALL_USD
+            left[0] -= reserve
         usage = CallUsage()
         try:
             files, usage = call_files(*job)
@@ -334,7 +483,7 @@ def call_files_parallel(jobs: list[tuple[str, str, str]], budget_usd: float,
             return error, usage
         finally:
             with lock:
-                left[0] += RESERVE_PER_CALL_USD - usage.cost_usd
+                left[0] += reserve - usage.cost_usd
 
     with ThreadPoolExecutor(max_workers=max_parallel) as pool:
         return list(pool.map(one, jobs))

@@ -1,10 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { BuildEvent, FrontendInput } from "@/services/requests";
 
 /** The frontend agent at work (D-240): its progress, what it received from the plan, and the live site. The
  *  preview is FORGE's dev server; it updates itself over its own WebSocket as the agent writes each page. */
-export function BuildPanel({ events, running }: { events: BuildEvent[]; running: boolean }) {
+export function BuildPanel({ events, running, detailsHref }: { events: BuildEvent[]; running: boolean; detailsHref?: string }) {
   const input = events.find((e) => e.input)?.input;
   const url = [...events].reverse().find((e) => e.url)?.url;
   const lines = events.filter((e) => e.message);
@@ -30,6 +31,18 @@ export function BuildPanel({ events, running }: { events: BuildEvent[]; running:
           </div>
         ))}
       </div>
+
+      {detailsHref && !running && lines.some((e) => e.message === "Your site is ready") && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-5 py-4">
+          <p className="text-[15px] text-ink">
+            Your site shows samples. Add your name, logo, phone and photos to make it yours.
+          </p>
+          <Link href={detailsHref}
+                className="rounded-lg bg-ink px-4 py-2 text-[14px] font-medium text-paper hover:bg-ember-strong">
+            Add your business details
+          </Link>
+        </div>
+      )}
 
       {input && <AgentInput input={input} />}
 

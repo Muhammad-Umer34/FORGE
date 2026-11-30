@@ -7,6 +7,7 @@ to the database.
 await_plan_approval does nothing with side effects before interrupt(), because LangGraph re-runs a node from
 its first line when the run resumes.
 """
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -75,6 +76,20 @@ def _build(state: GraphState, p: PlanningState) -> BuildPlan:
                                old.texts if old else None, p.start_direction)
 
 
+def _owner_fields(plan: BuildPlan) -> list:
+    from agents.backend_generator.site_lists import owner_fields   # here: the backend agent imports planning
+    return owner_fields(plan)
+
+
+def fill_samples(text: str, samples: dict) -> str:
+    """Placeholders as the site will show them until the owner gives details: the sample value, else plain words
+    ("{city}" -> "your city"), never the raw "{business_name}" (D-263)."""
+    def one(m: re.Match) -> str:
+        value = samples.get(m.group(1))
+        return value if isinstance(value, str) and value else "your " + m.group(1).replace("_", " ")
+    return re.sub(r"\{([a-z0-9_]+)\}", one, text or "")
+
+
 def plan_view(plan: BuildPlan, p: PlanningState, limits) -> dict:
     """The short plan summary the user approves (plan v2 step 8)."""
     cat = load_catalogue()
@@ -89,19 +104,20 @@ def plan_view(plan: BuildPlan, p: PlanningState, limits) -> dict:
         "pages": [{"title": pg.title, "route": pg.route, "in_menu": pg.in_menu,
                    "sections": [names[s] for s in pg.section_ids]} for pg in plan.pages],
         "site_wide": [names[c.section_id] for c in plan.components if c.page == "all"],
-        "hero_headline": hero.text if hero else "",
-        "hero_alternatives": hero.alternatives if hero else [],
+        "hero_headline": fill_samples(hero.text, plan.sample_content or {}) if hero else "",
+        "hero_alternatives": [fill_samples(a, plan.sample_content or {}) for a in hero.alternatives] if hero else [],
         "custom_parts": [{"name": s.name, "purpose": s.purpose} for s in plan.custom_specs],
         "stored": [{"title": v.title, "columns": v.columns, "statuses": v.statuses} for v in plan.dashboard_views],
         "data": data_edits.view(plan.data_entities),                # "What your site will keep" (D-244)
         "data_edits_left": max(limits.max_data_edits - len(p.data_edits), 0),
         "can_undo_data_edit": bool(p.data_edits),
         "data_types": list(data_edits.SIMPLE_TYPES),
-        "details_needed": [f.label for f in plan.content_schema],
+        "details_needed": [f.label for f in _owner_fields(plan)],
         "not_built": [n.model_dump() for n in plan.not_built],
         "assumptions": [a.text for a in plan.assumptions],
         "changes_left": max(limits.max_plan_edits - p.edits_used, 0),
         "notice": p.notice,
+        "refused_change": p.refused_change,
     }
 
 
@@ -216,12 +232,44 @@ def check_plan(state: GraphState) -> dict:
     return update
 
 
+# Why a change was refused, in the owner's words, by the number of the first check it broke (D-263).
+_REFUSAL_REASONS = {
+    "1": "two pages would share an address, or a page could not be reached from the menu",
+    "2": "the site needs exactly one menu and one footer",
+    "3": "a feature you asked for earlier would lose its place on the site",
+    "4": "it needs a part FORGE cannot build", "5": "it needs a part FORGE cannot build",
+    "6": "some text or links on the site would be missing", "7": "the new wording broke the text rules",
+    "8": "a form would no longer be connected to where its answers are saved",
+    "9": "a form would send details that nothing keeps",
+    "11": "a form would collect personal details without a consent tick box",
+    "12": "the site would go over FORGE's size limits, or it needs a login or payments, which FORGE cannot build",
+    "13": "one of the site's checks would have nothing to test",
+    "17": "a page would lose its search title",
+}
+_DATA_CHECKS = {"24", "25", "27", "28", "29", "30"}
+_DATA_HINT = ("the saved data would break its own rules. To change what your site keeps, use "
+              "\"What your site will keep\" below: add, remove or make fields optional there")
+
+
+def refusal_reason(issues: list[str]) -> str:
+    """The plain reason for the first broken check; a text-only failure has no issues."""
+    if not issues:
+        return "the new wording could not be written within the text rules"
+    check = issues[0].split(":", 1)[0].strip()
+    return _DATA_HINT if check in _DATA_CHECKS else _REFUSAL_REASONS.get(check, "it would break the plan's checks")
+
+
 def _undo_change(p: PlanningState) -> dict:
-    """The user's change broke the plan or its text: back to the plan they saw, with a notice (KI-12)."""
+    """The user's change broke the plan or its text: back to the plan they saw, with the reason, their text kept to
+    edit, and the change not counted (KI-12, D-263)."""
     before = p.before_change
     p.site_design, p.data_design = before["site_design"], before["data_design"]
+    if "data_base" in before:            # the owner's field edits replay on the plan they see again (H1, D-264)
+        p.data_base, p.data_edits = before["data_base"], before["data_edits"]
+    p.notice = f"That change was not made: {refusal_reason(p.issues)}. Your plan is unchanged."
+    p.refused_change = before.get("change")
+    p.edits_used = max(p.edits_used - 1, 0)
     p.before_change, p.status, p.issues = None, "awaiting_approval", []
-    p.notice = "That change could not be made without breaking the plan, so the plan is unchanged."
     return {"planning": p, "plan": BuildPlan.model_validate(before["plan"])}
 
 
@@ -248,6 +296,10 @@ def _redesign(state: GraphState, p: PlanningState, node: str, user: str) -> dict
         out, usage = _call(state, p, "planning_fix", PlanPatch, prompts.FIX_SYSTEM, user)
     except InvalidOutputError as error:
         return {"planning": _fail(p, node, str(error))}
+    if node == "apply_change":                           # asked-for fields go in as the owner's own edits (D-269)
+        room = state["run_config"].limits.max_data_edits - len(p.data_edits)
+        p.data_edits += [{"op": "add_field", "entity": f.entity, "label": f.label.strip()[:60], "type": f.type,
+                          "options": f.options, "required": f.required} for f in out.add_fields[:max(room, 0)]]
     site, data = assemble.apply_patch(p.site_design, p.data_design, out)     # only the named items change (D-220)
     p.site_design = site.model_dump(mode="json")
     p.data_design = data.model_dump(mode="json") if data else None
@@ -368,7 +420,7 @@ def await_plan_approval(state: GraphState) -> dict:
                     response_schema=PlanDecision)
     decision = PlanDecision.model_validate(raw if isinstance(raw, dict) else raw.model_dump())
     p = _p(state)
-    p.notice = None
+    p.notice = p.refused_change = None
     if decision.decision == "data_edit":
         return apply_data_edit(state, p, decision.edit)
     if decision.decision == "approve":
@@ -392,8 +444,11 @@ def apply_change(state: GraphState) -> dict:
     p.edits_used += 1
     change, p.pending_change = p.pending_change, None
     p.before_change = {"site_design": p.site_design, "data_design": p.data_design,
-                       "plan": state["plan"].model_dump(mode="json"), "change": change}
-    return _redesign(state, p, "apply_change", prompts.fix_user(_design(p), [], change))
+                       "plan": state["plan"].model_dump(mode="json"), "change": change,
+                       "data_base": p.data_base, "data_edits": list(p.data_edits)}
+    tables = [{"name": e.name, "label": e.label, "fields": [f.label or f.name for f in e.fields]}
+              for e in state["plan"].data_entities]
+    return _redesign(state, p, "apply_change", prompts.fix_user(_design(p), [], change, tables))
 
 
 # ---------------------------------------------------------------- step 10

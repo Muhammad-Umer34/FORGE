@@ -40,8 +40,9 @@ def site():
                                    (user,)).fetchone()[0])
     entities, _ = dp.expand([{"pattern": "appointments", "names": {"staff": "stylists"}}])
     made = provision.provision(entities, _url(), project)
-    provision.register(_url(), project, made, "req_owner")
-    yield {"user": user, "project": project, "storage": Storage(project, made["schema"], made["role"], made["contract"])}
+    key = provision.register(_url(), project, made, "req_owner")
+    yield {"user": user, "project": project, "key": key,
+           "storage": Storage(project, made["schema"], made["role"], made["contract"])}
     provision.drop(_url(), project)
     with psycopg.connect(_url(), autocommit=True) as conn:
         conn.execute("DELETE FROM users WHERE id = %s", (user,))
@@ -66,6 +67,8 @@ def test_the_summary_lists_what_the_site_keeps(site):
     appt = summary["appointments"]
     assert appt["rows"] == 4 and appt["new_today"] == 1 and appt["moves"]["New"] == ["Confirmed", "Cancelled"]
     assert any(c["name"] == "phone" and c["personal"] for c in appt["columns"])
+    status = next(c for c in appt["columns"] if c["name"] == "status")
+    assert status["default"] == "New"                       # a new row starts from it (H5, D-267)
     rows = site_data.owner_rows(s, "appointments")
     assert rows["rows"][0]["client_name"] == "Sara" and rows["rows"][0]["phone"] == "0300 1111111"   # owner sees it
     assert set(rows["names"]["staff_id"].values()) >= {"Sample name 1"}
@@ -137,3 +140,40 @@ def test_sample_rows_in_use_stay_and_the_rest_go(site):
     assert result["removed"] > 0 and result["kept"] == 2                  # its sample service and stylist
     rows = site_data.owner_rows(s, "appointments")["rows"]
     assert [r["client_name"] for r in rows] == ["Sara"]
+
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+
+
+def test_item_photos_reach_only_this_sites_pages(site):                  # H3, D-268 (Round 4)
+    from backend.routes.site_data import router as site_router
+
+    async def scenario():
+        engine = new_engine()
+        app = FastAPI()
+        app.include_router(router)
+        app.include_router(site_router)
+        app.dependency_overrides[get_session] = session_dependency(engine)
+        app.dependency_overrides[get_verified_user_id] = lambda: site["user"]
+        base = f"/api/projects/{site['project']}/data"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            bad = await client.post(f"{base}/photo-uploads", files={"file": ("a.svg", b"<svg/>", "image/svg+xml")})
+            up = (await client.post(f"{base}/photo-uploads", files={"file": ("cake.png", PNG, "image/png")})).json()
+            added = await client.post(f"{base}/services", json={"name": "Cake", "duration": 30, "photo": up["url"]})
+            photo = up["url"].rsplit("/", 1)[1]
+            read = await client.get(f"/api/site-data/photos/{photo}", headers={"X-Forge-Site-Key": site["key"]})
+            no_key = await client.get(f"/api/site-data/photos/{photo}")
+        with psycopg.connect(_url(), autocommit=True) as conn:       # a business-details upload is not an item photo
+            logo = conn.execute("INSERT INTO site_assets (project_id, key, filename, mime, bytes, sha256) VALUES "
+                                "(%s, 'logo', 'l.png', 'image/png', %s, 'x') RETURNING id", (site["project"], PNG)).fetchone()[0]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            other = await client.get(f"/api/site-data/photos/{logo}", headers={"X-Forge-Site-Key": site["key"]})
+        await engine.dispose()
+        return bad, up, added, read, no_key, other
+
+    bad, up, added, read, no_key, other = asyncio.run(scenario())
+    assert bad.status_code == 422 and up["url"].startswith("/api/photos/")
+    assert added.status_code == 200, added.text
+    assert read.status_code == 200 and read.content == PNG and read.headers["content-type"] == "image/png"
+    assert no_key.status_code == 401 and other.status_code == 404

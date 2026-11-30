@@ -165,9 +165,9 @@ def backend_stage(plan, brief_id: str) -> dict:
                             "RETURNING id", (f"deval-{uuid.uuid4().hex[:8]}@example.com",)).fetchone()[0]
         project = str(conn.execute("INSERT INTO projects (owner_id, name) VALUES (%s, %s) RETURNING id",
                                    (user, f"deval {brief_id}")).fetchone()[0])
-    site_data.use_pool(None)
+    # one pool for the whole evaluation: stages run 3 at once, and resetting it here pulled it from under another
+    # stage ("relation does not exist", Claude D4)
     site_data.pool(url)
-    routes._hits.clear()
     try:
         made = provision.provision(plan.data_entities, url, project)
         key = provision.register(url, project, made, f"deval_{brief_id}")
@@ -213,8 +213,6 @@ def backend_stage(plan, brief_id: str) -> dict:
         provision.drop(url, project)
         with psycopg.connect(url, autocommit=True) as conn:
             conn.execute("DELETE FROM users WHERE id = %s", (user,))
-        site_data.pool().close()
-        site_data.use_pool(None)
     out["passed"] = sum(c["ok"] for c in out["checks"])
     out["ok"] = not out["error"] and out["forms"] > 0 and out["passed"] == len(out["checks"])
     return out

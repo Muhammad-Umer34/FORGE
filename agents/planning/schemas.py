@@ -212,6 +212,20 @@ class PageOrder(BaseModel):
     feature_ids: list[str]
 
 
+FieldKind = Literal["Short text", "Long text", "Number", "Price", "Date", "Time", "Date and time", "Email", "Phone",
+                    "Web link", "Yes / No", "Choice from a list"]
+
+
+class FieldRequest(BaseModel):
+    """A field the owner asked for in plain words ("add cake flavour and size"). Code applies it exactly like
+    "+ Add a field" on the plan screen, with the same checks (D-269)."""
+    entity: str = Field(description="The name of a record type from SITE DATA, e.g. the one visitors' orders go to.")
+    label: str = Field(description="The field's label in the owner's words, e.g. 'Cake flavour'.")
+    type: FieldKind
+    options: list[str] = Field(default_factory=list, description="Only for 'Choice from a list': 2 to 20 answers.")
+    required: bool = False
+
+
 class PlanPatch(BaseModel):
     """A fix round or a user change: only what changes (D-220). Code merges it into the current design; everything
     not named here stays exactly as it is. Items are matched by their id and replaced whole."""
@@ -229,6 +243,8 @@ class PlanPatch(BaseModel):
     remove_entities: list[str] = Field(default_factory=list)
     routes: list[ApiRoute] = Field(default_factory=list)              # added or changed, by route_id
     remove_route_ids: list[str] = Field(default_factory=list)
+    # a user's change: fields visitors fill in or the owner keeps, applied by code (D-269); never for fix rounds
+    add_fields: list[FieldRequest] = Field(default_factory=list)
     form_rules: list[FormRule] = Field(default_factory=list)          # added or changed, by section_id
     dashboard_views: list[DashboardView] = Field(default_factory=list)   # added or changed, by entity
 

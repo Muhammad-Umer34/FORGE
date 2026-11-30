@@ -117,6 +117,14 @@ export async function apiEvents(path: string, onData: (data: Record<string, unkn
   }
 }
 
+/** A signed-in file from the backend as a Blob (the owner's uploaded pictures, D-259): an <img> cannot send the token. */
+export async function apiBlob(path: string): Promise<Blob> {
+  let response = await send(path, {}, true);
+  if (response.status === 401 && (await refreshSession())) response = await send(path, {}, true);
+  if (!response.ok) throw await readError(response);
+  return response.blob();
+}
+
 /** A call to the backend. Signed-in calls retry once after renewing an expired access token. */
 export async function apiFetch<T>(path: string, init: RequestInit = {}, { auth = true } = {}): Promise<T> {
   let response = await send(path, init, auth);

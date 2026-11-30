@@ -34,3 +34,16 @@ export async function forge(path: string, init: { method: "GET" | "POST"; body?:
     return { status: 502, body: { ok: false, message: "We couldn't reach our booking system. Please try again." } }
   }
 }
+
+/** A file from FORGE (an item photo, D-268), passed through as it came; null when FORGE cannot be reached. */
+export async function forgeFile(path: string): Promise<Response | null> {
+  const link = connected()
+  if (!link) return null
+  try {
+    return await fetch(`${link.url}/api/site-data/${path}`, {
+      headers: { "X-Forge-Site-Key": link.key }, cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+  } catch {
+    return null
+  }
+}

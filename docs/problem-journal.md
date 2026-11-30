@@ -29,6 +29,29 @@ Each entry:
 
 ---
 
+## 38. Every site showed sample content (the business details form)
+**Symptom** Sites were built with "Your Salon", stock photos, "Sample service name 1" and a dummy phone number. The
+plan already listed the details each site needs, but `agents/content_merge/` was an empty stub.
+
+**Steps**
+1. **Plan** (`reports/FORGE business details plan.md`, approved 2026-11-28): a form from the site's own list;
+   values stored apart from the agents; code puts them into the pages.
+2. **Day 1:** tables, checks, API. Found the body-size guard would have cut every picture upload at 64 KB (it gave
+   the image limit only to paths ending `/image`); fixed with a test.
+3. **Day 2, the injection.** The compiler already looks every value up by content key, so the owner's values only
+   had to win over the samples. Three spots ignored values entirely: images (always stock photos), list prices
+   (always made up) and the navbar logo (always left out). Each now prefers the owner's value.
+   - First test: the apply step failed the environment check (I12): sites built before the Integration Agent have
+     no `.env.example`. The injector now supplies FORGE's own fixed file.
+   - The rebuild must keep the stock photos the owner didn't replace; they are chosen from the business type and
+     request id, so the Frontend Agent now saves the business type in `forge/build.json`.
+4. **Result:** a salon site with the owner's name, logo and services passes the integration checks and the
+   production build; applying calls no model (a test makes the model gateway fail).
+
+**Status** In progress: days 1-2 of 4. Next: the studio page.
+
+---
+
 ## 37. The studio under an examiner's hands
 **Symptom** Round 3 of examiner testing (`docs/examiner-testing.md`): the studio held up (limits, empty input,
 double clicks, refresh, signing out mid-build), but a second tab showed a developer's message and got stuck; a

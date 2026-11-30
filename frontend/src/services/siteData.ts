@@ -15,6 +15,8 @@ export interface DataColumn {
   max: number | null;
   max_length: number | null;
   visitor: boolean;
+  /** The database default as text ("true", "New"), used to start a new row (H5, D-267). */
+  default?: string | null;
 }
 
 export interface DataTableSummary {
@@ -58,6 +60,13 @@ export function addRow(projectId: string, table: string, values: Record<string, 
 
 export function deleteRow(projectId: string, table: string, id: string): Promise<void> {
   return apiFetch(`${base(projectId)}/${encodeURIComponent(table)}/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** A photo for one of the owner's items (D-268); the row keeps the returned url, which the site serves. */
+export function uploadPhoto(projectId: string, file: File): Promise<{ id: string; url: string }> {
+  const body = new FormData();
+  body.append("file", file);
+  return apiFetch(`${base(projectId)}/photo-uploads`, { method: "POST", body });
 }
 
 export function clearSamples(projectId: string): Promise<{ removed: number; kept: number }> {

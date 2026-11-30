@@ -80,6 +80,18 @@ def free_text_allowed(c: ClarificationState, limits: Limits) -> bool:
     return c.calls_used < limits.call_hard_cap - 1
 
 
+NOT_A_BUSINESS = "not-a-business"
+
+
+def business_gap(c: ClarificationState, limits: Limits) -> Gap | None:
+    """D-261: the purpose is known but not the kind of business ("show my work and take bookings"). Asked once, right
+    after the purpose, so the later questions fit the business. Needs a typed answer, so only while a call is free."""
+    if (c.business_type or c.is_business is False or get_slot(c, "purpose").status != "answered"
+            or times_asked(c, "business_type") or not free_text_allowed(c, limits)):
+        return None
+    return Gap("G", "business_type", "what kind of business it is")
+
+
 def build_question(gap: Gap, c: ClarificationState, cat: Catalogue, limits: Limits) -> Question:
     """Template wording, options from the catalogue (D-105, D-125)."""
     number = len(c.questions) + 1
@@ -91,6 +103,11 @@ def build_question(gap: Gap, c: ClarificationState, cat: Catalogue, limits: Limi
         return Question(**common, text=switch["question"], allow_you_decide=True,
                         options=[QuestionOption(option_id=o["value"], label=o["label"],
                                                 recommended=bool(o.get("recommended"))) for o in switch["options"]])
+
+    if gap.kind == "G":
+        return Question(**common, text="What kind of business is it? For example: bakery, hair salon, event decorators.",
+                        options=[QuestionOption(option_id=NOT_A_BUSINESS, label="It's not a business")],
+                        allow_other_text=True)
 
     if gap.kind == "A":
         return Question(**common, text="What is this website for?",
@@ -150,6 +167,9 @@ def select_next(c: ClarificationState, cat: Catalogue, limits: Limits) -> tuple[
     Data questions (kind F) come last and only while questions are left; they never block the draft.
     """
     gaps = open_gaps(c, cat, limits)
+    if (not gaps or gaps[0].key != "purpose") and c.questions_used < limits.max_questions \
+            and (business := business_gap(c, limits)):
+        return "ask", build_question(business, c, cat, limits)
     if not gaps:
         gap = data_gap(c, limits) if c.questions_used < limits.max_questions else None
         return ("ask", build_question(gap, c, cat, limits)) if gap else ("draft", None)
@@ -171,6 +191,8 @@ def validate_answer(q: Question, answer: UserAnswer) -> str | None:
             return "option_ids must be chosen from the question's options"
         if not q.multi_select and len(answer.option_ids) != 1:
             return "this question takes exactly one option"
+        if NO_VISITOR_ACTION in answer.option_ids and len(answer.option_ids) > 1:
+            return '"Just show information" cannot be chosen with other options'
         if q.max_selections and len(answer.option_ids) > q.max_selections:
             return f"choose at most {q.max_selections} options"
     elif answer.kind == "you_decide" and not q.allow_you_decide:
@@ -217,6 +239,9 @@ def apply_option_answer(c: ClarificationState, q: Question, option_ids: list[str
                 reason=f'FORGE can\'t build "{item.text}". {reason}',
                 alternatives=[cap.alternative_text] if cap and cap.alternative_text else [],
             )
+
+    elif q.kind == "G":                                  # the only option: not a business (typed answers: nodes)
+        c.is_business = False
 
     elif q.kind == "F":                                  # "<recipe>.<switch>" -> the owner's answer, locked (D-244)
         c.data_choices[q.slot.removeprefix("data:")] = option_ids[0]

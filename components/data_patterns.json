@@ -111,7 +111,8 @@
            {"name": "name", "type": "text", "label": "Service name", "max_length": 120},
            {"name": "duration", "type": "duration", "label": "Length", "min": 5, "max": 720, "default": "30"},
            {"name": "price", "type": "money", "label": "Price", "required": false, "min": 0},
-           {"name": "description", "type": "long_text", "label": "Description", "required": false, "max_length": 1000}
+           {"name": "description", "type": "long_text", "label": "Description", "required": false, "max_length": 1000},
+           {"name": "photo", "type": "image", "label": "Photo", "required": false, "max_length": 300}
          ]},
         {"name": "staff", "label": "Staff", "role": "catalogue", "purpose": "People clients can book with", "when": {"choose_staff": "yes"},
          "fields": [
@@ -346,7 +347,8 @@
            {"name": "price", "type": "money", "label": "Price", "required": false, "min": 0},
            {"name": "description", "type": "long_text", "label": "Description", "required": false, "max_length": 1000},
            {"name": "options", "type": "text", "label": "Options (for example Small, Medium, Large)", "required": false, "max_length": 300, "when": {"item_options": "yes"}},
-           {"name": "available", "type": "boolean", "label": "Available", "default": "true"}
+           {"name": "available", "type": "boolean", "label": "Available", "default": "true"},
+           {"name": "photo", "type": "image", "label": "Photo", "required": false, "max_length": 300}
          ]},
         {"name": "orders", "label": "Orders", "role": "submission", "purpose": "Orders customers send",
          "fields": [

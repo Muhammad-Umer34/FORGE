@@ -118,12 +118,14 @@ def _message(request_id: str, status_: str, message: str) -> RequestEnvelope:
     return RequestEnvelope(request_id=request_id, status=status_, data=data)
 
 
-async def _run(app, request_id: str, graph_input) -> RequestEnvelope:
-    """Run the graph until it waits for the user or ends. Callers hold `one_step_at_a_time`."""
+async def _run(app, request_id: str, graph_input, durability: str = "sync") -> RequestEnvelope:
+    """Run the graph until it waits for the user or ends. Callers hold `one_step_at_a_time`. `durability` "exit"
+    saves once, when the run pauses: for a question answer, whose few quick steps would otherwise cost about 40 round
+    trips to the database (12 s); a crash then only asks the same question again (D-262)."""
     graph = app.state.forge_graph
     events = progress.setdefault(request_id, [])
     try:   # "sync": each step is saved before the next one starts, so a crash loses at most the current step
-        async for event in graph.astream(graph_input, tracing.run_config(request_id, ("studio",)), durability="sync",
+        async for event in graph.astream(graph_input, tracing.run_config(request_id, ("studio",)), durability=durability,
                                          stream_mode="custom"):
             events.append(event)                     # progress lines from the build step (D-233)
             del events[:-_MAX_EVENTS]
@@ -346,7 +348,8 @@ async def answer_question(body: UserAnswer, http: Request, request_id: str = Dep
             error = slots.validate_answer(question, body)
             if error:
                 raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
-            return await _record(http.app, session, await _run(http.app, request_id, Command(resume=body.model_dump())))
+            return await _record(http.app, session, await _run(http.app, request_id, Command(resume=body.model_dump()),
+                                                               durability="exit"))
     except service.RunInProgress:
         raise HTTPException(status.HTTP_409_CONFLICT, _STILL_WORKING)
 
@@ -454,7 +457,8 @@ async def read_image_colours(http: Request, request_id: str = Depends(_owned_req
 
 
 @router.post("/{request_id}/preview")
-async def start_preview(project_id: str, request_id: str = Depends(_owned_request)):
+async def start_preview(project_id: str, request_id: str = Depends(_owned_request),
+                        session: AsyncSession = Depends(get_session)):
     """The live preview of a built site, started again from its saved files (D-240): after a page reload or a server
     restart the preview is gone (it lives in memory), but every file is in the file store. A site with storage gets a
     fresh preview key, so its forms save again (D-247)."""
@@ -471,6 +475,8 @@ async def start_preview(project_id: str, request_id: str = Depends(_owned_reques
     files = {path: content for path, content in saved.items() if not path.startswith("forge/")}
     if "app/page.tsx" not in files:
         raise HTTPException(status.HTTP_409_CONFLICT, "This site has not been built yet.")
+    from backend.routes.business_details import site_images
+    files.update(await site_images(session, uuid.UUID(project_id)))     # the owner's pictures (D-260)
     if settings.FORGE_DATABASE:
         from agents.database_generator import provision
         key = await run_in_threadpool(provision.new_preview_key, settings.SUPABASE_DB_URL, project_id)

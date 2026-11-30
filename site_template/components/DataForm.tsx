@@ -182,7 +182,16 @@ export function DataForm({ spec, className }: DataFormProps) {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const texts = spec.texts ?? {}
-  const itemList = useList(spec.items?.fields.find((f) => f.kind === "reference")?.list?.table)
+  const itemRef = spec.items?.fields.find((f) => f.kind === "reference")
+  const itemList = useList(itemRef?.list?.table)
+
+  // Arrived from a menu's "Order" button (?item=<name>): that item is chosen in the first row (H2, D-265).
+  useEffect(() => {
+    if (!itemRef || !itemList.length) return
+    const wanted = new URLSearchParams(window.location.search).get("item")?.trim().toLowerCase()
+    const row = wanted && itemList.find((r) => String(r[itemRef.list?.label ?? "name"] ?? "").trim().toLowerCase() === wanted)
+    if (row) setItems((all) => all.length && !all[0][itemRef.name] ? [{ ...all[0], [itemRef.name]: row.id }, ...all.slice(1)] : all)
+  }, [itemList, itemRef])
 
   useEffect(() => { if (message) status.current?.focus() }, [message])
 

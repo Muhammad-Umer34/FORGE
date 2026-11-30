@@ -442,7 +442,7 @@ def owner_summary(storage: Storage, conn=None) -> list[dict]:
                                    f"FROM {ident(storage.schema)}.{ident(t['name'])}", [today]).fetchone()
             out.append({"name": t["name"], "label": t.get("label") or t["name"], "role": t["role"], "rows": total,
                         "new_today": new, "moves": _status_moves(t),
-                        "columns": [{k: col.get(k) for k in ("name", "label", "type", "options", "required", "personal",
+                        "columns": [{k: col.get(k) for k in ("name", "label", "type", "options", "required", "personal", "default",
                                                              "reference", "min", "max", "max_length", "visitor")}
                                     for col in t["columns"] if not (col["type"] == "reference" and col.get("multiple"))]})
     return out

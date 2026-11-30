@@ -27,7 +27,7 @@ export interface QuestionData {
   number: number;
   max_questions: number;
   reask: boolean; // the last answer did not answer this question
-  kind: "A" | "B" | "C" | "D" | "E" | "F";
+  kind: "A" | "B" | "C" | "D" | "E" | "F" | "G";
   slot: string;
   text: string;
   options: QuestionOption[];
@@ -142,6 +142,8 @@ export interface PlanData {
   assumptions: string[];
   changes_left: number;
   notice: string | null; // e.g. a change that could not be made
+  /** The change that was undone, put back in the change box to edit (D-263). */
+  refused_change?: string | null;
   /** "What your site will keep" (D-244), written by code in the owner's words. */
   data?: DataTable[];
   data_edits_left?: number;

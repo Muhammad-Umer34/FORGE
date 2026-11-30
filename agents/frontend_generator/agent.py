@@ -9,6 +9,7 @@ progress event to the studio (message, and `input`, `url` or `file` where it has
 6. save every file (code-made and model-written marked apart).
 Model-written code only enters a site through the gate: with the gate off (tests, quick runs) custom parts keep their
 fallback section and no model is called."""
+import json
 from typing import Callable
 
 from agents import preview
@@ -99,6 +100,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
 
     store = active_store()
     refs = store.put(request_id, {"forge/plan.json": plan.model_dump_json(indent=2),
+                                  "forge/build.json": json.dumps({"business_type": business_type}),   # D-259
                                   **{p: c for p, c in files.items() if p not in model_paths}}, "code")
     if model_paths:
         refs += store.put(request_id, {p: files[p] for p in sorted(model_paths)}, "model")

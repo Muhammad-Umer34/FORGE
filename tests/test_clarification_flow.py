@@ -248,10 +248,14 @@ def test_review_never_flags_what_the_user_delegated(graph, monkeypatch):     # D
                                    purpose_known=False, is_business=True),
         # The model wrongly reports the delegated order form and the default product grid as invented.
         BriefReview: BriefReview(invented_feature_ids=["order-request", "product-grid"]),
+        AnswerInterpretation: AnswerInterpretation(understood=True, business_type="gift shop"),
     }))
     result, config = start(graph, "a website for my shop")
     q = pending(result)
     result = graph.invoke(Command(resume={"question_id": q["question_id"], "kind": "option", "option_ids": ["catalog"]}), config)
+    q = pending(result)
+    assert q["kind"] == "G"                 # D-261: the purpose did not say what the business is
+    result = graph.invoke(Command(resume={"question_id": q["question_id"], "kind": "other", "text": "gift shop"}), config)
     result, _ = data_questions(graph, result, config)
     q = pending(result)
     assert q["kind"] == "B"
@@ -390,3 +394,52 @@ def test_the_model_can_refuse_what_the_code_guard_misses(graph, monkeypatch):   
     result, _ = start(graph, "a lottery site where people pay to claim a prize they already won")
     assert result["clarification"].reply.kind == "prohibited"
     assert "trick people out of their money" in result["clarification"].reply.message
+
+
+def clarification_now(graph, config):
+    """The clarification state inside the paused sub-graph (the parent copy updates only when it ends)."""
+    snap = graph.get_state(config, subgraphs=True)
+    return next((t.state.values["clarification"] for t in snap.tasks if t.state), snap.values["clarification"])
+
+
+def test_the_business_is_asked_before_the_other_questions(graph, monkeypatch):     # D-261
+    monkeypatch.setattr(nodes, "call_structured", fake_model({
+        IntakeOutput: IntakeOutput(message_kind="website_request", detected_language="en", romanized=False,
+                                   purpose_known=True, is_business=True, goal="Show my work and take bookings"),
+        AnswerInterpretation: AnswerInterpretation(understood=True, business_type="event decorators"),
+    }))
+    result, config = start(graph, "show my work and tell people about my business and take bookings")
+    q = pending(result)
+    assert q["kind"] == "G" and q["number"] == 1 and q["allow_other_text"]
+    result = graph.invoke(Command(resume={"question_id": q["question_id"], "kind": "other",
+                                          "text": "we decorate weddings and events"}), config)
+    q = pending(result)
+    assert not q or q.get("kind") != "G"    # asked once
+    assert clarification_now(graph, config).business_type == "event decorators"
+
+
+def test_not_a_business_is_not_asked_again(graph, monkeypatch):     # D-261
+    monkeypatch.setattr(nodes, "call_structured", fake_model({
+        IntakeOutput: IntakeOutput(message_kind="website_request", detected_language="en", romanized=False,
+                                   purpose_known=True, is_business=True, goal="Show my photos"),
+    }))
+    result, config = start(graph, "a website to show my photos")
+    q = pending(result)
+    assert q["kind"] == "G"
+    result = graph.invoke(Command(resume={"question_id": q["question_id"], "kind": "option",
+                                          "option_ids": ["not-a-business"]}), config)
+    assert clarification_now(graph, config).is_business is False
+    q = pending(result)
+    assert not q or q.get("kind") != "G"
+
+
+def test_just_show_information_stands_alone():
+    from agents.clarification.schemas import UserAnswer
+    from agents.clarification.slots import validate_answer
+    from agents.state import Question, QuestionOption
+    q = Question(question_id="q2", number=2, kind="B", slot="visitor_actions", text="How?", multi_select=True,
+                 options=[QuestionOption(option_id=o, label=o) for o in ("booking", "contact-form", "none")])
+    both = UserAnswer(question_id="q2", kind="option", option_ids=["booking", "none"])
+    assert validate_answer(q, both) == '"Just show information" cannot be chosen with other options'
+    assert validate_answer(q, both.model_copy(update={"option_ids": ["none"]})) is None
+    assert validate_answer(q, both.model_copy(update={"option_ids": ["booking", "contact-form"]})) is None

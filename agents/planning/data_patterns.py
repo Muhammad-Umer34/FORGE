@@ -278,6 +278,24 @@ def hold_details(plan, details: list[str]) -> set[str]:
         added.add(f"{target.name}.{name}")
     return added
 
+def hold_areas(plan, areas: list[str]) -> set[str]:
+    """D-269: the owner delivers only to named places, so the form that takes a delivery address also asks for the
+    area, as a choice of exactly those places; the database refuses any other (Round 4, H6). Required when the address
+    is. Returns the field added, as "<entity>.area"."""
+    if not areas:
+        return set()
+    posted = {r.entity for r in plan.api_routes if r.method == "POST"}
+    target = next((e for e in plan.data_entities if e.role == "submission" and e.name in posted
+                   and any(f.name == "address" for f in e.fields)), None)
+    if target is None or any(f.name == "area" for f in target.fields):
+        return set()
+    address = next(f for f in target.fields if f.name == "address")
+    at = target.fields.index(address) + 1
+    target.fields.insert(at, DataField(name="area", type="choice", options=list(areas), label="Delivery area",
+                                       required=address.required, locked=True))
+    return {f"{target.name}.area"}
+
+
 # ---------------------------------------------------------------- plain-English rule sentences
 def _field(e: DataEntity | None, name: str) -> DataField | None:
     return next((x for x in e.fields if x.name == name), None) if e else None

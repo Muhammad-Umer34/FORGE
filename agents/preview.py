@@ -59,12 +59,16 @@ class Preview:
         public = sharing().get("preview_url")
         return public if public and self.port == sharing().get("preview_port") else self.local_url
 
-    def write(self, files: dict[str, str]) -> None:
-        """Write files into the running site; the dev server picks them up and updates the open page."""
+    def write(self, files: dict[str, str | bytes]) -> None:
+        """Write files into the running site; the dev server picks them up and updates the open page. Bytes are
+        written as they are (the owner's images, D-259)."""
         for rel, content in files.items():
             target = bw._safe_path(self.folder, rel)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+            if isinstance(content, bytes):
+                target.write_bytes(content)
+            else:
+                target.write_text(content, encoding="utf-8")
 
 
 def _free_port() -> int:

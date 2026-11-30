@@ -57,7 +57,7 @@ Retr = Context Retrieval.
 | KI-39 | Each answer and each data edit on the plan screen takes about 10 s, although the edit itself is code only: the run is saved to Supabase on every step | Studio | Low | Open: measure where the time goes |
 | KI-40 | A preview key lives only in memory: a backend restart (or its automatic reload in development) stops every preview and its key; reopening the project makes a new one | Backend | Low | Open: fine for previews; published sites use their own key (FYP-2) |
 | KI-41 | Site keys are cached for 60 s and rate limits are counted in memory, per server process | Backend | Low | Open: move to a shared store if FORGE runs on several servers |
-| KI-42 | A new connection to Supabase took about 7 s from this machine (2026-11-24); requests that open one are slow | Backend | Medium | Open: measure again; keep connections warm |
+| KI-42 | A new connection to Supabase took about 7 s from this machine (2026-11-24); one round trip ~0.3 s (2026-11-29), so each saved step is slow | Backend | Medium | Mitigated (D-262): an answer 12.5 s → 2.3 s; still open for the build steps |
 | KI-43 | Plan check 30 matches a visitor detail by its exact words, so a field with other words ("number of people" against "Guests") does not count; fix rounds did not add a field, and 4 of 12 data evaluation requests stopped there (D2) | Planning | High | Fixed (D-251): code adds the field; D3 12 of 12 planned |
 
 ## Scope limits

@@ -28,9 +28,13 @@ export function QuestionCard({ question, busy, error, onAnswer }: QuestionCardPr
       setSelected([id]);
       return;
     }
-    setSelected((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : prev.length >= limit ? prev : [...prev, id],
-    );
+    setSelected((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      // "Just show information" (none) stands alone: choosing it clears the rest, and the rest clear it.
+      if (id === "none") return ["none"];
+      const rest = prev.filter((x) => x !== "none");
+      return rest.length >= limit ? rest : [...rest, id];
+    });
   };
 
   const canContinue = writing ? text.trim().length > 0 : selected.length > 0;

@@ -57,6 +57,20 @@ def _name(component_id: str) -> str:
     return load_needs()[component_id]["file"].removesuffix(".tsx")
 
 
+COUNTRY_CODE = "92"          # shortcut: FORGE serves Pakistani businesses; a country field when it serves more
+
+
+def whatsapp_number(value: str) -> str:
+    """WhatsApp links need the international number, digits only: "0300 1234567" -> "923001234567" (H4, D-266).
+    A number already given with "+" or the country code is kept."""
+    digits = re.sub(r"\D", "", value or "")
+    if digits.startswith("00"):
+        return digits[2:]
+    if digits.startswith("0"):
+        return COUNTRY_CODE + digits[1:]
+    return digits
+
+
 def _suffix(section_id: str) -> str:
     return section_id.split(".", 1)[1] if "." in section_id else section_id
 
@@ -88,16 +102,43 @@ def _setting(need: dict, value: Any) -> Any:
     return value
 
 
+def owner_schedule(rows: list[dict]) -> list[dict]:
+    """The owner's opening hours (Monday first, D-259) as the DaySchedule[] the hours component reads."""
+    given = {r["day"]: r for r in rows if isinstance(r, dict)}
+
+    def ampm(t: str) -> str:
+        h, m = (int(x) for x in t.split(":"))
+        return f"{(h - 1) % 12 + 1}:{m:02d} {'AM' if h < 12 else 'PM'}"
+    out = []
+    for i, day in enumerate(DAYS):
+        r = given.get(day)
+        if not r or r.get("closed"):
+            out.append({"day": day, "dayIndex": i, "isClosed": True})
+        else:
+            out.append({"day": day, "dayIndex": i, "isClosed": False, "openTime": r["opens"], "closeTime": r["closes"],
+                        "displayHours": f"{ampm(r['opens'])} - {ampm(r['closes'])}"})
+    return out
+
+
 class Site:
     """Everything one compile needs, worked out once from the plan."""
 
-    def __init__(self, plan: BuildPlan, business_type: str | None, seed: str, written: dict | None = None):
+    def __init__(self, plan: BuildPlan, business_type: str | None, seed: str, written: dict | None = None,
+                 details: dict | None = None):
         self.plan = plan
+        # the owner's business details (D-259), images already turned into /uploads/ paths; never seen by a model
+        self.owner = {k: v for k, v in (details or {}).items() if v not in (None, "", [], {})}
         self.written = written or {}              # section id -> {"module", "export_name"} of a model-written part
         self.modules: dict[str, str] = {}         # export name -> import path, for parts outside components/
         from agents.backend_generator.agent import form_specs
+        from agents.backend_generator.site_lists import site_lists
         self.forms = form_specs(plan)             # section id -> its DataForm spec (D-248)
-        self.sample = plan.sample_content or {}
+        self.lists = site_lists(plan)             # section id -> the Site data table its list shows (D-268)
+        self.sample = {**(plan.sample_content or {}), **self.owner}
+        from agents.content_merge.form_handler import filled
+        from agents.backend_generator.site_lists import owner_fields
+        done, total = filled(owner_fields(plan), self.owner)      # lists kept in Site data are not asked for
+        self.samples_left = not (self.owner and done == total)      # the banner stays until every required detail
         self.business = self.sample.get("business_name") or f"Your {(business_type or 'business').title()}"
         self.texts = {(t.section_id, t.prop): t.text for t in plan.texts if t.text}
         self.specs = {s.spec_id: s for s in plan.custom_specs}
@@ -107,7 +148,7 @@ class Site:
         self.light, self.dark = tokens.get("light") or {}, tokens.get("dark") or {}
         self.photos = Dealer(design.family_of(business_type), seed, self.light.get("primary", "#9a3412"))
         self.menu = sorted((p for p in plan.pages if p.in_menu and "[" not in p.route), key=lambda p: p.menu_order)
-        self.target = next((p.route for key in ("booking", "contact") for p in plan.pages
+        self.target = next((p.route for key in ("booking", "order", "contact") for p in plan.pages
                             if key in p.page_id and "[" not in p.route), None)
 
     # ------------------------------------------------------------ texts and placeholders
@@ -148,7 +189,9 @@ class Site:
     def picture(self, field: str) -> str:
         return self.photos.person() if field in PERSON_FIELDS else self.photos.photo()
 
-    def item(self, fields: list[dict], given: dict, key: str, n: int) -> dict:
+    def item(self, fields: list[dict], given: dict, key: str, n: int, owned: bool = False) -> dict:
+        """One list item. `owned`: the row is the owner's; their values win, and optional fields they left out stay
+        out instead of getting samples."""
         out: dict[str, Any] = {}
         for i, f in enumerate(fields):
             name, ftype, value = f["name"], f.get("type", "string"), given.get(f["name"])
@@ -157,12 +200,16 @@ class Site:
             if ftype.startswith("{"):
                 # The Needs List flattens a nested object: the fields after it are its own (actionLink: label, href).
                 nested = given.get(name)
-                out[name] = self.item(fields[i + 1:], nested if isinstance(nested, dict) else {}, key, n)
+                out[name] = self.item(fields[i + 1:], nested if isinstance(nested, dict) else {}, key, n, owned)
                 break
             if f.get("role") == "link" or name in ("href", "ctaHref", "link"):
                 out[name] = self.target or "/"
             elif name == "id":
                 out[name] = f"{key.replace('_', '-')}-{n}"
+            elif owned and value not in (None, ""):
+                out[name] = value
+            elif owned and not f.get("required", True):
+                continue
             elif name in IMAGE_FIELDS or name in PERSON_FIELDS or f.get("kind") == "image":
                 out[name] = self.picture(name)
             elif ftype == "boolean":
@@ -195,10 +242,10 @@ class Site:
         return FIELD_SAMPLES.get(field, f"Sample {field.replace('_', ' ').lower()} {n}")
 
     def items(self, need: dict, key: str) -> list[dict]:
-        given = self.sample.get(key)
+        given, owned = self.sample.get(key), key in self.owner
         rows = given if isinstance(given, list) and given else [{}] * LIST_LENGTH
-        return [self.item(need.get("item_fields") or [], r if isinstance(r, dict) else {}, key, n)
-                for n, r in enumerate(rows[:6], 1)]
+        return [self.item(need.get("item_fields") or [], r if isinstance(r, dict) else {}, key, n, owned)
+                for n, r in enumerate(rows if owned else rows[:6], 1)]
 
     def structured(self, ntype: str, name: str, key: str) -> Any:
         """Inputs whose type has no item fields in the Needs List: shapes read from the component files."""
@@ -208,8 +255,10 @@ class Site:
         if ntype == "BlogPostAuthor":
             return {"name": "Sample Author", "title": "Writer", "avatarUrl": self.photos.person()}
         if ntype in ("SocialLinks", "SocialHandlesMap"):
-            return dict(SOCIAL)
+            return dict(self.owner.get(key) or SOCIAL)
         if ntype == "DaySchedule[]":
+            if isinstance(self.owner.get(key), list):
+                return owner_schedule(self.owner[key])
             return [{"day": d, "dayIndex": i, "isClosed": i == 0, **({} if i == 0 else
                      {"openTime": "09:00", "closeTime": "18:00", "displayHours": "9:00 AM - 6:00 PM"})}
                     for i, d in enumerate(DAYS)]
@@ -233,6 +282,8 @@ class Site:
 
     def content(self, need: dict, key: str) -> Any:
         ntype, name = need.get("type", "string"), need["name"]
+        if (need["kind"] == "image" or name in IMAGE_FIELDS) and isinstance(self.owner.get(key), str):
+            return self.owner[key]                       # the owner's picture, already a /uploads/ path
         if need["kind"] == "image" or name in IMAGE_FIELDS:
             return self.structured(ntype, name, key) if ntype == "SliderImageData" else self.photos.photo()
         if need.get("item_fields"):
@@ -277,7 +328,8 @@ class Site:
         keys = {need["name"]: key for need, key in section_keys(section, self.specs)}
         for need in needs_of(section, self.specs):
             name, kind = need["name"], need["kind"]
-            if name in LEFT_OUT or (kind == "code" and name != "copyright"):
+            owner_logo = name == "logoUrl" and isinstance(self.owner.get(keys.get(name, name)), str)   # D-260
+            if (name in LEFT_OUT and not owner_logo) or (kind == "code" and name != "copyright"):
                 continue
             if kind == "copy":
                 value = self.text(section.section_id, name)
@@ -301,6 +353,8 @@ class Site:
                 value = f"© 2026 {self.business}. All rights reserved."
             else:
                 value = self.content(need, keys.get(name, name))
+                if keys.get(name, name) == "whatsapp" and isinstance(value, str):
+                    value = whatsapp_number(value)
             if value is not None:
                 out[name] = value
         if section.component_id == "footer":
@@ -331,7 +385,20 @@ class Site:
             name, props = self.fallback(section)
         else:
             name, props = _name(section.component_id), self.props(section)
+        if section.section_id in self.lists and not part:
+            return name, self._listed(section, name, props)
         return name, f"<{name} {{...{_js(props)}}} />"
+
+    def _listed(self, section: PlannedComponent, name: str, props: dict) -> str:
+        """A section whose list is the owner's Site data table, read when the page opens; its samples stay for
+        when FORGE cannot be reached (D-268). `rows_<table>` is read once at the top of the page."""
+        from agents.backend_generator.site_lists import column_map, list_input
+        table, columns = self.lists[section.section_id], column_map(self.plan, section.section_id)
+        rows, listed = f"rows_{table}", list_input(self.plan, section.section_id)
+        extra = f" {listed}={{asItems({rows}, {_js(columns)}, {_js(props.pop(listed, []))})}}"
+        if "category" in columns and "categories" in props:
+            extra += f" categories={{asCategories({rows}, {_js(columns['category'][0])}, {_js(props.pop('categories'))})}}"
+        return f"<{name} {{...{_js(props)}}}{extra} />"
 
 
 # ---------------------------------------------------------------- files
@@ -354,6 +421,13 @@ def _page(site: Site, page) -> str:
     head = 'import type { Metadata } from "next"\n' + _imports([n for _, n, _ in rendered], site.modules)
     meta = f"export const metadata: Metadata = {_js({'title': {'absolute': title}, 'description': description})}"
     body = "\n".join(_wrap(sid, jsx) for sid, _, jsx in rendered)
+    reads = sorted(set(re.findall(r"=\{asItems\(rows_(\w+)", body)))
+    if reads and not dynamic:                     # the owner's lists, read on every visit (D-268)
+        head += '\nimport { asCategories, asItems, siteRows } from "@/lib/site-lists"'
+        meta += '\n\nexport const dynamic = "force-dynamic"'
+        loads = "".join(f'  const rows_{t} = await siteRows("{t}")\n' for t in reads)
+        return (f"{head}\n\n{meta}\n\nexport default async function Page() {{\n{loads}  return (\n    <>\n{body}\n"
+                f"    </>\n  )\n}}\n")
     if dynamic:
         param = re.search(r"\[(\w+)\]", page.route).group(1)
         return (f"{head}\n\n{meta}\n\nexport function generateStaticParams() {{\n  return [1, 2, 3].map((n) => "
@@ -378,6 +452,9 @@ def _layout(site: Site) -> str:
     families = sorted({fonts.get("heading") or DEFAULT_FONT, fonts.get("body") or DEFAULT_FONT})
     font_url = "https://fonts.googleapis.com/css2?" + "&".join(
         f"family={f.replace(' ', '+')}:wght@400;500;600;700" for f in families) + "&display=swap"
+    banner = ('        <p role="note" className="bg-muted px-4 py-1.5 text-center text-xs text-muted-foreground">\n'
+              "          Sample content: your own details, photos and prices replace it before the site goes live.\n"
+              "        </p>\n") if site.samples_left else ""        # gone once the owner's details are all in (D-260)
     home_title = site.text(f"home.{fixed.SEO[0]}", "title") or site.business
     meta = {"title": {"default": home_title, "template": f"%s · {site.business}"},
             "description": site.text(f"home.{fixed.SEO[0]}", "description") or ""}
@@ -402,10 +479,7 @@ export default function RootLayout({{ children }}: Readonly<{{ children: React.R
         <link rel="stylesheet" href="{font_url}" />
       </head>
       <body className="min-h-screen antialiased" {attrs}>
-        <p role="note" className="bg-muted px-4 py-1.5 text-center text-xs text-muted-foreground">
-          Sample content: your own details, photos and prices replace it before the site goes live.
-        </p>
-{chr(10).join(indent(jsx) for _, jsx in rendered_top)}
+{banner}{chr(10).join(indent(jsx) for _, jsx in rendered_top)}
         <main>{{children}}</main>
 {chr(10).join(indent(jsx) for _, jsx in rendered_rest)}
       </body>
@@ -451,12 +525,12 @@ ROBOTS = ('import type { MetadataRoute } from "next"\n\nconst base = process.env
 
 
 def compile_site(plan: BuildPlan, business_type: str | None = None, seed: str = "",
-                 written: dict | None = None) -> dict[str, str]:
+                 written: dict | None = None, details: dict | None = None) -> dict[str, str]:
     """The site's own files, by path. Overlaid on site_template/ and the catalogue by the build worker. `written`
     = the model-written parts that passed the gate (section id -> {"module", "export_name"}); their own files are
     added by the caller."""
     from agents.build_worker import TEMPLATE
-    site = Site(plan, business_type, seed or business_type or "site", written)
+    site = Site(plan, business_type, seed or business_type or "site", written, details)
     files = {_page_path(p.route): _page(site, p) for p in plan.pages}
     files["app/layout.tsx"] = _layout(site)
     files["app/globals.css"] = _globals(site, (TEMPLATE / "app" / "globals.css").read_text(encoding="utf-8"))
@@ -466,7 +540,7 @@ def compile_site(plan: BuildPlan, business_type: str | None = None, seed: str = 
     if site.forms:                                       # what each form may send, checked by the site's routes (D-248)
         from agents.backend_generator.agent import schemas_ts
         files["lib/schemas.ts"] = schemas_ts(site.forms)
-    files["content/site.json"] = _js({"business_name": site.business, "sample_content": True,
+    files["content/site.json"] = _js({"business_name": site.business, "sample_content": site.samples_left,
                                       "menu": site.nav_links(), "direction_preset": plan.direction_preset}) + "\n"
     return dict(sorted(files.items()))
 

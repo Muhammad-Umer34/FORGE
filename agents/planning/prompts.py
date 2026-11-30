@@ -99,7 +99,9 @@ page_id, sections by page_id and feature_id, custom specs by spec_id, entities b
 rules by section_id, dashboard views by entity), so give every field of it. Use the remove lists to delete items,
 section_order to reorder a page, and footer_links only to replace the whole footer list.
 If a change request from the user is given instead, patch only what that change needs, keep every feature and
-acceptance test possible, and change nothing else.
+acceptance test possible, and change nothing else. When the user asks for new things to fill in or keep (a form
+field such as "cake flavour", "size", "message on the cake"), put each in add_fields on the record type from SITE
+DATA that holds it, and never change entities, recipes or extra_fields for it.
 {_RULES_SHARED}"""
 
 TEXT_SYSTEM = """You are the copywriter of FORGE. Write every piece of text on this small-business website, in
@@ -156,9 +158,10 @@ def data_user(brief: dict, sections: list[dict], recipes: list[dict], others: li
             f"Other recipes you may use:\n{_dump(others)}")
 
 
-def fix_user(design: dict, problems: list[str], change: str | None = None) -> str:
+def fix_user(design: dict, problems: list[str], change: str | None = None, site_data: list[dict] | None = None) -> str:
     asked = f"Change requested by the user:\n{change}" if change else "Problems found:\n- " + "\n- ".join(problems)
-    return f"Current design:\n{_dump(design)}\n\n{asked}"
+    tables = f"\n\nSITE DATA (record types the site keeps):\n{_dump(site_data)}" if site_data else ""
+    return f"Current design:\n{_dump(design)}{tables}\n\n{asked}"
 
 
 def text_user(context: dict, slots: list[dict], placeholders: list[str]) -> str:

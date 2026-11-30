@@ -6,6 +6,184 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-11-30 · Round 4 fixes, day 3: delivery areas and typed field changes (H6, D-269)
+
+**What**
+- `service_areas` from the intake and from a summary change; shown in the summary; `data_patterns.hold_areas` adds
+  the required "Delivery area" choice next to the delivery address.
+- `PlanPatch.add_fields` (`FieldRequest`): a typed plan change adds fields as owner edits; the change prompt lists
+  the site's record types.
+- The brief review sees owner answers, delivery areas and visitor details.
+
+**Checked** New tests: areas become a required choice; a typed change adds fields like the plan screen. Live, a new
+"Ayesha Cakes Retest" with the round 4 request: summary "Delivers only to: DHA, Gulberg" with no "may not have
+covered"; plan "Delivery area: DHA, Gulberg · required"; the typed change "customer should also tell cake flavour,
+size in pounds and message on cake" added the three fields; build and all integration checks passed (47/47 links);
+the order form asks the area (DHA/Gulberg) and the three fields; a forged "Bahria Town" order got 422 "Please check
+'Delivery area'".
+
+**Open** H18 (new): the notice rule showed "at least 1 day ahead (your answer)" although the owner wrote 2 days, and
+a locked rule cannot be changed on the plan screen. The delivery question still recommends "Both" after "I only
+deliver". H7-H17 remain (second pass).
+
+---
+
+## 2026-11-30 · Round 4 fixes, day 2: one list of items (H3, D-268)
+
+**What**
+- `agents/backend_generator/site_lists.py`: which list sections show a Site data table (`site_lists`), the column
+  map, and the details the owner is asked for (`owner_fields`).
+- Compiler: those sections read the rows when the page opens (`site_template/lib/site-lists.ts`), with the samples
+  when FORGE cannot be reached; the category filter comes from the rows.
+- Business details form, required count, sample banner and the plan's "details needed" use `owner_fields`.
+- Item photos: a Photo column on items, services and rentals; upload in Site data
+  (`POST /api/projects/{id}/data/photo-uploads`), served to the site only with its key
+  (`GET /api/site-data/photos/{id}`, site route `app/api/photos/[id]`).
+
+**Checked** New tests: the price list reads Site data (`test_frontend_compiler.py`), item photos reach only their
+own site (`test_owner_data.py`); details tests updated (services now live in Site data). Type check of generated
+sites passed. On Ayesha's Cakes after "Update my site": the form asks 8 required details instead of 10 (no menu or
+order-form lists); the menu showed "Chocolate Fudge Cake, Rs. 3,500" from Site data with "Birthday" in the filter;
+its "Order" opened the order form with that cake chosen.
+
+**Open** Photos checked by test only: Ayesha's table was built before the Photo column (new builds have it). A
+photo stays when its row is removed. After "Save" in Site data the table still shows the old row until a reload
+(part of H13). Day 3: delivery areas (H6).
+
+---
+
+## 2026-11-30 · Round 4 fixes, day 1: H1, H2, H4, H5 (D-264 – D-267)
+
+**What**
+- Examiner testing round 4 (a home baker from start to end) written up: 17 gaps, H1-H17.
+- H1: a refused plan change restores the field-edit base too.
+- H2: "Order your cake" goes to the order page; the menu's "Order" opens it with the item chosen
+  (`MenuCatalogGrid.orderHref`, `DataForm` reads `?item=`); `component_needs.json` rebuilt.
+- H4: WhatsApp numbers in international form (`whatsapp_number`).
+- H5: new Site data rows start from the column defaults ("Available" ticked).
+
+**Checked** New tests in `test_data_edits.py` (H1), `test_frontend_compiler.py` (H2, H4) and `test_owner_data.py`
+(H5); studio type check and lint clean. On Ayesha's Cakes after "Update my site": WhatsApp `wa.me/923001234567`,
+"Order your cake" → /order, a menu "Order" opened `/order?item=...`, `?item=Sample name 1` chose that item, and
+"Add" in Site data started with "Available" ticked. H1 checked by test only.
+
+**Open** Day 2 (H3: one list of items, the menu reads Site data) and day 3 (H6: delivery areas). Until H3 the menu's
+sample names do not match the order form's items, so the preselect only works for names in Site data.
+
+---
+
+## 2026-11-29 · Studio fixes, day 2: plan screen and refused changes (D-263)
+
+**What**
+- Plan screen: headline, then four summary tiles, then each part folded under a one-line summary.
+- `fill_samples`: the headline and its alternatives show sample values, never raw placeholders.
+- `refusal_reason`: a refused change says which rule it broke in plain words; data rules point to "What your site
+  will keep"; the typed change returns to the box (`refused_change`) and the change is not counted.
+
+**Checked** `test_planning.py` 83 passed (undo test now checks the reason, kept text and change count; new tests for
+reasons and placeholders), `test_data_edits.py` passed, studio type check and lint clean.
+
+Browser check on Umar's saved plan: tiles, folded parts and opening "Pages and sections" work; the headline of a plan
+saved before this change reads "your business name" (the studio cleans old placeholders too).
+
+**Open** That saved plan still shows its old refusal notice (stored with the plan). "Items in an order" counts as a
+separate thing visitors send. (Fixed the same day: at a narrow window the header links overlapped the logo; the header now wraps them onto a second line.)
+
+---
+
+## 2026-11-29 · Studio fixes, day 1: business question and faster answers (D-261, D-262)
+
+**What**
+- A new question "What kind of business is it?" (kind G) right after the purpose when the business is not known
+  yet; a typed answer gives the label, "It's not a business" marks the site personal. Asked once.
+- "Just show information" stands alone: the server refuses it with other options; the question card clears the
+  others when it is picked.
+- Answers save the run once, when it pauses (durability "exit"); pooled Supabase connections are tested only
+  after 30 s idle; a running request reads as "working" before its saved question.
+
+**Checked** `test_clarification_flow.py` 22 passed (3 new), `test_slots.py` 13 passed, full suite passed, studio
+type check clean. Umar's run replayed with the real model: Q1 purpose, Q2 "What kind of business is it?", Q3
+visitor actions, then the summary. One option answer on Supabase: 12.5 s before, 2.3 s now (plus ~0.4 s to read the
+state).
+
+**Open** Day 2: the plan page (summary first, folded sections, `{business_name}` filled) and the refused-change
+message. The answer still waits ~2-3 s on Supabase (one round trip ~0.3 s).
+
+---
+
+## 2026-11-28 · Business details form, day 2: "Update my site" (D-260)
+
+**What**
+- Migration 0010 applied to Supabase (with Umar's OK).
+- `compile_site(..., details=)`: the owner's values are looked up by the same content keys as the samples and
+  win where given; owner list rows keep only what the owner filled in; owner images (as `/uploads/` paths)
+  replace stock photos; the navbar shows the logo (its `logoUrl` was always left out before); opening hours
+  become the week the hours component reads; the sample banner goes when every required detail is in.
+- `agents/content_merge/injector.py`: image files, ids turned into paths, model-written parts kept, the preview
+  updated, pages saved, integration checks, production build when the gate is on.
+- `POST /api/projects/{id}/details/apply`, one at a time per project, answering with each step.
+- The preview and the build worker accept binary files; the Frontend Agent saves `forge/build.json` (business
+  type) so the rebuild keeps the same stock photos.
+
+**Checked** `tests/test_content_apply.py` 6 passed (values replace samples, unchanged without details, upload
+paths, hours, no model call, the API end to end). A salon site with the real name, logo and services passed the
+type check and production build (57 s).
+
+**Open** Day 3: the studio page and a live check on Glow Salon.
+
+---
+
+## 2026-11-28 · Business details form, day 1: storage, checks and API (D-259)
+
+**Why** Every site was built with sample content; the owner's real name, logo, phone, links, photos and lists had
+nowhere to go (`agents/content_merge/` was an empty stub). Plan: `reports/FORGE business details plan.md`.
+
+**What**
+- Migration 0010: `business_details` (values per project) and `site_assets` (the owner's images), both deleted
+  with the project. Kept apart from the agents' state; never sent to a model.
+- `agents/content_merge/form_handler.py`: the form from the site's own `content_schema` (grouped: business,
+  online, photos, lists, more), with widgets for social links and a week of opening hours; checks per type
+  (phone, email, https-only links, social links on their own network, opening before closing, lengths, list
+  items, image ids) and the D-255 code guard on the owner's text.
+- `backend/routes/business_details.py`: load, save (all or part), upload, view and delete images. Owner only;
+  the form follows the latest built plan; images told by their first bytes (PNG, JPEG, WebP; never SVG), 2.5 MB,
+  20 per site.
+- The body-size guard now gives the new image route the image limit (it would have cut uploads at 64 KB).
+
+**Checked** `tests/test_content_form.py` and `tests/test_business_details_api.py` 21 passed; limits test added.
+
+**Open** Day 2: put the details into the pages (compile with details, images in `public/uploads`). Migration 0010
+on Supabase needs Umar's OK.
+
+---
+
+## 2026-11-27 · Claude as a second provider, day 1 (D-258)
+
+**Why** The OpenRouter key stopped working, a Claude key was added, and research
+(`reports/Claude models for FORGE tasks.md`) chose Sonnet 5.5 as the default with effort set per task.
+
+**What**
+- One `.env` line picks the provider: `LLM_PROVIDER=claude` or `vertex`. Each provider has its own models, so
+  switching never mixes them.
+- Claude through the official `anthropic` SDK. Strict structured output for schemas within Claude's limits (the
+  clarification schemas, `SiteTexts`), and a checked tool path for the three planning schemas that exceed them.
+- Per-task model, effort, output cap and thinking, all overridable in `.env`. No temperature (Claude 5 refuses it).
+- Refusals are not retried; the monthly spend cap is never retried; a cut-off answer gets the corrective retry.
+- Prompt caching; Claude prices in the cost table; a larger budget reserve for parallel custom parts.
+- OpenRouter removed (provider, prices, `langchain-openai`).
+
+**Checked**
+- `tests/test_gateway.py` 30 passed (8 new Claude tests with a fake client).
+- One real salon request on Claude planned: 7/7 rule tests, 3/3 owner answers, backend 3/3, **$0.037 and 122 s**
+  (Gemini: about $0.03 and 50 s).
+- Full suite 779 passed. One request API test failed only while the live Claude run shared the test database;
+  alone it passes (9/9).
+
+**Open** Day 2: probe, data and integration evaluations on Claude; the 122 s planning time; switch-back check;
+studio build.
+
+---
+
 ## 2026-11-26 · Examiner testing, round 3: the studio UI (D-257)
 
 **What** Round 3 by hand in the studio: 12 checks passed, 8 weaknesses (2 medium). Fixes: a stale answer is a 409
@@ -13,7 +191,7 @@ with a plain message and the studio shows the current question; "couldn't reach 
 request box while a request loads; the API refuses a blank request; the "Site data" intro only with storage; long
 waits show the time and the usual duration; "Start over" clears the old build.
 
-**Checked** Every fix in the studio (signed in); `tests/test_project_requests.py` 10 passed; studio type check and
+**Checked** Every fix in the studio (signed in); `tests/test_project_requests.py` 9 passed; studio type check and
 lint clean.
 
 ---

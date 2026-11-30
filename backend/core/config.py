@@ -13,11 +13,12 @@ class Settings:
     PROJECT_NAME: str = "FORGE-1 AI Website Builder Backend"
     VERSION: str = "1.0.0"
 
-    # Model provider (D-184): Vertex AI (Google Cloud credits) when VERTEX_API_KEY is set, else AI Studio.
-    # The choice itself lives in agents/gateway.py; these are read here only to check the setup at start.
+    # Model provider (D-184, D-258): LLM_PROVIDER=claude | vertex | studio; without it, Vertex AI when VERTEX_API_KEY
+    # is set, else AI Studio. The choice itself lives in agents/gateway.py; read here only to check the setup.
+    LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "").strip().lower()
     STUDIO_API_KEY: str = os.getenv("STUDIO_API_KEY", "")   # not GEMINI_API_KEY: see agents/gateway.py
     VERTEX_API_KEY: str = os.getenv("VERTEX_API_KEY", "")
-    OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")   # LLM_PROVIDER=openrouter (D-218)
+    CLAUDE_API_KEY: str = os.getenv("CLAUDE_API_KEY", "")   # LLM_PROVIDER=claude (D-258)
     CLARIFICATION_MODEL: str = os.getenv("CLARIFICATION_MODEL", "gemini-3.8-flash")
     FALLBACK_MODEL: str = os.getenv("FALLBACK_MODEL", "gemini-3.1-flash-lite")
     # Frontend agent (D-240): the live preview and the build gate after a plan is approved. Off unless set "on",
@@ -93,6 +94,8 @@ class Settings:
 
 settings = Settings()
 
-if not (settings.VERTEX_API_KEY or settings.STUDIO_API_KEY or settings.OPENROUTER_API_KEY):
-    raise ValueError("No model key: set VERTEX_API_KEY (Vertex AI), STUDIO_API_KEY (AI Studio) or OPENROUTER_API_KEY "
-                     "(OpenRouter) in FORGE-1/.env.")
+if settings.LLM_PROVIDER == "claude" and not settings.CLAUDE_API_KEY:
+    raise ValueError("LLM_PROVIDER=claude needs CLAUDE_API_KEY in FORGE-1/.env.")
+if not (settings.VERTEX_API_KEY or settings.STUDIO_API_KEY or settings.CLAUDE_API_KEY):
+    raise ValueError("No model key: set VERTEX_API_KEY (Vertex AI), STUDIO_API_KEY (AI Studio) or CLAUDE_API_KEY "
+                     "(Claude) in FORGE-1/.env.")

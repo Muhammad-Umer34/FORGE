@@ -6,7 +6,8 @@ from agents import gateway
 
 @pytest.fixture
 def env(monkeypatch):
-    for name in ("LLM_PROVIDER", "VERTEX_API_KEY", "STUDIO_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENROUTER_API_KEY"):
+    for name in ("LLM_PROVIDER", "VERTEX_API_KEY", "STUDIO_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "CLAUDE_API_KEY",
+                 "CLAUDE_PLANNING_MODEL", "CLAUDE_PLANNING_EFFORT", "CLAUDE_FALLBACK_MODEL"):
         monkeypatch.delenv(name, raising=False)
     return monkeypatch
 
@@ -67,7 +68,10 @@ def test_vertex_client_uses_the_vertex_key(env):
 def test_cost_uses_the_price_table_and_prices_unknown_models_high():
     assert gateway.cost_of("gemini-2.5-pro", 1_000_000, 100_000) == pytest.approx(1.25 + 1.00)
     assert gateway.cost_of("gemini-3.8-flash", 2_000, 1_000) == pytest.approx((2_000 * 0.75 + 1_000 * 3.75) / 1e6)
-    assert gateway.cost_of("some-new-model", 1_000_000, 0) == gateway.cost_of("gemini-2.5-pro", 1_000_000, 0)
+    assert gateway.cost_of("some-new-model", 1_000_000, 0) == gateway.cost_of("claude-fable-5-2", 1_000_000, 0)
+    # Claude: cache reads at 0.05x and 5-minute writes at 1.25x of Sonnet's input price
+    assert gateway.cost_of("claude-sonnet-5-5", 1_000, 2_000, cache_read=10_000, cache_write=4_000) == pytest.approx(
+        ((1_000 + 10_000 * 0.05 + 4_000 * 1.25) * 2.0 + 2_000 * 10.0) / 1e6)
 
 
 class _Reply:
@@ -125,16 +129,145 @@ def test_tracing_groups_a_run_under_its_request(monkeypatch):
     assert config["metadata"] == {"langfuse_session_id": "req_1", "langfuse_tags": ["eval"]}
 
 
-# ---------------------------------------------------------------- OpenRouter (D-218) and parallel clients
-def test_openrouter_client_uses_its_key_and_address(env):
+# ---------------------------------------------------------------- Claude (D-258), no network
+from types import SimpleNamespace  # noqa: E402
+
+from pydantic import BaseModel  # noqa: E402
+
+from agents.clarification.schemas import AnswerInterpretation, IntakeOutput  # noqa: E402
+from agents.planning.schemas import DataDesign  # noqa: E402
+
+
+class Small(BaseModel):
+    name: str
+
+
+def _usage(**extra):
+    return SimpleNamespace(input_tokens=1_000, output_tokens=500, cache_read_input_tokens=extra.get("read", 0),
+                           cache_creation_input_tokens=extra.get("write", 0))
+
+
+class _FakeClaude:
+    """Records each request; answers from a list of (kind, value): 'parsed', 'tool', 'text', 'refusal', 'cut',
+    or an exception to raise."""
+    def __init__(self, replies):
+        self.replies, self.requests = list(replies), []
+        self.messages = self
+
+    def _next(self, request):
+        self.requests.append(request)
+        kind, value = self.replies.pop(0)
+        if isinstance(kind, Exception):
+            raise kind
+        stop = {"refusal": "refusal", "cut": "max_tokens", "tool": "tool_use"}.get(kind, "end_turn")
+        content = [SimpleNamespace(type="tool_use", name="answer", input=value)] if kind == "tool" else \
+            [SimpleNamespace(type="text", text=value if kind == "text" else "")]
+        reply = SimpleNamespace(stop_reason=stop, content=content, usage=_usage(),
+                                stop_details=SimpleNamespace(category="general_harms"))
+        if "output_format" in request:
+            reply.parsed_output = value if kind == "parsed" else None
+        return reply
+
+    def create(self, **request):
+        return self._next(request)
+
+    def parse(self, **request):
+        return self._next(request)
+
+
+@pytest.fixture
+def claude(env):
+    env.setenv("LLM_PROVIDER", "claude")
+    env.setenv("CLAUDE_API_KEY", "sk-ant-test")
+    env.setenv("VERTEX_API_KEY", "vertex-key")            # present, but the one line picks Claude
+
+    def use(*replies):
+        fake = _FakeClaude(replies)
+        env.setattr(gateway, "_claude_client", fake)
+        env.setattr(gateway, "_BACKOFF_SECONDS", (0, 0))
+        return fake
+    return use
+
+
+def test_one_line_switches_the_provider_and_its_own_models(env):
     env.setenv("VERTEX_API_KEY", "vertex-key")
-    env.setenv("OPENROUTER_API_KEY", "or-key")
-    env.setenv("LLM_PROVIDER", "openrouter")
-    client = gateway._llm("xiaomi/mimo-v2.6-pro")
-    assert gateway.api_key() == "or-key"
-    assert client.model_name == "xiaomi/mimo-v2.6-pro"
-    assert client.openai_api_base == gateway.OPENROUTER_URL
-    assert client.openai_api_key.get_secret_value() == "or-key"
+    env.setenv("CLAUDE_API_KEY", "sk-ant-test")
+    env.setenv("PLANNING_MODEL", "gemini-2.5-pro")
+    env.setenv("LLM_PROVIDER", "claude")
+    assert gateway.api_key() == "sk-ant-test" and gateway.model_for("planning") == "claude-sonnet-5-5"
+    assert gateway.effort_for("clarification") == "low" and gateway.effort_for("frontend_custom") == "high"
+    env.setenv("CLAUDE_PLANNING_MODEL", "claude-opus-5-5")
+    env.setenv("CLAUDE_PLANNING_EFFORT", "high")
+    assert gateway.model_for("planning") == "claude-opus-5-5" and gateway.effort_for("planning") == "high"
+    assert gateway._fallback_model() == "claude-opus-5-5"
+    env.setenv("LLM_PROVIDER", "vertex")                  # and back: Gemini names, untouched
+    assert gateway.api_key() == "vertex-key" and gateway.model_for("planning") == "gemini-2.5-pro"
+
+
+def test_a_small_schema_gets_strict_output_with_the_tasks_settings(claude):
+    fake = claude(("parsed", Small(name="Glow")))
+    result, usage = gateway.call_structured("clarification", Small, "system", "user")
+    request = fake.requests[0]
+    assert result == Small(name="Glow") and request["output_format"] is Small
+    assert "temperature" not in request and request["model"] == "claude-sonnet-5-5"
+    assert request["thinking"] == {"type": "between_tools"} and request["output_config"] == {"effort": "low"}
+    assert request["max_tokens"] == 8_000 and request["extra_body"]["cache_control"] == {"type": "ephemeral"}
+    assert request["system"] == "system" and request["messages"] == [{"role": "user", "content": "user"}]
+    assert usage.cost_usd == pytest.approx((1_000 * 2.0 + 500 * 10.0) / 1e6)
+
+
+def test_a_large_schema_is_answered_through_the_checked_tool(claude):
+    assert not gateway.fits_strict(DataDesign) and gateway.fits_strict(AnswerInterpretation)
+    assert not gateway.fits_strict(IntakeOutput)          # within the counts, but the API cannot compile it
+    fake = claude(("tool", {"recipes": "not a list"}), ("tool", DataDesign().model_dump(mode="json")))
+    result, usage = gateway.call_structured("planning", DataDesign, "s", "u")
+    first, retry = fake.requests
+    assert isinstance(result, DataDesign) and usage.calls == 2               # one corrective retry
+    assert first["tools"][0]["name"] == "answer" and first["tool_choice"] == {"type": "auto"}
+    assert "thinking" not in first and first["output_config"] == {"effort": "medium"}
+    assert "did not match the required JSON schema" in retry["messages"][-1]["content"]
+
+
+def test_a_cut_off_answer_gets_the_corrective_retry(claude):
+    fake = claude(("cut", None), ("parsed", Small(name="ok")))
+    result, _ = gateway.call_structured("planning", Small, "s", "u")
+    assert result.name == "ok" and "cut off" in fake.requests[1]["messages"][-1]["content"]
+
+
+def test_a_refusal_is_not_retried_on_the_same_model(claude):
+    fake = claude(("refusal", None), ("refusal", None))
+    with pytest.raises(gateway.ModelCallError, match="declined"):
+        gateway.call_structured("planning", Small, "s", "u")
+    assert [r["model"] for r in fake.requests] == ["claude-sonnet-5-5", "claude-opus-5-5"]   # then the fallback once
+
+
+def test_the_accounts_spend_cap_is_never_retried(claude):
+    class SpendCap(Exception):
+        status_code = 429
+    fake = claude((SpendCap("enforced_spend_limit_reached"), None), (SpendCap("enforced_spend_limit_reached"), None))
+    with pytest.raises(gateway.ModelCallError):
+        gateway.call_structured("planning", Small, "s", "u")
+    assert len(fake.requests) == 2                                           # primary once, fallback once
+
+
+def test_a_schema_the_api_cannot_compile_switches_to_the_checked_tool(claude, env):
+    import anthropic
+    import httpx2
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    too_complex = anthropic.BadRequestError("Schema is too complex for compilation", body=None,
+                                            response=httpx2.Response(400, request=request))
+    env.setattr(gateway, "_too_complex", set())
+    fake = claude((too_complex, None), ("tool", {"name": "ok"}))
+    result, _ = gateway.call_structured("planning", Small, "s", "u")
+    assert result.name == "ok" and "output_format" in fake.requests[0] and "tools" in fake.requests[1]
+    assert not gateway.fits_strict(Small)
+
+
+def test_file_calls_return_text_and_hold_back_more_budget_on_claude(claude):
+    claude(("text", '<file path="a.tsx">ok</file>'))
+    files, usage = gateway.call_files("frontend_custom", "s", "u")
+    assert files == {"a.tsx": "ok\n"} and usage.calls == 1
+    assert gateway.reserve_per_call() == gateway.CLAUDE_RESERVE_PER_CALL_USD
 
 
 def test_vertex_clients_can_be_built_in_parallel(env):
@@ -150,9 +283,7 @@ def test_vertex_clients_can_be_built_in_parallel(env):
 def test_every_client_has_an_output_token_cap(env):                      # KI-23
     env.setenv("VERTEX_API_KEY", "vertex-key")
     assert gateway._llm("gemini-2.5-pro").max_output_tokens == gateway.MAX_OUTPUT_TOKENS
-    env.setenv("OPENROUTER_API_KEY", "or-key")
-    env.setenv("LLM_PROVIDER", "openrouter")
-    assert gateway._llm("xiaomi/mimo-v2.6-pro").max_tokens == gateway.MAX_OUTPUT_TOKENS
+    assert all(cap <= 16_000 for _, _, cap, _ in gateway.CLAUDE_TASKS.values())   # Claude: per task
 
 
 # ---------------------------------------------------------------- file-output mode and parallel calls (D-228)

@@ -10,9 +10,10 @@ import Link from "next/link";
 import { StudioHeader } from "@/components/clarification/StudioHeader";
 import { PageLoading } from "@/components/auth/RequireAuth";
 import { ApiError } from "@/services/client";
+import { imageBlob } from "@/services/businessDetails";
 import { listProjects } from "@/services/projects";
 import {
-  addRow, clearSamples, DataColumn, DataPage, DataTableSummary, deleteRow, listRows, listTables, updateRow,
+  addRow, clearSamples, DataColumn, DataPage, DataTableSummary, deleteRow, listRows, listTables, updateRow, uploadPhoto,
 } from "@/services/siteData";
 
 const GROUPS: { role: DataTableSummary["role"]; title: string }[] = [
@@ -29,6 +30,12 @@ const INPUT: Record<string, string> = {
 const field = "w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none";
 const quiet = "text-[13px] font-medium text-ink-muted transition-colors duration-200 hover:text-ink disabled:opacity-40";
 
+/** A new row starts from the database default: "Available" is ticked, a status starts at its first step (H5). */
+function startValue(c: DataColumn): unknown {
+  if (c.type === "boolean") return c.default === "true";
+  return c.default && c.options?.includes(c.default) ? c.default : "";
+}
+
 function label(c: DataColumn) {
   return c.label || c.name.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase());
 }
@@ -37,18 +44,52 @@ function shown(value: unknown, c: DataColumn, names: DataPage["names"]): string 
   if (value === null || value === undefined || value === "") return "—";
   if (c.reference) return names[c.name]?.[String(value)] ?? "(removed)";
   if (c.type === "boolean") return value ? "Yes" : "No";
+  if (c.type === "image") return "Photo";
   if (c.type === "datetime") return new Date(String(value)).toLocaleString();
   if (c.type === "duration") return `${value} min`;
   return String(value);
 }
 
-function RowEditor({ table, row, names, onSave, onCancel, busy }: {
-  table: DataTableSummary; row: Record<string, unknown> | null; names: DataPage["names"]
+/** An item photo: the current one (read through the studio, signed in) and a file picker that uploads at once. */
+function PhotoInput({ id, projectId, value, onChange }: {
+  id: string; projectId: string; value: string; onChange: (url: string) => void
+}) {
+  const [preview, setPreview] = useState<string | null>(null);
+  const [state, setState] = useState<string | null>(null);
+  const assetId = value.match(/^\/api\/photos\/([0-9a-f-]{36})$/)?.[1];
+  useEffect(() => {
+    if (!assetId) return;
+    let url: string | null = null;
+    imageBlob(projectId, assetId).then((b) => { url = URL.createObjectURL(b); setPreview(url); }).catch(() => {});
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [projectId, assetId]);
+  return (
+    <span className="mt-1 flex items-center gap-3">
+      {assetId && preview && <img src={preview} alt="" className="h-12 w-12 rounded-md object-cover" />}
+      <input id={id} type="file" accept="image/png,image/jpeg,image/webp" className="text-[13px]"
+             onChange={async (e) => {
+               const file = e.target.files?.[0];
+               if (!file) return;
+               setState("Uploading…");
+               try {
+                 onChange((await uploadPhoto(projectId, file)).url);
+                 setState(null);
+               } catch (err) {
+                 setState(err instanceof ApiError ? err.message : "The photo could not be uploaded.");
+               }
+             }} />
+      {state && <span role="status" className="text-[12px] text-ink-muted">{state}</span>}
+    </span>
+  );
+}
+
+function RowEditor({ table, row, names, onSave, onCancel, busy, projectId }: {
+  table: DataTableSummary; row: Record<string, unknown> | null; names: DataPage["names"]; projectId: string
   onSave: (values: Record<string, unknown>) => void; onCancel: () => void; busy: boolean
 }) {
   const cols = table.columns.filter((c) => c.visitor);
   const [values, setValues] = useState<Record<string, unknown>>(() =>
-    Object.fromEntries(cols.map((c) => [c.name, row?.[c.name] ?? (c.type === "boolean" ? false : "")])));
+    Object.fromEntries(cols.map((c) => [c.name, row?.[c.name] ?? startValue(c)])));
   return (
     <form
       className="grid gap-4 rounded-xl border border-line bg-surface p-5 sm:grid-cols-2"
@@ -71,6 +112,8 @@ function RowEditor({ table, row, names, onSave, onCancel, busy }: {
                 <option value="">Choose…</option>
                 {c.options!.map((o) => <option key={o}>{o}</option>)}
               </select>
+            ) : c.type === "image" ? (
+              <PhotoInput id={id} projectId={projectId} value={String(v ?? "")} onChange={set} />
             ) : c.type === "boolean" ? (
               <input id={id} type="checkbox" className="mt-2 block h-4 w-4 accent-ember" checked={v === true}
                      onChange={(e) => set(e.target.checked)} />
@@ -216,7 +259,7 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
                   )}
                   {editing !== null && page && (
                     <div className="mt-4">
-                      <RowEditor table={table} row={editing === "new" ? null : editing} names={page.names} busy={busy}
+                      <RowEditor table={table} row={editing === "new" ? null : editing} names={page.names} busy={busy} projectId={projectId}
                                  onCancel={() => setEditing(null)}
                                  onSave={(values) => act<unknown>(
                                    () => editing === "new" ? addRow(projectId, table.name, values)

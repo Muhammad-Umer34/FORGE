@@ -143,11 +143,12 @@ class QuestionOption(BaseModel):
 class Question(BaseModel):
     """
     One question shown on its own screen (D-104). kind: A purpose, B visitor actions,
-    C ambiguity, D core unsupported item, E size limit (custom features or pages), F data choice (D-244).
+    C ambiguity, D core unsupported item, E size limit (custom features or pages), F data choice (D-244),
+    G the kind of business, when the purpose answer did not say (D-261).
     """
     question_id: str
     number: int                                # 1-based position among the questions of this request
-    kind: Literal["A", "B", "C", "D", "E", "F"]   # F: a data question from a recipe switch (D-244)
+    kind: Literal["A", "B", "C", "D", "E", "F", "G"]   # F: data question (D-244); G: kind of business (D-261)
     slot: str                                  # slot name, or "item:<item_id>", "custom_limit"
     text: str
     options: list[QuestionOption] = Field(default_factory=list)
@@ -243,6 +244,7 @@ class ClarificationState(BaseModel):
     questions_used: int = 0
     data_choices: dict[str, str] = Field(default_factory=dict)   # answers to data questions (D-244)
     visitor_details: list[str] = Field(default_factory=list)     # details visitors must give, from the request (D-246)
+    service_areas: list[str] = Field(default_factory=list)       # places the owner delivers to or serves (D-269)
     repairs_used: int = 0
     calls_used: int = 0                        # model calls made by this agent, checked against call_hard_cap
     risk_flags: list[str] = Field(default_factory=list)   # triggers for the model review (D-126)
@@ -319,6 +321,7 @@ class ClarifiedBrief(BaseModel):
     # "<pattern>.<switch>" -> option value; locked for the planner. "Let FORGE decide" stores nothing.
     visitor_details: list[str] = Field(default_factory=list)  # what visitors must give, in the user's words; each
     # becomes a field in the plan's data (D-246, plan check 30)
+    service_areas: list[str] = Field(default_factory=list)    # places the owner delivers to; a required choice (D-269)
     frozen_at: Optional[datetime] = None       # set at freeze, after the user confirms
 
 
@@ -594,6 +597,7 @@ class PlanningState(BaseModel):
     before_fix: Optional[dict[str, Any]] = None              # designs, plan and issues before a fix round
     pending_change: Optional[str] = None                     # the user's change, waiting to be applied
     notice: Optional[str] = None                             # plain message for the approval screen
+    refused_change: Optional[str] = None                     # the change that was undone, shown back to edit (D-263)
     data_base: Optional[list[dict[str, Any]]] = None          # record types as planned, before the owner's edits
     data_edits: list[dict[str, Any]] = Field(default_factory=list)   # the owner's kept edits, replayed (D-244)
     failure: Optional[FailureInfo] = None

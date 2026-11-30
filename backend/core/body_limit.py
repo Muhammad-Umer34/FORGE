@@ -17,7 +17,8 @@ class _TooLarge(Exception):
 
 
 def _limit_for(path: str) -> int:
-    return settings.MAX_IMAGE_UPLOAD_BYTES if path.endswith("/image") else settings.MAX_JSON_BODY_BYTES
+    # "/image": a logo's colours (D-163); "/details/images": the owner's pictures for the site (D-259)
+    return settings.MAX_IMAGE_UPLOAD_BYTES if path.endswith(("/image", "/details/images")) else settings.MAX_JSON_BODY_BYTES
 
 
 async def _send_413(send, limit: int) -> None:

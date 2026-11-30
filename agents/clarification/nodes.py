@@ -125,6 +125,12 @@ def _reply(c: ClarificationState, kind: str, text: str, category: str | None = N
     return c
 
 
+def areas(names: list[str]) -> list[str]:
+    """Delivery areas as the owner wrote them: trimmed, no repeats, at most 20 of 60 characters (D-269)."""
+    out = {" ".join(n.split())[:60]: None for n in names if n and n.strip()}
+    return list(out)[:20]
+
+
 def intake(state: GraphState) -> dict:
     c, limits, cat = _ctx(state)
     if category := policy.code_guard(policy.mask_private(state["request"].prompt)):     # D-255, layer 1
@@ -147,6 +153,7 @@ def intake(state: GraphState) -> dict:
     c.is_business, c.business_type, c.goal, c.style_hint = out.is_business, out.business_type, out.goal, out.style_hint
     c.audience = out.audience
     c.visitor_details = [" ".join(d.split())[:60] for d in out.visitor_details if d.strip()][:10]   # D-246
+    c.service_areas = areas(out.service_areas)                                                       # D-269
     c.personality = out.personality if out.personality in theming.PERSONALITIES else None
     c.hue_family = out.hue_family if out.hue_family in theming.HUE_FAMILIES else None
     # A hex code in the user's own words wins over the model's reading of it (D-158).
@@ -259,7 +266,10 @@ def interpret_answer(state: GraphState) -> dict:
         update["usage"] = usage
         if out.understood:
             allowed = [o for o in out.option_ids if o in {opt.option_id for opt in q.options}]
-            if q.kind == "A" and (out.business_type or out.goal):
+            if q.kind == "G":                     # D-261: only the business label is taken
+                if out.business_type:
+                    c.business_type, c.is_business = out.business_type[:60], True
+            elif q.kind == "A" and (out.business_type or out.goal):
                 c.business_type, c.goal = out.business_type or c.business_type, out.goal or c.goal
                 if out.is_business is not None:
                     c.is_business = out.is_business
@@ -409,6 +419,8 @@ def apply_confirmation(state: GraphState) -> dict:
             c.input_flags += grounding.items_from_model(c, out.add_items, text)
             if out.style_hint:
                 c.style_hint = out.style_hint
+            if out.service_areas:                              # "I only deliver in DHA and Gulberg" (D-269)
+                c.service_areas = areas(out.service_areas)
         c.check = None                       # the brief changes: check it again, including the review
         c.status = "analysing"
         return update

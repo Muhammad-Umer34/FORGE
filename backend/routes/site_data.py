@@ -11,14 +11,16 @@ import time
 from collections import defaultdict, deque
 from datetime import timedelta
 
+import uuid
+
 from fastapi import APIRouter, Depends, Header, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.config import settings
 from backend.db.session import get_session
-from backend.db.tables import SiteStorage
+from backend.db.tables import SiteAsset, SiteStorage
 from backend.services.site_data import SiteDataError, Storage, availability, list_public, submit
 
 logger = logging.getLogger(__name__)
@@ -109,6 +111,23 @@ async def get_free_times(table: str, request: Request, x_forge_site_key: str | N
     except SiteDataError as error:
         return _refused(error)
     return _answer(200, ok=True, times=times)
+
+
+@router.get("/photos/{photo_id}")
+async def get_photo(photo_id: uuid.UUID, x_forge_site_key: str | None = Header(default=None),
+                    session: AsyncSession = Depends(get_session)):
+    """A photo of one of the owner's items (D-268): only this site's, only Site data photos, never other uploads."""
+    from backend.routes.owner_data import PHOTO_KEY
+    storage = await _storage(session, x_forge_site_key)
+    if not storage:
+        return _refused(_NO_KEY)
+    if busy := _limited(storage, "read", settings.LIMIT_SITE_READS_PER_10MIN):
+        return busy
+    asset = await session.get(SiteAsset, photo_id)
+    if not asset or str(asset.project_id) != storage.project_id or asset.key != PHOTO_KEY:
+        return _answer(404, ok=False, message="Photo not found.")
+    return Response(asset.bytes, media_type=asset.mime, headers={"Cache-Control": "public, max-age=86400",
+                                                                 "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{table}")

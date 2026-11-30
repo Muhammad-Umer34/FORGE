@@ -131,7 +131,7 @@ def _link(target: Path, link: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
-def prepare(files: dict[str, str], build_id: str | None = None) -> Path:
+def prepare(files: dict[str, str | bytes], build_id: str | None = None) -> Path:
     """A fresh build folder: template + catalogue + the site's files + a link to the shared packages."""
     if not (TEMPLATE / "node_modules" / "next").is_dir():
         raise BuildError("the site template's packages are not installed: run `npm install` in site_template/")
@@ -148,7 +148,10 @@ def prepare(files: dict[str, str], build_id: str | None = None) -> Path:
     for rel, content in files.items():
         target = _safe_path(folder, rel)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        if isinstance(content, bytes):                  # the owner's images (D-259)
+            target.write_bytes(content)
+        else:
+            target.write_text(content, encoding="utf-8")
     return folder
 
 

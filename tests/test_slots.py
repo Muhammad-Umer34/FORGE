@@ -15,6 +15,8 @@ def state(**kwargs) -> ClarificationState:
 def answered(c: ClarificationState, name: str, values: list[str]) -> None:
     s = slots.get_slot(c, name)
     s.status, s.values, s.source = "answered", values, "user_stated"
+    if name == "purpose" and not c.business_type:   # as intake does: a stated purpose names the business (D-261)
+        c.business_type = values[0]
 
 
 def ask(c: ClarificationState) -> Question:

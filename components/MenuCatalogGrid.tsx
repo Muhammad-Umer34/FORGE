@@ -27,6 +27,8 @@ export interface MenuCatalogGridProps {
   categories?: string[]
   items?: CatalogItem[]
   onItemOrder?: (item: CatalogItem) => void
+  /** The order page: "Order" opens it with the item chosen (?item=<name>). */
+  orderHref?: string
   className?: string
 }
 
@@ -93,6 +95,7 @@ export function MenuCatalogGrid({
     },
   ],
   onItemOrder,
+  orderHref,
   className,
 }: MenuCatalogGridProps) {
   const [activeCategory, setActiveCategory] = useState("All")
@@ -112,6 +115,8 @@ export function MenuCatalogGrid({
 
     if (onItemOrder) {
       onItemOrder(item)
+    } else if (orderHref) {
+      window.location.href = `${orderHref}?item=${encodeURIComponent(item.name)}`
     }
   }
 

@@ -402,6 +402,13 @@
         ]
       },
       {
+        "name": "orderHref",
+        "type": "string",
+        "kind": "setting",
+        "role": "link",
+        "required": false
+      },
+      {
         "name": "className",
         "type": "string",
         "kind": "code",

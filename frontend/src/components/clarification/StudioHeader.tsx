@@ -66,14 +66,15 @@ interface StudioHeaderProps {
   onStartOver?: () => void;
   busy?: boolean;
   dataHref?: string;           // the project's "Your site's data" page (D-250)
+  detailsHref?: string;        // the project's "Your business details" page (D-259)
 }
 
-export function StudioHeader({ step, projectName, onStartOver, busy, dataHref }: StudioHeaderProps) {
+export function StudioHeader({ step, projectName, onStartOver, busy, dataHref, detailsHref }: StudioHeaderProps) {
   const current = step ? STEPS.findIndex((s) => s.id === step) : -1;
 
   return (
     <header className="relative z-10 border-b border-line/70">
-      <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+      <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 py-4 sm:px-8">
         <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2.5">
           <Link href="/projects" className="flex shrink-0 items-center gap-2.5 rounded-md" aria-label="FORGE, your projects">
             <ForgeMark />
@@ -120,7 +121,15 @@ export function StudioHeader({ step, projectName, onStartOver, busy, dataHref }:
           </nav>
         )}
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+          {detailsHref && (
+            <Link
+              href={detailsHref}
+              className="rounded-md px-3 py-2 text-[13px] font-medium text-ink-muted transition-colors duration-200 hover:bg-surface-sunk hover:text-ink"
+            >
+              Business details
+            </Link>
+          )}
           {dataHref && (
             <Link
               href={dataHref}

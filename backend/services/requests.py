@@ -167,10 +167,10 @@ async def run_state(graph, request_id: str, count_running: bool = True):
     snapshot = await graph.aget_state({"configurable": {"thread_id": request_id}})
     if not snapshot.values:
         return "missing", snapshot
+    if count_running and request_id in _running:   # first: an answer run saves only when it pauses (D-262)
+        return "working", snapshot
     if snapshot.interrupts:
         return "waiting_for_user", snapshot
     if not snapshot.next:
         return "finished", snapshot
-    if count_running and request_id in _running:
-        return "working", snapshot
     return "paused", snapshot

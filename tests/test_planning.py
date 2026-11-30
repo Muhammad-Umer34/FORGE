@@ -369,8 +369,8 @@ def _person():
             DataField(name="email", type="email", personal=True)]
 
 
-def test_the_live_bakery_design_passes_without_a_fix_round():
-    """req_ec38c1bbb3d4: the POST route had no used_by, no form rule or dashboard view, and an unused GET route."""
+def bakery_plan():
+    """The live bakery design (req_ec38c1bbb3d4): Home, Menu, Order, About, Contact."""
     brief = _live_brief("bakery", [("menu-catalog", "must"), ("order-request", "must"), ("location-map", "must"),
                                    ("about-story", "should"), ("contact-info", "should")],
                         ["home", "about", "contact", "menu", "order"],
@@ -390,7 +390,12 @@ def test_the_live_bakery_design_passes_without_a_fix_round():
                 ApiRoute(route_id="POST /api/orders", method="POST", path="/api/orders", entity="order_requests",
                          request_fields=["customer_name", "phone", "email", "items"]),
                 ApiRoute(route_id="GET /api/orders", method="GET", path="/api/orders", entity="order_requests")])
-    _, plan = built_plan(brief, site, data)
+    return brief, built_plan(brief, site, data)[1]
+
+
+def test_the_live_bakery_design_passes_without_a_fix_round():
+    """req_ec38c1bbb3d4: the POST route had no used_by, no form rule or dashboard view, and an unused GET route."""
+    brief, plan = bakery_plan()
     assert _issues(brief, plan) == []
     assert [(r.section_id, r.route_id, r.consent_required) for r in plan.form_rules] == [
         ("order.order-request", "POST /api/data/order_requests", True)]
@@ -519,7 +524,9 @@ def test_a_change_that_breaks_the_plan_is_undone(monkeypatch):
     graph, config, _ = run_graph(salon_brief(), fake, monkeypatch)
     before = inner(graph, config)["plan"]
     after = graph.invoke(Command(resume={"decision": "change", "change_text": "Remove booking"}), config)
-    assert "could not be made" in after["__interrupt__"][0].value["notice"]
+    view = after["__interrupt__"][0].value
+    assert view["notice"].startswith("That change was not made: a feature you asked for earlier")   # D-263: why
+    assert view["refused_change"] == "Remove booking" and view["changes_left"] == 1     # text kept, change not spent
     assert inner(graph, config)["plan"] == before
 
 
@@ -672,7 +679,7 @@ def test_a_change_whose_text_fails_is_undone(monkeypatch):                # KI-1
         raise InvalidOutputError("invalid structured output")
     fake.texts_fn = broken_text
     after = graph.invoke(Command(resume={"decision": "change", "change_text": "Use a grid gallery"}), config)
-    assert "could not be made" in after["__interrupt__"][0].value["notice"]
+    assert "was not made" in after["__interrupt__"][0].value["notice"]
     assert inner(graph, config)["plan"].components == before.components
 
 
@@ -911,3 +918,50 @@ def test_a_list_route_on_private_messages_is_dropped():
     assert [r.route_id for r in plan.api_routes if r.method == "GET"] == []
     assert any(r.route_id.startswith("POST /api/data/") for r in plan.api_routes)
     assert not [i for i in _issues(brief, plan) if i.startswith(("8:", "9:", "13:"))]
+
+
+def test_refusal_reasons_are_plain_words():                                 # D-263
+    from agents.planning.nodes import refusal_reason
+    assert "What your site will keep" in refusal_reason(["25: 'bookings' has a status but no status_flow rule"])
+    assert refusal_reason(["11: form 'x' collects personal data without a consent tick box"]).startswith("a form")
+    assert refusal_reason(["99: something new"]) == "it would break the plan's checks"
+    assert "wording" in refusal_reason([])
+
+
+def test_the_plan_screen_never_shows_raw_placeholders():                  # D-263
+    from agents.planning.nodes import fill_samples
+    samples = {"business_name": "Your Event Decorators"}
+    assert fill_samples("Book with {business_name} today", samples) == "Book with Your Event Decorators today"
+    assert fill_samples("Visit us in {city}", samples) == "Visit us in your city"
+
+
+def test_delivery_areas_become_a_required_choice():                       # H6, D-269 (Round 4)
+    """'I only deliver in DHA and Gulberg' stayed text on the page and an order to Bahria Town was saved."""
+    brief = _live_brief("home bakery", [("order-request", "must")], ["home", "order"], ["order-request"])
+    brief.data_choices, brief.service_areas = {"orders.fulfilment": "delivery"}, ["DHA", "Gulberg"]
+    site = SiteDesign(direction=CHOSEN, pages=[page("home", "/", "Home"), page("order", "/order", "Order")],
+                      sections=_sections(("order", "order-request", "order-request-form")))
+    data = DataDesign(recipes=[RecipeChoice(pattern="orders", feature_ids=["order-request"])], routes=[])
+    _, plan = built_plan(brief, site, data)
+    orders = next(e for e in plan.data_entities if any(f.name == "address" for f in e.fields))
+    area = next(f for f in orders.fields if f.name == "area")
+    assert area.type == "choice" and area.options == ["DHA", "Gulberg"] and area.required and area.locked
+    post = next(r for r in plan.api_routes if r.method == "POST" and r.entity == orders.name)
+    assert "area" in post.request_fields and not _issues(brief, plan)
+
+
+def test_a_typed_change_can_add_fields_like_the_plan_screen(monkeypatch):     # H6, D-269 (Round 4)
+    """Asking in words for new form fields was always refused ("the saved data would break its own rules")."""
+    from agents.planning.schemas import FieldRequest
+    fake = FakeModel(fixes=[PlanPatch(add_fields=[
+        FieldRequest(entity="booking_requests", label="Hair length", type="Choice from a list", options=["Short", "Long"]),
+        FieldRequest(entity="no_such_table", label="Ignored", type="Short text")])])
+    graph, config, _ = run_graph(salon_brief(), fake, monkeypatch)
+    after = graph.invoke(Command(resume={"decision": "change", "change_text": "Ask clients their hair length"}), config)
+    view = after["__interrupt__"][0].value
+    appt = next(t for t in view["data"] if t["name"] == "booking_requests")
+    field = next(f for f in appt["fields"] if f["label"] == "Hair length")
+    assert field["options"] == ["Short", "Long"] and view["notice"] is None
+    assert len(inner(graph, config)["planning"].data_edits) == 1           # the unknown table's field was dropped
+    post = next(r for r in inner(graph, config)["plan"].api_routes if r.method == "POST" and r.entity == "booking_requests")
+    assert "hair_length" in post.request_fields

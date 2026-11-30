@@ -1,9 +1,9 @@
 // D:\FYP\FORGE-1\frontend\src\components\clarification\PlanReview.tsx
 "use client";
 
-// The plan summary (plan v2 step 8, D-204): the pages and their sections, the hero headline, the custom parts,
-// what the site stores, and what the owner will be asked for. The user approves it, asks for one change, or
-// cancels. Once approved, the same view is shown read-only.
+// The plan summary (plan v2 step 8, D-204): a short overview first, then each part folded with a one-line summary
+// (D-263), so the owner reads the plan in seconds and opens only what they want to check. The user approves it,
+// asks for one change, or cancels. Once approved, the same view is shown read-only.
 
 import { useState } from "react";
 import { PlanData, PlanDecision } from "@/types/request";
@@ -18,21 +18,55 @@ interface PlanReviewProps {
   onStartOver: () => void;
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+/** One folded part of the plan: the title and a one-line summary; the details open on click. */
+function Fold({ title, summary, children }: { title: string; summary: string; children: React.ReactNode }) {
   return (
-    <section className="border-t border-line py-6">
-      <h2 className="text-[13px] font-medium text-ink-muted">{title}</h2>
-      <div className="mt-3">{children}</div>
-    </section>
+    <details className="group border-t border-line">
+      <summary className="flex cursor-pointer list-none items-baseline gap-3 py-4 [&::-webkit-details-marker]:hidden">
+        <span className="text-[15px] font-medium text-ink">{title}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] text-ink-muted">{summary}</span>
+        <span aria-hidden className="text-[13px] text-ink-faint transition-transform duration-200 group-open:rotate-90">
+          ›
+        </span>
+      </summary>
+      <div className="pb-6">{children}</div>
+    </details>
+  );
+}
+
+function Tile({ label, value, detail }: { label: string; value: string; detail: string }) {
+  return (
+    <div className="rounded-xl border border-line bg-surface px-4 py-3">
+      <p className="text-[12px] font-medium text-ink-muted">{label}</p>
+      <p className="mt-1 text-[18px] font-medium text-ink">{value}</p>
+      <p className="mt-0.5 line-clamp-2 text-[12px] text-ink-faint">{detail}</p>
+    </div>
   );
 }
 
 const linkButton = "text-[14px] font-medium text-ink-muted transition-colors duration-200 hover:text-ink";
+const names = (items: string[], empty = "None") => (items.length ? items.join(", ") : empty);
+// Plans saved before D-263 still carry raw placeholders such as {business_name}.
+const plain = (text: string) => text.replace(/\{([a-z0-9_]+)\}/g, (_, key: string) => `your ${key.replace(/_/g, " ")}`);
 
 export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver }: PlanReviewProps) {
   const [editing, setEditing] = useState(false);
   const [changeText, setChangeText] = useState("");
   const [cancelArmed, setCancelArmed] = useState(false);
+
+  // A refused change comes back in the box, so the owner can reword it instead of typing it again (D-263).
+  const [shownRefusal, setShownRefusal] = useState<string | null>(null);
+  if ((plan.refused_change ?? null) !== shownRefusal) {
+    setShownRefusal(plan.refused_change ?? null);
+    if (plan.refused_change) {
+      setChangeText(plan.refused_change);
+      setEditing(true);
+    }
+  }
+
+  const tables = plan.data ?? [];
+  const sent = tables.filter((t) => t.role === "submission").map((t) => t.label);
+  const managed = tables.filter((t) => t.role !== "submission").map((t) => t.label);
 
   return (
     <section aria-labelledby="plan-title" className="animate-rise">
@@ -45,10 +79,6 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver 
       >
         {approved ? "Your site plan is approved." : "Here's the plan for your site."}
       </h1>
-      <p className="mt-5 max-w-[62ch] text-[16px] leading-relaxed text-ink">
-        Your site will have {plan.pages.length} {plan.pages.length === 1 ? "page" : "pages"}.
-        {plan.stored.length > 0 && " What visitors send will appear in your project dashboard."}
-      </p>
 
       {plan.notice && (
         <p role="status" className="mt-6 rounded-lg border-l-2 border-ember bg-ember-soft/60 px-4 py-3 text-[14px] text-ink">
@@ -59,15 +89,38 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver 
       {plan.hero_headline && (
         <div className="mt-8 rounded-2xl border border-line bg-surface px-6 py-5">
           <p className="text-[13px] font-medium text-ink-muted">Your welcome headline</p>
-          <p className="mt-2 font-display text-[1.7rem] leading-tight text-ink">{plan.hero_headline}</p>
+          <p className="mt-2 font-display text-[1.7rem] leading-tight text-ink">{plain(plan.hero_headline)}</p>
           {plan.hero_alternatives.length > 0 && (
-            <p className="mt-2 text-[13px] text-ink-faint">Also considered: {plan.hero_alternatives.join(" · ")}</p>
+            <p className="mt-2 text-[13px] text-ink-faint">Also considered: {plan.hero_alternatives.map(plain).join(" · ")}</p>
           )}
         </div>
       )}
 
-      <div className="mt-8">
-        <Section title="Pages and sections">
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Tile
+          label="Pages"
+          value={String(plan.pages.length)}
+          detail={plan.pages.map((p) => p.title).join(", ")}
+        />
+        <Tile
+          label="Visitors can send"
+          value={sent.length ? String(sent.length) : "—"}
+          detail={names(sent, "Visitors read about you")}
+        />
+        <Tile label="You manage" value={managed.length ? String(managed.length) : "—"} detail={names(managed)} />
+        <Tile
+          label="Details to add later"
+          value={String(plan.details_needed.length)}
+          detail="Your name, logo and contact details, after the build"
+        />
+      </div>
+
+      <p className="mt-8 text-[13px] text-ink-muted">Open any part to check it.</p>
+      <div className="mt-2 border-b border-line">
+        <Fold
+          title="Pages and sections"
+          summary={`${plan.pages.length} ${plan.pages.length === 1 ? "page" : "pages"}: ${plan.pages.map((p) => p.title).join(" · ")}`}
+        >
           <ul className="space-y-4">
             {plan.pages.map((page) => (
               <li key={page.route}>
@@ -81,10 +134,10 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver 
           {plan.site_wide.length > 0 && (
             <p className="mt-4 text-[13px] text-ink-muted">On every page: {plan.site_wide.join(" · ")}</p>
           )}
-        </Section>
+        </Fold>
 
         {plan.custom_parts.length > 0 && (
-          <Section title="Built specially for you">
+          <Fold title="Built specially for you" summary={plan.custom_parts.map((p) => p.name).join(" · ")}>
             <ul className="space-y-2 text-[15px] text-ink">
               {plan.custom_parts.map((part) => (
                 <li key={part.name}>
@@ -93,13 +146,16 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver 
                 </li>
               ))}
             </ul>
-          </Section>
+          </Fold>
         )}
 
-        {plan.data && plan.data.length > 0 && (
-          <Section title="What your site will keep">
+        {tables.length > 0 && (
+          <Fold
+            title="What your site will keep"
+            summary={`${tables.map((t) => t.label).join(" · ")}${approved ? "" : " · add or remove fields here"}`}
+          >
             <DataKeep
-              tables={plan.data}
+              tables={tables}
               types={plan.data_types ?? []}
               editsLeft={plan.data_edits_left ?? 0}
               canUndo={!!plan.can_undo_data_edit}
@@ -107,11 +163,11 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver 
               busy={busy}
               onEdit={(edit) => onDecide({ decision: "data_edit", edit })}
             />
-          </Section>
+          </Fold>
         )}
 
         {plan.stored.length > 0 && (
-          <Section title="In your project dashboard">
+          <Fold title="In your project dashboard" summary={plan.stored.map((v) => v.title).join(" · ")}>
             <ul className="space-y-2 text-[15px] text-ink">
               {plan.stored.map((view) => (
                 <li key={view.title}>
@@ -123,17 +179,17 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver 
                 </li>
               ))}
             </ul>
-          </Section>
+          </Fold>
         )}
 
         {plan.details_needed.length > 0 && (
-          <Section title="Details we'll ask you for">
+          <Fold title="Details we'll ask you for" summary={`${plan.details_needed.length} details, after the build`}>
             <p className="text-[15px] text-ink">{plan.details_needed.join(", ")}</p>
-          </Section>
+          </Fold>
         )}
 
         {plan.not_built.length > 0 && (
-          <Section title="Not included">
+          <Fold title="Not included" summary={plan.not_built.map((n) => n.asked).join(" · ")}>
             <ul className="space-y-1.5 text-[15px] text-ink">
               {plan.not_built.map((n) => (
                 <li key={n.asked}>
@@ -142,22 +198,25 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver 
                 </li>
               ))}
             </ul>
-          </Section>
+          </Fold>
         )}
 
         {plan.assumptions.length > 0 && (
-          <Section title="Choices we made for you">
+          <Fold
+            title="Choices we made for you"
+            summary={`${plan.assumptions.length} ${plan.assumptions.length === 1 ? "choice" : "choices"}`}
+          >
             <ul className="list-disc space-y-1 pl-5 text-[15px] text-ink">
               {plan.assumptions.map((a) => (
                 <li key={a}>{a}</li>
               ))}
             </ul>
-          </Section>
+          </Fold>
         )}
       </div>
 
       {editing && (
-        <div className="mt-2">
+        <div className="mt-6">
           <label htmlFor="plan-change" className="text-[13px] font-medium text-ink-muted">
             What should change? (one change)
           </label>

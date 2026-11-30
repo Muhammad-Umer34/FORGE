@@ -69,6 +69,10 @@ class IntakeOutput(BaseModel):
         description="Details the request says visitors must give when they book, order or send something, a few "
                     "words each in the user's terms (e.g. \"pet's name\", \"pet's breed\", \"car model\"). Only "
                     "details the request names; not the usual name, phone and email. Otherwise empty.")
+    service_areas: list[str] = Field(
+        default_factory=list,
+        description="Only if the user names the places they deliver to or serve (e.g. \"DHA\", \"Gulberg\"): each "
+                    "place in a few words. Otherwise empty.")
 
 
 class AnswerInterpretation(BaseModel):
@@ -87,6 +91,10 @@ class EditInterpretation(BaseModel):
     add_items: list[IntakeItem] = Field(default_factory=list)
     remove_feature_ids: list[str] = Field(default_factory=list, description="Ids from the CURRENT FEATURES to remove.")
     style_hint: Optional[str] = None
+    service_areas: list[str] = Field(
+        default_factory=list,
+        description="Only if the user names the places they deliver to or serve (e.g. \"DHA\", \"Gulberg\"): each "
+                    "place in a few words. Otherwise empty.")
 
 
 class BriefReview(BaseModel):

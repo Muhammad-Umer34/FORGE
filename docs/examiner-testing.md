@@ -200,3 +200,39 @@ check and lint clean.
 **Still open (low):** "Start over" waits ~8 s for the cancel with little feedback; opening a project waits ~7 s for
 the project list (Supabase, KI-42).
 
+## Round 4: a small business owner from start to end (2026-11-30)
+
+Played as a home baker in Lahore ("Ayesha's Cakes", orders on WhatsApp and Instagram, delivers only in DHA and
+Gulberg, 2 days' notice), on a phone-width browser, from a new project to a test order and the owner screens.
+Claude on Supabase. Times: first question 45 s, each answer ~10 s, plan ~90 s, build ~60 s, "Update my site" 40 s.
+
+### What worked well
+- Only 3 questions, then a clear summary; the plan screen's tiles and folds read quickly.
+- The 2-day notice reached the database: an order for tomorrow got "Please book at least 2 days ahead."
+- A refused plan change said why, kept the text and pointed to "What your site will keep" (D-263).
+- The order reached "Site data", its status moved to Confirmed, the build passed every check, and the owner's
+  name replaced the sample everywhere after "Update my site".
+
+### Weaknesses found
+
+| # | Severity | Where | What the owner saw | Why it matters |
+|---|---|---|---|---|
+| H1 | **High (bug), fixed D-264** | Plan screen | After a refused change, "+ Add a field" on Orders said "That list is not part of this plan any more." | The undo restores the plan but not `data_base`, so every later field edit replays on the refused design's table names (`orders` vs `cake_orders`) |
+| H2 | **High (bug), fixed D-265** | Live site | Every "Order" button on the menu does nothing; the header's "Order your cake" goes to /contact | The main action of the site is dead |
+| H3 | **High, fixed D-268** | Site, Site data, Business details | Cakes live in three unconnected lists: Site data "Items you sell" (feeds the order form), Business details "Menu catalog grid items" (the Menu page) and "Order request form items" (nothing visible) | The owner cannot tell where to add a cake; a cake added in Site data never reaches the Menu page |
+| H4 | **High (bug), fixed D-266** | Live site | WhatsApp button links to `wa.me/03001234567` | WhatsApp needs `923001234567`; the button fails for every Pakistani number |
+| H5 | High, fixed D-267 | Site data | A new cake saves as "Available: No" (the required box starts unticked), so customers cannot order it | The owner sees "Added." but the order form shows only the leftover sample |
+| H6 | High, fixed D-269 | Summary, plan, site | "Only deliver in DHA and Gulberg" is never enforced: the summary says "may not have covered", a plain change is refused, adding an "Area" choice hits H1, and an order to Bahria Town was accepted | The owner's most important rule is text on the page only |
+| H7 | Medium | Questions, plan | FORGE never asks for flavour, size, the message on the cake or a design photo | The core of a custom-cake order goes into "Notes" |
+| H8 | Medium (bug) | Business details, site | The Instagram link saved in "Social handles" does not appear; the footer keeps GitHub, X/Twitter and LinkedIn | Wrong links for a bakery; the owner's input is lost |
+| H9 | Medium | Site data | The order row does not show which cake was ordered (the items list is not shown) | The owner cannot bake the order from the dashboard |
+| H10 | Medium | Summary | "We added WhatsApp chat. Remove it if you did not want it" right after the owner asked for it; "may not have covered" for something the plan did cover (2 days); the hint says "Use Edit" but the button is "Change something" | The owner stops trusting the summary |
+| H11 | Medium | Business details | Name not prefilled from the project; WhatsApp asked twice; "Social handles" required; "@handle" refused with the browser's "Please enter a URL"; reviews need "Role" and show "Avatarurl"; errors like "Item 1: please fill in 'quote'" name no list | Many owners give up on this form |
+| H12 | Medium | Question 1 | "Which did you mean by 'display cakes with prices'?" with "Menu and catalog" vs "Product showcase grid" | Quoted words the owner never typed; two options that mean the same to an owner |
+| H13 | Medium | Site data | "Orders 41 new" is "4" and "1 new" printed together; after a status change the dropdown still showed "New" until a reload; "Removed 5 sample rows. 1 stay because your own rows still use them" | Wrong numbers and stale controls |
+| H14 | Low | Plan screen | Model's own words in "Choices we made for you" ("I am unsure if the menu items require specific categories..."); labels "Testimonials items", "Menu catalog grid categories"; statuses listed as "New → Confirmed → Ready → Done → Cancelled" | Reads like a developer tool |
+| H15 | Low | Site | Reviews show "Role title · Company name"; a newsletter box nobody chose; Privacy, Terms and the logo link to "#" | Looks unfinished |
+| H16 | Low | Studio | Opening Site data by its address signed the owner out; "Business details" and "Site data" links show before any site exists; the project's description is not carried into the request box; the build log speaks of routes, type checks and "food-bistro-editorial" | Small trust and clarity costs |
+| H17 | Low | Order form | The item list fills in after ~3 s (empty until then); "Items in an order" heading; the 2-day error says "book" for an order | Small confusions on the customer's side |
+| H18 | Medium (found in the re-test) | Plan screen | "\"Needed on\" must be at least 1 day ahead (your answer)" although the owner wrote "2 days advance"; the first run got 2 days. The rule is locked, so the owner cannot correct it | The model reads the notice inconsistently and labels its own choice as the owner's answer |
+

@@ -234,7 +234,7 @@ def route_fields(plan: BuildPlan, added: set[str] = frozenset()) -> None:
         if r.method == "POST":
             sent = [f for f in r.request_fields if f in names]
             r.request_fields = sent + [f.name for f in e.fields if f.name in names and f.name not in sent
-                                       and ((f.required and f.default is None) or f"{e.name}.{f.name}" in added)]
+                                       and ((f.required and f.default is None) or f.name == "area" or f"{e.name}.{f.name}" in added)]
         elif r.method == "GET":
             r.request_fields = []               # code owns the query (a list, or a day's free times); live: 'date'
             r.response_fields = [f.name for f in e.fields if not f.personal]
@@ -431,6 +431,8 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
             c.settings["variant"] = plan.direction.footer_variant
     complete_data(plan)
     if held := data_patterns.hold_details(plan, brief.visitor_details):      # check 30 by code (D-251)
+        route_fields(plan, held)
+    if held := data_patterns.hold_areas(plan, brief.service_areas):          # only the owner's areas (D-269)
         route_fields(plan, held)
     entities = {e.name: e for e in plan.data_entities}
     routes = {r.route_id: r for r in plan.api_routes}

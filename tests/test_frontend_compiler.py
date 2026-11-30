@@ -97,3 +97,34 @@ def test_input_summary_lists_pages_sections_and_direction():
     assert [p["route"] for p in s["pages"]] == [p.route for p in plan.pages]
     assert s["direction"]["hero_variant"] == plan.direction.hero_variant
     assert all(sec["component"] != "seo-head" for p in s["pages"] for sec in p["sections"])
+
+
+def test_a_bakery_menu_orders_on_the_order_page():                     # H2, D-265 (Round 4)
+    from test_planning import bakery_plan
+    _, plan = bakery_plan()
+    files = compile_site(plan, "bakery", "req_bakery")
+    assert '"orderHref": "/order"' in files["app/menu/page.tsx"]
+    assert '"primaryCtaHref": "/order"' in files["app/page.tsx"]          # was the contact page
+
+
+def test_whatsapp_numbers_are_international():                           # H4, D-266 (Round 4)
+    from agents.frontend_generator.compiler import whatsapp_number
+    assert whatsapp_number("0300 1234567") == "923001234567"           # wa.me/0300... does not open a chat
+    assert whatsapp_number("+92 300 1234567") == whatsapp_number("0092-300-1234567") == "923001234567"
+    assert whatsapp_number("923001234567") == "923001234567"
+
+
+def test_a_price_list_reads_the_owners_site_data_list():                  # H3, D-268 (Round 4)
+    from agents.backend_generator.site_lists import owner_fields, site_lists
+    from test_backend_agent import salon_plan
+    plan = salon_plan()
+    sid = next(s for s, t in site_lists(plan).items())
+    page = compile_site(plan, "hair salon", "req_x")[_page_file(plan, sid)]
+    assert 'export const dynamic = "force-dynamic"' in page and "export default async function Page()" in page
+    assert f'await siteRows("{site_lists(plan)[sid]}")' in page and "={asItems(rows_" in page
+    assert "services" not in {f.key for f in owner_fields(plan)}       # one list, kept in Site data
+
+
+def _page_file(plan, section_id: str) -> str:
+    route = next(p.route for p in plan.pages if section_id in p.section_ids)
+    return "app/page.tsx" if route == "/" else f"app{route}/page.tsx"

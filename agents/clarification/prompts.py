@@ -100,7 +100,7 @@ def intake_user(request_text: str, feature_list: str, unsupported_list: str) -> 
 
 ANSWER_SYSTEM = f"""You interpret one free-text answer that a FORGE user typed for a question.
 Map the answer to the listed option ids when it means one or more of them. If it is a purpose
-question, also give business_type and goal in your own short words. Put anything new the user asks
+question or a kind-of-business question, also give business_type (and goal) in your own short words. Put anything new the user asks
 for into new_items (use FEATURE LIST ids for candidate_feature_id, or null).
 Set understood to false if the answer does not answer the question.
 {_DATA_RULE}"""

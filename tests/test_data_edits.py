@@ -136,3 +136,18 @@ def test_setting_lists_are_not_edited_field_by_field():
                for f in view["working_hours"]["fields"])
     with pytest.raises(EditRefused, match="filled in by FORGE"):
         de.apply_one(_salon(), DataEdit(op="set_required", entity="working_hours", field="day", required=False), LIMITS)
+
+
+def test_after_a_refused_change_field_edits_use_the_plan_on_screen():          # H1, D-264 (Round 4)
+    from agents.planning.nodes import _undo_change
+    state = _state()
+    p = state["planning"]
+    p.data_base = [e.model_dump(mode="json") for e in state["plan"].data_entities]
+    p.before_change = {"site_design": {}, "data_design": None, "plan": state["plan"].model_dump(mode="json"),
+                       "change": "add flavour", "data_base": p.data_base, "data_edits": []}
+    p.data_base = [{**e, "name": "renamed_" + e["name"]} for e in p.data_base]   # what the refused design left
+    p = _undo_change(p)["planning"]
+    p.notice = None                                   # the next decision clears it, as on the screen
+    out = apply_data_edit(state, p, DataEdit(op="add_field", entity="appointments", label="Hair length",
+                                             type="Short text"))
+    assert out["planning"].notice is None and len(out["planning"].data_edits) == 1

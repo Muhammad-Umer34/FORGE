@@ -410,3 +410,10 @@ def test_one_address_trying_many_accounts_is_blocked(migrated, monkeypatch, outb
             assert (await login(h, ip, email)).status_code == 429
             assert (await login(h, unique_ip(), email)).status_code == 200
     run(scenario())
+
+
+def test_the_owners_pictures_get_the_image_limit_not_the_json_one():                    # D-259
+    from backend.core.body_limit import _limit_for
+    assert _limit_for("/api/projects/p/details/images") == settings.MAX_IMAGE_UPLOAD_BYTES
+    assert _limit_for("/api/projects/p/requests/r/image") == settings.MAX_IMAGE_UPLOAD_BYTES
+    assert _limit_for("/api/projects/p/details") == settings.MAX_JSON_BODY_BYTES
