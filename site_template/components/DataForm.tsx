@@ -115,6 +115,9 @@ function FieldInput({ field, id, value, invalid, describedBy, onChange }: {
       </select>
     )
   }
+  if (field.kind === "image") {
+    return <VisitorPhoto common={common} value={String(value ?? "")} onChange={onChange} />
+  }
   if (field.kind === "long_text") {
     return <Textarea {...common} value={String(value ?? "")} maxLength={field.max_length} rows={4}
                      onChange={(e) => onChange(e.target.value)} />
@@ -123,6 +126,41 @@ function FieldInput({ field, id, value, invalid, describedBy, onChange }: {
     <Input {...common} type={INPUT_TYPES[field.kind] ?? "text"} value={String(value ?? "")} maxLength={field.max_length}
            min={field.min} max={field.max} step={field.kind === "money" ? "0.01" : undefined}
            onChange={(e) => onChange(e.target.value)} />
+  )
+}
+
+/** A photo the visitor attaches (D-270): sent to the site's server at once, which passes it to FORGE; the form keeps
+ *  only the returned path. The visitor sees their own picture from the file they chose; nothing is public. */
+function VisitorPhoto({ common, value, onChange }: {
+  common: Record<string, unknown>; value: string; onChange: (v: string) => void
+}) {
+  const [state, setState] = useState<string | null>(null)
+  const [preview, setPreview] = useState<string | null>(null)
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview) }, [preview])
+  return (
+    <div className="flex items-center gap-3">
+      {value && preview && <img src={preview} alt="" className="h-14 w-14 rounded-md object-cover" />}
+      <input {...common} type="file" accept="image/png,image/jpeg,image/webp" className="text-sm"
+             onChange={async (e) => {
+               const file = e.target.files?.[0]
+               if (!file) return
+               setState("Uploading…")
+               const body = new FormData()
+               body.append("file", file)
+               try {
+                 const res = await fetch("/api/visitor-files", { method: "POST", body })
+                 const answer = await res.json().catch(() => ({}))
+                 if (!res.ok || typeof answer?.path !== "string") throw new Error(answer?.message)
+                 setPreview(URL.createObjectURL(file))
+                 onChange(answer.path)
+                 setState(null)
+               } catch (err) {
+                 onChange("")
+                 setState(err instanceof Error && err.message ? err.message : "The photo could not be sent. Please try again.")
+               }
+             }} />
+      {state && <span role="status" className="text-xs text-muted-foreground">{state}</span>}
+    </div>
   )
 }
 

@@ -109,17 +109,43 @@ function Plain({ widget, id, value, onChange, hint, invalid }: {
                 onChange={(e) => onChange(numeric && e.target.value !== "" ? Number(e.target.value) : e.target.value)} />;
 }
 
+const NETWORK_NAMES: Record<string, string> = { x: "X (Twitter)", whatsapp: "WhatsApp", tiktok: "TikTok", youtube: "YouTube",
+                                                linkedin: "LinkedIn" };
+const networkName = (n: string) => NETWORK_NAMES[n] ?? n.charAt(0).toUpperCase() + n.slice(1);
+
+/** Only the networks the owner has: pick one, then type the name, handle or link; FORGE makes the full link. */
 function Social({ networks, value, onChange }: { networks: string[]; value: unknown; onChange: (v: unknown) => void }) {
   const links = (value && typeof value === "object" ? value : {}) as Record<string, string>;
+  const [added, setAdded] = useState<string[]>(() => networks.filter((n) => n in links));
+  const [focus, setFocus] = useState<string | null>(null);
+  const left = networks.filter((n) => !added.includes(n));
+  const drop = (n: string) => {
+    setAdded((a) => a.filter((x) => x !== n));
+    const { [n]: _gone, ...rest } = links;
+    void _gone;
+    onChange(rest);
+  };
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {networks.map((n) => (
-        <label key={n} className="text-[13px] text-ink-muted">
-          {n === "x" ? "X (Twitter)" : n.charAt(0).toUpperCase() + n.slice(1)}
-          <input type="url" className={`mt-1 ${box}`} placeholder={`https://${n === "x" ? "x" : n}.com/yourpage`}
-                 value={links[n] ?? ""} onChange={(e) => onChange({ ...links, [n]: e.target.value })} />
-        </label>
+    <div className="space-y-3">
+      {added.map((n) => (
+        <div key={n} className="flex items-end gap-3">
+          <label className="flex-1 text-[13px] text-ink-muted">
+            {networkName(n)}
+            <input type="text" autoFocus={focus === n} className={`mt-1 ${box}`} value={links[n] ?? ""}
+                   placeholder={n === "whatsapp" ? "0300 1234567" : "@yourname or a link"}
+                   onChange={(e) => onChange({ ...links, [n]: e.target.value })} />
+          </label>
+          <button type="button" className={`mb-2 ${quiet}`} onClick={() => drop(n)}>Remove</button>
+        </div>
       ))}
+      {added.length === 0 && <p className="text-[13px] text-ink-faint">No links yet. Add only the ones you use.</p>}
+      {left.length > 0 && (
+        <select aria-label="Add a social link" value="" className={`${box} w-auto`}
+                onChange={(e) => { if (e.target.value) { setAdded((a) => [...a, e.target.value]); setFocus(e.target.value); } }}>
+          <option value="">+ Add a link…</option>
+          {left.map((n) => <option key={n} value={n}>{networkName(n)}</option>)}
+        </select>
+      )}
     </div>
   );
 }
@@ -166,13 +192,43 @@ function ListField({ field, value, onChange, projectId, onError }: {
   const words = field.items.length === 0;
   const rows = Array.isArray(value) ? (value as unknown[]) : [];
   const put = (n: number, row: unknown) => onChange(rows.map((r, i) => (i === n ? row : r)));
+  const move = (n: number, by: number) => {
+    const to = n + by;
+    if (to < 0 || to >= rows.length) return;
+    const next = [...rows];
+    [next[n], next[to]] = [next[to], next[n]];
+    onChange(next);
+  };
+  // A list with a picture per item (a gallery, a portfolio): several photos at once, one new item each (D-270)
+  const picture = field.items.find((i) => i.widget === "image");
+  const [adding, setAdding] = useState<string | null>(null);
+  const addMany = async (files: FileList | null) => {
+    if (!picture || !files?.length) return;
+    const added: Row[] = [];
+    for (const [n, file] of Array.from(files).entries()) {
+      setAdding(`Uploading ${n + 1} of ${files.length}…`);
+      try {
+        added.push({ [picture.name]: (await uploadImage(projectId, `${field.key}.${picture.name}`, file)).id });
+      } catch (e) {
+        onError(e instanceof ApiError ? e.message : `"${file.name}" could not be uploaded.`);
+      }
+    }
+    setAdding(null);
+    if (added.length) onChange([...rows, ...added]);
+  };
   return (
     <div className="space-y-3">
       {rows.map((row, n) => (
         <div key={n} className="rounded-lg border border-line p-3">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-[12px] font-medium text-ink-faint">Item {n + 1}</span>
-            <button type="button" className={quiet} onClick={() => onChange(rows.filter((_, i) => i !== n))}>Remove</button>
+            <span className="flex items-center gap-3">
+              <button type="button" className={quiet} disabled={n === 0} onClick={() => move(n, -1)}
+                      aria-label={`Move item ${n + 1} up`}>↑</button>
+              <button type="button" className={quiet} disabled={n === rows.length - 1} onClick={() => move(n, 1)}
+                      aria-label={`Move item ${n + 1} down`}>↓</button>
+              <button type="button" className={quiet} onClick={() => onChange(rows.filter((_, i) => i !== n))}>Remove</button>
+            </span>
           </div>
           {words ? (
             <input className={box} aria-label={`${field.label} ${n + 1}`} value={typeof row === "string" ? row : ""}
@@ -201,10 +257,20 @@ function ListField({ field, value, onChange, projectId, onError }: {
           )}
         </div>
       ))}
-      <button type="button" onClick={() => onChange([...rows, words ? "" : {}])}
-              className="rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-surface">
-        Add {words ? "one" : "an item"}
-      </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <button type="button" onClick={() => onChange([...rows, words ? "" : {}])}
+                className="rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-surface">
+          Add {words ? "one" : "an item"}
+        </button>
+        {picture && (
+          <label className="cursor-pointer rounded-md border border-line px-3 py-1.5 text-[13px] font-medium text-ink hover:bg-surface">
+            Add several photos
+            <input type="file" multiple accept="image/png,image/jpeg,image/webp" className="sr-only"
+                   onChange={(e) => { void addMany(e.target.files); e.target.value = ""; }} />
+          </label>
+        )}
+        {adding && <span role="status" className="text-[12px] text-ink-muted">{adding}</span>}
+      </div>
     </div>
   );
 }

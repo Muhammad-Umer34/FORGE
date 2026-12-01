@@ -19,10 +19,14 @@ from agents.state import BuildPlan
 EXTENSION = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 
 
-def upload_paths(assets: dict[str, tuple[str, str, bytes]]) -> tuple[dict[str, str], dict[str, bytes]]:
-    """({image id: public path}, {site file path: bytes}) for the owner's images. `assets`: id -> (key, mime, bytes)."""
+def upload_paths(assets: dict[str, tuple[str, str, bytes | str]]) -> tuple[dict[str, str], dict[str, bytes]]:
+    """({image id: public path}, {site file path: bytes}) for the owner's images. `assets`: id -> (key, mime, bytes
+    or the picture's Storage link). A link is used as it is (D-270); bytes become a file under public/uploads/."""
     paths, files = {}, {}
     for image_id, (key, mime, data) in assets.items():
+        if isinstance(data, str):
+            paths[image_id] = data
+            continue
         name = f"{re.sub(r'[^a-z0-9]+', '-', key.lower()).strip('-')}-{image_id[:8]}.{EXTENSION.get(mime, 'img')}"
         paths[image_id], files[f"public/uploads/{name}"] = f"/uploads/{name}", data
     return paths, files
@@ -74,7 +78,7 @@ def merge_business_facts_into_artifacts(plan: BuildPlan, request_id: str, busine
     bad = failures(checks)
     progress(f"{len(checks) - len(bad)}/{len(checks)} links checked")
     result = {"ok": not bad, "checks": len(checks), "failed": [c.message for c in bad[:3]], "built": None,
-              "images": len(images)}
+              "images": len(paths)}
     if build and not bad:
         progress("Checking the site: type check, then a production build")
         built = build_worker.build({**site, **images}, build_id=f"details-{request_id[-12:]}")

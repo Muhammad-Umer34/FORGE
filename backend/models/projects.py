@@ -27,3 +27,4 @@ class ProjectOut(BaseModel):
     description: str | None
     created_at: datetime
     updated_at: datetime
+    thumbnail_url: str | None = None          # a picture of the built site's home page (D-270)

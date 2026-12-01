@@ -120,6 +120,9 @@ def _zod(f: dict) -> str:
         base = f"z.boolean({{ error: {check} }})"
     elif k == "reference":
         base = f"z.uuid({{ error: {_ts('Please choose a valid ' + label.lower() + '.')} }})"
+    elif k == "image":                                   # a photo the visitor uploaded through this site (D-270)
+        base = (f"z.string({{ error: {fill if f['required'] else check} }})"
+                f".regex(/^\\/visitor-files\\/[0-9a-f-]{{36}}\\/[0-9a-f]{{32}}$/, {{ error: {_ts('Please upload ' + chr(39) + label + chr(39) + ' again.')} }})")
     elif k == "email":
         email_msg = "Please check '" + label + "': an email address like name@example.com"
         base = f"z.email({{ error: {_ts(email_msg)} }})"

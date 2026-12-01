@@ -2,10 +2,16 @@
 
 import Link from "next/link";
 import { BuildEvent, FrontendInput } from "@/services/requests";
+import { useState } from "react";
+import { ApiError } from "@/services/client";
+import { downloadSite } from "@/services/projects";
 
 /** The frontend agent at work (D-240): its progress, what it received from the plan, and the live site. The
  *  preview is FORGE's dev server; it updates itself over its own WebSocket as the agent writes each page. */
-export function BuildPanel({ events, running, detailsHref }: { events: BuildEvent[]; running: boolean; detailsHref?: string }) {
+export function BuildPanel({ events, running, detailsHref, projectId }: {
+  events: BuildEvent[]; running: boolean; detailsHref?: string; projectId?: string
+}) {
+  const [download, setDownload] = useState<string | null>(null);
   const input = events.find((e) => e.input)?.input;
   const url = [...events].reverse().find((e) => e.url)?.url;
   const lines = events.filter((e) => e.message);
@@ -37,10 +43,30 @@ export function BuildPanel({ events, running, detailsHref }: { events: BuildEven
           <p className="text-[15px] text-ink">
             Your site shows samples. Add your name, logo, phone and photos to make it yours.
           </p>
-          <Link href={detailsHref}
-                className="rounded-lg bg-ink px-4 py-2 text-[14px] font-medium text-paper hover:bg-ember-strong">
-            Add your business details
-          </Link>
+          <span className="flex flex-wrap items-center gap-3">
+            {projectId && (
+              <button type="button" disabled={download === "Preparing…"}
+                      className="rounded-lg border border-line px-4 py-2 text-[14px] font-medium text-ink hover:bg-paper disabled:opacity-60"
+                      onClick={async () => {
+                        setDownload("Preparing…");
+                        try {
+                          window.location.href = (await downloadSite(projectId)).url;
+                          setDownload(null);
+                        } catch (e) {
+                          setDownload(e instanceof ApiError ? e.message : "The download could not be made.");
+                        }
+                      }}>
+                {download === "Preparing…" ? "Preparing…" : "Download my website"}
+              </button>
+            )}
+            <Link href={detailsHref}
+                  className="rounded-lg bg-ink px-4 py-2 text-[14px] font-medium text-paper hover:bg-ember-strong">
+              Add your business details
+            </Link>
+          </span>
+          {download && download !== "Preparing…" && (
+            <p role="alert" className="w-full text-[13px] text-alert">{download}</p>
+          )}
         </div>
       )}
 

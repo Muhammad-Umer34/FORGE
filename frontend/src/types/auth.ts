@@ -23,6 +23,8 @@ export interface Project {
   id: string;
   name: string;
   description: string | null;
+  /** A picture of the built site's home page (D-270). */
+  thumbnail_url?: string | null;
   created_at: string;
   updated_at: string;
 }

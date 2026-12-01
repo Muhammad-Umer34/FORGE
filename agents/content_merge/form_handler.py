@@ -52,6 +52,19 @@ def group(field: ContentField) -> str:
     return "lists" if field.kind == "list" else "more"
 
 
+# Labels in the owner's words (Round 4 H11: "Photos" said nothing about the hero; "Avatarurl", "Imageurl").
+OWNER_LABELS = {"photos": "Main picture", "logo": "Logo"}
+OWNER_HINTS = {"photos": "The large picture at the top of your home page."}
+
+
+def item_label(name: str) -> str:
+    """"avatarUrl" -> "Photo", "authorName" -> "Author name"."""
+    if re.search(r"(image|avatar|photo|picture)(url)?$", name, re.I):
+        return "Photo"
+    words = re.sub(r"(?<!^)(?=[A-Z])", " ", name).replace("_", " ").strip().lower()
+    return words[:1].upper() + words[1:]
+
+
 def form_view(fields: list[ContentField], samples: dict[str, Any]) -> list[dict]:
     """The form, grouped: each field with its widget, whether it is required, its list item fields, and the sample
     shown as a hint."""
@@ -60,11 +73,13 @@ def form_view(fields: list[ContentField], samples: dict[str, Any]) -> list[dict]
         own = [f for f in fields if group(f) == gid]
         if own:
             out.append({"id": gid, "title": title, "fields": [{
-                "key": f.key, "label": f.label, "widget": widget(f), "required": f.required,
-                "items": [{"name": i.name, "label": i.name.replace("_", " ").capitalize(),
+                "key": f.key, "label": OWNER_LABELS.get(f.key, f.label), "widget": widget(f),
+                "required": f.required and f.key not in OPTIONAL,
+                "items": [{"name": i.name, "label": item_label(i.name),
                            "widget": "image" if i.kind == "image" or i.type == "image" else i.type,
                            "required": i.required} for i in f.item_fields],
-                "hint": _hint(samples.get(f.key)), "networks": list(SOCIAL) if widget(f) == "social" else None,
+                "hint": OWNER_HINTS.get(f.key) or _hint(samples.get(f.key)),
+                "networks": list(SOCIAL) if widget(f) == "social" else None,
             } for f in own]})
     return out
 
@@ -75,7 +90,7 @@ def _hint(sample: Any) -> Any:
 
 def filled(fields: list[ContentField], values: dict[str, Any]) -> tuple[int, int]:
     """(required fields filled, required fields): the site's sample banner goes when they match."""
-    required = [f for f in fields if f.required]
+    required = [f for f in fields if f.required and f.key not in OPTIONAL]
     return sum(1 for f in required if _present(values.get(f.key))), len(required)
 
 
@@ -129,22 +144,48 @@ def _typed(kind: str, value: Any, label: str, problems: Problems, key: str, asse
     return None
 
 
+# A name or handle becomes the network's own link (owners type "@ayeshascakes", not a whole link).
+PROFILE = {"facebook": "https://facebook.com/{}", "instagram": "https://instagram.com/{}",
+           "tiktok": "https://tiktok.com/@{}", "youtube": "https://youtube.com/@{}",
+           "linkedin": "https://linkedin.com/in/{}", "x": "https://x.com/{}"}
+_HANDLE = re.compile(r"^[A-Za-z0-9._-]{1,60}$")
+OPTIONAL = {"social_handles"}          # owners add only the networks they have; none is fine
+
+
+def social_link(network: str, text: str) -> str | None:
+    """The full https link for what the owner typed: a link, "instagram.com/name", "@name", "name", or for WhatsApp
+    a phone number. None when it cannot be one of this network's links."""
+    from agents.frontend_generator.compiler import whatsapp_number
+    hosts, text = SOCIAL.get(network), " ".join(str(text).split())
+    if not hosts or not text:
+        return None
+    bare = re.sub(r"^(https?://)?(www\.)?", "", text, flags=re.I)
+    host = bare.split("/")[0].lower()
+    if any(host == h or host.endswith("." + h) for h in hosts):
+        return "https://" + bare if "/" in bare.strip("/") else None       # a link needs a page, not just the site
+    if network == "whatsapp":
+        digits = whatsapp_number(text)
+        return f"https://wa.me/{digits}" if 10 <= len(digits) <= 15 and _PHONE.match(text) else None
+    handle = text.lstrip("@")
+    return PROFILE[network].format(handle) if _HANDLE.match(handle) else None
+
+
 def _social(value: Any, problems: Problems, key: str) -> dict | None:
     if not isinstance(value, dict):
         if value not in (None, ""):
             problems[key] = "Please check your social links."
         return None
     out = {}
-    for network, link in value.items():
-        if link in (None, ""):
+    for network, typed in value.items():
+        if typed in (None, ""):
             continue
-        hosts = SOCIAL.get(network)
-        text = str(link).strip()
-        host = re.sub(r"^https://(www\.)?", "", text.lower()).split("/")[0] if text.lower().startswith("https://") else ""
-        if not hosts or not any(host == h or host.endswith("." + h) for h in hosts):
-            problems[key] = f"Please give your {network.capitalize() if hosts else network} link as https://{(hosts or ['...'])[0]}/..."
+        link = social_link(network, typed)
+        if not link:
+            name = {"x": "X (Twitter)", "whatsapp": "WhatsApp"}.get(network, network.capitalize())
+            hint = "your WhatsApp number" if network == "whatsapp" else f"your {name} name (like @yourname) or link"
+            problems[key] = f"Please check {name}: type {hint}." if network in SOCIAL else "Please check your social links."
             return None
-        out[network] = text
+        out[network] = link
     return out or None
 
 

@@ -154,7 +154,9 @@ class SiteAsset(Base):
     key: Mapped[str] = mapped_column(String(80))
     filename: Mapped[str] = mapped_column(String(200))
     mime: Mapped[str] = mapped_column(String(40))
-    bytes: Mapped[bytes] = mapped_column(BYTEA)
+    bytes: Mapped[bytes | None] = mapped_column(BYTEA, nullable=True)     # uploads before Storage (D-270)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)          # the public link in Supabase Storage
+    path: Mapped[str | None] = mapped_column(Text, nullable=True)         # "<project>/<id>", all stored widths
     sha256: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

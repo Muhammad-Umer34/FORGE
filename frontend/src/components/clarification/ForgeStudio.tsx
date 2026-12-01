@@ -286,7 +286,8 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
       <main id="main" className="relative z-[1] mx-auto w-full max-w-3xl flex-1 px-5 pt-12 pb-16 sm:px-8 sm:pt-16">
         {(busy || opening) && <ProgressNote key={busy ?? "restore"} busy={busy ?? "restore"} />}
         {buildEvents.length > 0 && (
-          <BuildPanel events={buildEvents} running={busy === "approve"} detailsHref={`/projects/${projectId}/details`} />
+          <BuildPanel events={buildEvents} running={busy === "approve"} detailsHref={`/projects/${projectId}/details`}
+                      projectId={projectId} />
         )}
 
         <div aria-busy={busy !== null} className={busy ? "pointer-events-none opacity-50 transition-opacity duration-300" : "transition-opacity duration-300"}>

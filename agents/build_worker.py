@@ -131,6 +131,43 @@ def _link(target: Path, link: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
+DOWNLOAD_README = """Your website, made with FORGE.
+
+Run it on your computer (Node.js 20 or newer):
+    npm install
+    npm run dev          then open http://localhost:3000
+
+Put it online: any Next.js host works (for example Vercel). Forms and lists save through FORGE; set
+FORGE_API_URL and FORGE_SITE_KEY as in .env.example to keep them working.
+"""
+
+
+def site_zip(files: dict[str, str | bytes]) -> bytes:
+    """The whole site as a zip the owner can keep (D-270): the template, the catalogue parts and the site's own files,
+    without installed packages or build output (they are made again by `npm install`)."""
+    import io
+    import zipfile
+    out: dict[str, bytes] = {}
+    for path in TEMPLATE.rglob("*"):
+        rel = path.relative_to(TEMPLATE)
+        if path.is_file() and not (set(rel.parts) & _NOT_COPIED):
+            out[rel.as_posix()] = path.read_bytes()
+    for tsx in CATALOGUE.glob("*.tsx"):
+        out[f"components/{tsx.name}"] = tsx.read_bytes()
+    for rel, content in files.items():
+        try:
+            _safe_path(Path("/site"), rel)                # the same path checks as a build folder
+        except BuildError:
+            continue                                      # never over the template or outside the site
+        out[rel] = content.encode("utf-8") if isinstance(content, str) else content
+    out["README.txt"] = DOWNLOAD_README.encode("utf-8")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for rel in sorted(out):
+            archive.writestr(f"website/{rel}", out[rel])
+    return buffer.getvalue()
+
+
 def prepare(files: dict[str, str | bytes], build_id: str | None = None) -> Path:
     """A fresh build folder: template + catalogue + the site's files + a link to the shared packages."""
     if not (TEMPLATE / "node_modules" / "next").is_dir():

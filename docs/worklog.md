@@ -6,6 +6,42 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-11-30 · Pictures and files in Supabase Storage, days 1-3 (D-270)
+
+**What**
+- Buckets `site-images` (public), `visitor-uploads`, `site-downloads` (private) created on Supabase with size and
+  type limits (with Umar's OK, as part of the approved plan).
+- `backend/services/storage.py` (Supabase REST with the service key; an in-memory stand-in for tests),
+  `backend/services/images.py` (decode and save again, no EXIF, WebP 400/800/1600, logo icons, share card).
+- Migration 0011: `site_assets.url`, `path`, `bytes` optional. `scripts/move_images_to_storage.py` moves older pictures.
+- Business details and Site data pictures are stored as links; files removed with their picture, row or project.
+- The theme logo becomes the site logo; favicon and home-screen icon; a share card on "Update my site";
+  "Main picture" and owner-word labels ("Photo" for avatarUrl); several gallery photos at once, moved up and down.
+- Visitors attach a photo to a form ("Photo" field type, `POST /api/site-data/visitor-files`, site route
+  `app/api/visitor-files`); the owner opens it through a 10-minute link ("View photo" in Site data).
+- "Download my website": a zip in private storage, one-hour link, from the "site is ready" panel.
+- A home-page thumbnail after each build, shown on the projects list.
+
+**Checked** `tests/test_images.py` (16: location removed, three widths, never enlarged, fake pictures refused, icons,
+share card, layout icons and card, visitor photos private and only this site's, the download, thumbnails local
+only), plus the business details, content apply and owner data tests (updated for links). Studio type check and
+lint clean.
+
+**Live** (2026-12-01, keys in `.env`, migration 0011 applied with Umar's OK, no older pictures to move): Storage
+upload, public read, signed link and delete; a logo and a main picture uploaded in the studio (previews from the
+400 px width); "Update my site" put the logo icons (32, 180 px), the share card (1200x630, brand colour, logo, name,
+headline) and the pictures' Storage links into the site; the download zip (5 pages, 91 files) through a signed link,
+its public link refused; a thumbnail captured (1280x800) and stored.
+
+**Social links (D-271)** "+ Add a link..." with one box per added network; names and handles become links; never
+required. `tests/test_content_form.py` +13 cases.
+
+**Open** A visitor photo needs a "Photo" field on a form (tested by API only). A deleted public picture stays in the
+CDN cache for a while (unique links, so harmless). The Supabase session pooler hit its 15-client limit once while the
+backend ran (KI-35).
+
+---
+
 ## 2026-11-30 · Round 4 fixes, day 3: delivery areas and typed field changes (H6, D-269)
 
 **What**

@@ -47,3 +47,18 @@ export async function forgeFile(path: string): Promise<Response | null> {
     return null
   }
 }
+
+/** A visitor's photo passed on to FORGE as it came (D-270); FORGE checks and cleans it. */
+export async function forgeUpload(body: FormData): Promise<ForgeAnswer> {
+  const link = connected()
+  if (!link) return { status: 503, body: { ok: false, message: "Sending photos is not switched on for this preview yet." } }
+  try {
+    const res = await fetch(`${link.url}/api/site-data/visitor-files`, {
+      method: "POST", headers: { "X-Forge-Site-Key": link.key }, body, cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+    return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, unknown> }
+  } catch {
+    return { status: 502, body: { ok: false, message: "We couldn't send the photo. Please try again." } }
+  }
+}

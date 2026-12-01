@@ -94,11 +94,17 @@ async def create_project(session: AsyncSession, owner_id: uuid.UUID, name: str,
 
 
 async def list_projects(session: AsyncSession, owner_id: uuid.UUID) -> list[Project]:
+    from backend.db.tables import SiteAsset
     async with session.begin():  # short transaction, closed before returning (rows stay loaded)
-        result = await session.scalars(
+        result = list(await session.scalars(
             select(Project).where(Project.owner_id == owner_id).order_by(Project.created_at, Project.id)
-        )
-        return list(result)
+        ))
+        thumbs = dict((await session.execute(select(SiteAsset.project_id, SiteAsset.url).where(
+            SiteAsset.project_id.in_([p.id for p in result]), SiteAsset.key == "thumbnail"))).all()) if result else {}
+    for p in result:                       # the 800 px width is plenty for a card (D-270)
+        url = thumbs.get(p.id)
+        p.thumbnail_url = url.replace("-1600.webp", "-800.webp") if url else None
+    return result
 
 
 async def delete_project(session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID) -> list[str] | None:

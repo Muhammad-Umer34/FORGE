@@ -180,6 +180,11 @@ export function ProjectsScreen() {
             <ul className="grid gap-4 sm:grid-cols-2">
               {projects.map((project) => (
                 <li key={project.id} className="group relative flex flex-col rounded-2xl border border-line bg-surface p-5 shadow-card transition-colors hover:border-ember/50">
+                  {project.thumbnail_url && (
+                    // eslint-disable-next-line @next/next/no-img-element -- a picture in the owner's Storage, already sized
+                    <img src={project.thumbnail_url} alt="" loading="lazy"
+                         className="-mx-5 -mt-5 mb-4 aspect-[16/10] w-[calc(100%+2.5rem)] rounded-t-2xl border-b border-line object-cover object-top" />
+                  )}
                   <h2 className="pr-8 text-[17px] font-semibold text-ink">
                     <Link href={`/projects/${project.id}`} className="after:absolute after:inset-0 after:rounded-2xl focus:outline-none">
                       {project.name}

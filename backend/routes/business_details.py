@@ -12,7 +12,7 @@ import uuid
 from collections import defaultdict
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,25 +23,17 @@ from backend.core.config import settings
 from backend.core.deps import get_verified_user_id
 from backend.db.session import get_session
 from backend.db.tables import BusinessDetails, Project, SiteAsset
+from backend.services import images
+from backend.services.storage import StorageError
+
+STORAGE_DOWN = "Pictures cannot be saved right now. Please try again in a minute."
 
 router = APIRouter(prefix="/api/projects/{project_id}/details", tags=["Business details"])
-MAX_IMAGES = 20
-# PNG, JPEG and WebP, told by their first bytes, never by the file name. No SVG: it can carry scripts.
-_SIGNATURES = [(b"\x89PNG\r\n\x1a\n", "image/png", "png"), (b"\xff\xd8\xff", "image/jpeg", "jpg")]
+MAX_IMAGES = 60            # a gallery list holds up to 30 photos, plus the logo and main picture
 
 
 def _refused(status: int, message: str, field: str | None = None, **extra) -> JSONResponse:
     return JSONResponse(status_code=status, content={"ok": False, "message": message, "field": field, **extra})
-
-
-def image_type(data: bytes) -> tuple[str, str] | None:
-    """(mime, extension) of a PNG, JPEG or WebP, else None."""
-    for signature, mime, ext in _SIGNATURES:
-        if data.startswith(signature):
-            return mime, ext
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp", "webp"
-    return None
 
 
 async def _owned(session: AsyncSession, project_id: uuid.UUID, user_id: uuid.UUID) -> bool:
@@ -142,17 +134,21 @@ async def upload_image(project_id: uuid.UUID, key: str = Query(..., max_length=8
     data = await file.read(settings.MAX_IMAGE_UPLOAD_BYTES + 1)
     if len(data) > settings.MAX_IMAGE_UPLOAD_BYTES:
         return _refused(413, f"Please use an image under {settings.MAX_IMAGE_UPLOAD_BYTES // 1_048_576} MB.", key)
-    kind = image_type(data)
-    if not kind:
-        return _refused(422, "Please upload a PNG, JPEG or WebP image.", key)
-    count = await session.scalar(select(func.count()).select_from(SiteAsset).where(SiteAsset.project_id == project_id))
+    count = await session.scalar(select(func.count()).select_from(SiteAsset).where(
+        SiteAsset.project_id == project_id, SiteAsset.key != "data:photo"))
     if count >= MAX_IMAGES:
         return _refused(422, f"A site can keep at most {MAX_IMAGES} pictures. Remove one first.", key)
-    asset = SiteAsset(project_id=project_id, key=key, filename=(file.filename or "image")[:200], mime=kind[0],
-                      bytes=data, sha256=hashlib.sha256(data).hexdigest())
+    try:                                         # cleaned and stored in three widths in Supabase Storage (D-270)
+        stored = await images.store(str(project_id), data, with_icons=key == "logo")
+    except images.ImageRefused as error:
+        return _refused(422, str(error), key)
+    except StorageError:
+        return _refused(503, STORAGE_DOWN, key)
+    asset = SiteAsset(project_id=project_id, key=key, filename=(file.filename or "image")[:200], mime="image/webp",
+                      url=stored["url"], path=stored["path"], sha256=hashlib.sha256(data).hexdigest())
     session.add(asset)
     await session.commit()
-    return {"ok": True, "id": str(asset.id), "key": key, "mime": kind[0], "size": len(data)}
+    return {"ok": True, "id": str(asset.id), "key": key, "mime": "image/webp", "size": len(data), "url": stored["url"]}
 
 
 async def _asset(session, project_id, user_id, image_id) -> SiteAsset | None:
@@ -168,6 +164,8 @@ async def get_image(project_id: uuid.UUID, image_id: uuid.UUID, user_id: uuid.UU
     asset = await _asset(session, project_id, user_id, image_id)
     if not asset:
         return _refused(404, "Picture not found.")
+    if asset.url:                                # public in Storage: the studio shows the small width
+        return RedirectResponse(images.sized(asset.url, 400))
     return Response(asset.bytes, media_type=asset.mime, headers={"Cache-Control": "private, max-age=3600",
                                                                  "X-Content-Type-Options": "nosniff"})
 
@@ -178,8 +176,13 @@ async def delete_image(project_id: uuid.UUID, image_id: uuid.UUID, user_id: uuid
     asset = await _asset(session, project_id, user_id, image_id)
     if not asset:
         return _refused(404, "Picture not found.")
+    path = asset.path
     await session.delete(asset)
     await session.commit()
+    try:
+        await images.remove(path)
+    except StorageError:                         # the row is gone; a stray file costs only space
+        pass
     return {"ok": True}
 
 
@@ -188,7 +191,70 @@ async def site_images(session: AsyncSession, project_id) -> dict[str, bytes]:
     """The owner's images as the site's files (public/uploads/...), at the paths the pages point to (D-260)."""
     from agents.content_merge.injector import upload_paths
     rows = (await session.scalars(select(SiteAsset).where(SiteAsset.project_id == project_id))).all()
-    return upload_paths({str(a.id): (a.key, a.mime, a.bytes) for a in rows})[1]
+    return upload_paths({str(a.id): (a.key, a.mime, a.url or a.bytes) for a in rows})[1]
+
+
+async def keep_logo(session: AsyncSession, project_id: uuid.UUID, data: bytes, filename: str) -> str | None:
+    """The logo the owner gave for the theme colours becomes the site's logo (D-270), unless the project has one:
+    stored like any picture, and filled in on the business details form. Returns the picture's id, or None."""
+    if await session.scalar(select(SiteAsset.id).where(SiteAsset.project_id == project_id, SiteAsset.key == "logo")):
+        return None
+    try:
+        stored = await images.store(str(project_id), data, with_icons=True)
+    except (images.ImageRefused, StorageError):
+        return None                              # the colours still work; the owner can upload a logo later
+    asset = SiteAsset(project_id=project_id, key="logo", filename=filename[:200], mime="image/webp",
+                      url=stored["url"], path=stored["path"], sha256=hashlib.sha256(data).hexdigest())
+    session.add(asset)
+    await session.flush()
+    row = await session.get(BusinessDetails, project_id)
+    if row is None:
+        session.add(BusinessDetails(project_id=project_id, values={"logo": str(asset.id)}))
+    elif not row.values.get("logo"):
+        row.values, row.updated_at = {**row.values, "logo": str(asset.id)}, func.now()
+    await session.commit()
+    return str(asset.id)
+
+
+async def save_thumbnail(session: AsyncSession, project_id: uuid.UUID, picture: bytes) -> str | None:
+    """The projects list's picture of the site (D-270): stored like any picture; the previous one is removed."""
+    try:
+        stored = await images.store(str(project_id), picture)
+    except (images.ImageRefused, StorageError):
+        return None
+    old = (await session.scalars(select(SiteAsset).where(SiteAsset.project_id == project_id,
+                                                         SiteAsset.key == "thumbnail"))).all()
+    for row in old:
+        await session.delete(row)
+    session.add(SiteAsset(project_id=project_id, key="thumbnail", filename="home.png", mime="image/webp",
+                          url=stored["url"], path=stored["path"], sha256=hashlib.sha256(picture).hexdigest()))
+    await session.commit()
+    for row in old:
+        try:
+            await images.remove(row.path)
+        except StorageError:
+            pass
+    return stored["url"]
+
+
+async def _share_card(project_id: uuid.UUID, plan: dict, values: dict, rows: list[SiteAsset]) -> str | None:
+    """The card a shared link shows, from the owner's logo, name and headline (D-270); None when storage is off."""
+    import httpx
+    name = values.get("business_name") or (plan.get("sample_content") or {}).get("business_name") or "Our business"
+    headline = next((t.get("text") or "" for t in plan.get("texts") or [] if t.get("slot_id") == "home.hero.headline"), "")
+    colour = (((plan.get("theme") or {}).get("tokens") or {}).get("light") or {}).get("primary") or "#9a3412"
+    logo_row = next((a for a in rows if str(a.id) == values.get("logo")), None)
+    logo = None
+    try:
+        if logo_row and logo_row.bytes:
+            logo = logo_row.bytes
+        elif logo_row and logo_row.url:
+            async with httpx.AsyncClient(timeout=15) as client:
+                logo = (await client.get(images.sized(logo_row.url, 400))).content
+        card = await asyncio.to_thread(images.share_card, name, headline.replace("{business_name}", name), colour, logo)
+        return await images.store_share_card(str(project_id), card)
+    except (StorageError, httpx.HTTPError):
+        return None
 
 
 _applying: dict[uuid.UUID, asyncio.Lock] = defaultdict(asyncio.Lock)   # one "Update my site" per project at a time
@@ -210,8 +276,10 @@ async def apply_details(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_
         "OR path = 'forge/build.json')"), {"r": request_id})).all())
     business_type = json.loads(files.pop("forge/build.json", "{}")).get("business_type")
     values = await _values(session, project_id)
-    assets = {str(a.id): (a.key, a.mime, a.bytes) for a in (await session.scalars(
-        select(SiteAsset).where(SiteAsset.project_id == project_id))).all()}
+    rows = (await session.scalars(select(SiteAsset).where(SiteAsset.project_id == project_id))).all()
+    assets = {str(a.id): (a.key, a.mime, a.url or a.bytes) for a in rows}
+    if share := await _share_card(project_id, plan, values, rows):
+        values = {**values, "share_image": share}
     steps: list[str] = []
     async with _applying[project_id]:
         result = await asyncio.to_thread(merge_business_facts_into_artifacts, BuildPlan.model_validate(plan),

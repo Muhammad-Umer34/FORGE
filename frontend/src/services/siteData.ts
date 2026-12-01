@@ -69,6 +69,11 @@ export function uploadPhoto(projectId: string, file: File): Promise<{ id: string
   return apiFetch(`${base(projectId)}/photo-uploads`, { method: "POST", body });
 }
 
+/** A ten-minute link to a photo a visitor sent (D-270). */
+export function visitorFileLink(projectId: string, path: string): Promise<{ url: string }> {
+  return apiFetch(`${base(projectId)}/visitor-file?path=${encodeURIComponent(path)}&width=1600`);
+}
+
 export function clearSamples(projectId: string): Promise<{ removed: number; kept: number }> {
   return apiFetch(`${base(projectId)}/clear-samples`, { method: "POST" });
 }

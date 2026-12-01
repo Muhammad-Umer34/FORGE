@@ -13,7 +13,7 @@ from datetime import timedelta
 
 import uuid
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, File, Header, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -73,6 +73,31 @@ def _limited(storage: Storage, kind: str, limit: int) -> JSONResponse | None:
 _NO_KEY = SiteDataError(401, "This site is not connected to FORGE.")
 
 
+@router.post("/visitor-files")                # a hyphen: never a table name, so it cannot hide a table's route
+async def upload_visitor_file(file: UploadFile = File(...), x_forge_site_key: str | None = Header(default=None),
+                              session: AsyncSession = Depends(get_session)):
+    """A photo a visitor attaches to a form (D-270): cleaned like every picture, kept private; the form then sends
+    the returned path, and only the owner opens it, through a signed link."""
+    from backend.services import images
+    from backend.services.storage import VISITOR_FILES, StorageError
+    storage = await _storage(session, x_forge_site_key)
+    if not storage:
+        return _refused(_NO_KEY)
+    if busy := _limited(storage, "upload", settings.LIMIT_SITE_UPLOADS_PER_10MIN):
+        return busy
+    data = await file.read(settings.MAX_IMAGE_UPLOAD_BYTES + 1)
+    if len(data) > settings.MAX_IMAGE_UPLOAD_BYTES:
+        return _answer(413, ok=False, message="Please use a photo under 2 MB.")
+    try:
+        stored = await images.store(storage.project_id, data, bucket=VISITOR_FILES)
+    except images.ImageRefused as error:
+        return _answer(422, ok=False, message=str(error))
+    except StorageError:
+        logger.exception("Visitor upload for %s failed", storage.project_id)
+        return _answer(503, ok=False, message="Photos cannot be sent right now. Please try again in a minute.")
+    return _answer(201, ok=True, path=f"/visitor-files/{stored['path']}")
+
+
 @router.post("/{table}")
 async def post_row(table: str, request: Request, x_forge_site_key: str | None = Header(default=None),
                    session: AsyncSession = Depends(get_session)):
@@ -126,6 +151,10 @@ async def get_photo(photo_id: uuid.UUID, x_forge_site_key: str | None = Header(d
     asset = await session.get(SiteAsset, photo_id)
     if not asset or str(asset.project_id) != storage.project_id or asset.key != PHOTO_KEY:
         return _answer(404, ok=False, message="Photo not found.")
+    if asset.url:                                        # moved to Storage (D-270): rows from before still work
+        from fastapi.responses import RedirectResponse
+        from backend.services.images import sized
+        return RedirectResponse(sized(asset.url, 800))
     return Response(asset.bytes, media_type=asset.mime, headers={"Cache-Control": "public, max-age=86400",
                                                                  "X-Content-Type-Options": "nosniff"})
 

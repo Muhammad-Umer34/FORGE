@@ -62,4 +62,46 @@ async def delete_project(project_id: uuid.UUID, http: Request, user_id: uuid.UUI
             await asyncio.to_thread(provision.drop, settings.SUPABASE_DB_URL, str(project_id))
         except Exception:                                # the project is gone either way; the schema can be dropped later
             logger.exception("Could not drop the storage of project %s", project_id)
+    from backend.services import storage                 # its pictures, visitors' files and downloads (D-270)
+    if store := storage.active():
+        for bucket in (storage.IMAGES, storage.VISITOR_FILES, storage.DOWNLOADS):
+            try:
+                await store.delete_prefix(bucket, str(project_id))
+            except storage.StorageError:
+                logger.exception("Could not remove the %s files of project %s", bucket, project_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{project_id}/download")
+async def download_site(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id),
+                        session: AsyncSession = Depends(get_session)):
+    """"Download my website" (D-270): the latest built site as a zip in private storage, opened through a link that
+    works for one hour."""
+    from sqlalchemy import select as _select
+
+    from agents import build_worker
+    from agents.file_store import active_store
+    from backend.db.tables import Project
+    from backend.routes.business_details import latest_build
+    from backend.services import storage
+    if not await session.scalar(_select(Project.id).where(Project.id == project_id, Project.owner_id == user_id)):
+        raise _problem(status.HTTP_404_NOT_FOUND, "project_not_found", "Project not found.")
+    built = await latest_build(session, project_id)
+    if not built:
+        raise _problem(status.HTTP_404_NOT_FOUND, "not_built", "Build your site first, then download it.")
+    store = storage.active()
+    if store is None:
+        raise _problem(status.HTTP_503_SERVICE_UNAVAILABLE, "storage_off", "Downloads are not available right now.")
+    request_id = built[1]
+    files = {p: c for p, c in (await asyncio.to_thread(active_store().read, request_id)).items()
+             if not p.startswith("forge/")}               # FORGE's own notes stay with FORGE
+    archive = await asyncio.to_thread(build_worker.site_zip, files)
+    path = f"{project_id}/website-{request_id}.zip"
+    try:
+        await store.put(storage.DOWNLOADS, path, archive, "application/zip")
+        link = await store.signed_url(storage.DOWNLOADS, path, 3600)
+    except storage.StorageError:
+        logger.exception("Download of project %s failed", project_id)
+        raise _problem(status.HTTP_503_SERVICE_UNAVAILABLE, "storage_failed", "The download could not be made. Please try again.")
+    return {"url": link, "size": len(archive)}
+

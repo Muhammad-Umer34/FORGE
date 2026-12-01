@@ -213,7 +213,7 @@ class PageOrder(BaseModel):
 
 
 FieldKind = Literal["Short text", "Long text", "Number", "Price", "Date", "Time", "Date and time", "Email", "Phone",
-                    "Web link", "Yes / No", "Choice from a list"]
+                    "Web link", "Yes / No", "Choice from a list", "Photo"]
 
 
 class FieldRequest(BaseModel):

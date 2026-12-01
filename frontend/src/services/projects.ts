@@ -22,3 +22,8 @@ export function deleteProject(projectId: string): Promise<void> {
 export function listRequests(projectId: string): Promise<RequestSummary[]> {
   return apiFetch<RequestSummary[]>(`/api/projects/${encodeURIComponent(projectId)}/requests`);
 }
+
+/** "Download my website" (D-270): a link to the latest built site as a zip, valid for one hour. */
+export function downloadSite(projectId: string): Promise<{ url: string; size: number }> {
+  return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/download`, { method: "POST" });
+}

@@ -85,6 +85,7 @@ each row (every try, wrong turns, how it was checked) is in `problem-journal.md`
 
 | # | Date | Issue | Found by | Cause | Fix | Decision |
 |---|---|---|---|---|---|---|
+| 56 | 2026-11-30 | Pictures kept as bytes in the database and copied into every preview; phone photos kept their location data | Umar's request (storage for menu and hero pictures) | No file storage | Supabase Storage with cleaned WebP widths; new owner and visitor features on it | D-270 |
 | 55 | 2026-11-30 | "Only DHA and Gulberg" was never enforced; asking for form fields in words was refused | Examiner testing round 4 (H6) | No place for areas in the brief; the change prompt could only patch entities | Areas become a required choice; typed changes add fields as owner edits | D-269 |
 | 54 | 2026-11-30 | Cakes kept in three unconnected lists; a cake added in Site data never reached the menu | Examiner testing round 4 (H3) | The menu read business details, the order form read Site data | Pages read Site data when they open; the details form drops those lists; item photos in Site data | D-268 |
 | 53 | 2026-11-30 | A new cake saved as unavailable | Examiner testing round 4 (H5) | Every tick box started unticked | New rows start from the column default | D-267 |

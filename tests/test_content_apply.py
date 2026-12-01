@@ -7,6 +7,7 @@ import uuid
 import httpx
 import psycopg
 import pytest
+from conftest import real_image
 from fastapi import FastAPI
 
 from agents import file_store, gateway
@@ -16,7 +17,7 @@ from agents.frontend_generator.compiler import compile_site, owner_schedule
 from test_backend_agent import salon_plan
 from test_integration_checks import parts
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+PNG = real_image("PNG")
 LOGO_ID = "1f0e2d3c-0000-4000-8000-000000000001"
 
 
@@ -118,16 +119,18 @@ def test_update_my_site_through_the_api(monkeypatch):
         app.dependency_overrides[get_verified_user_id] = lambda: user
         base = f"/api/projects/{pid}/details"
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t", timeout=120) as c:
-            image = (await c.post(f"{base}/images", params={"key": "logo"},
-                                  files={"file": ("logo.png", PNG, "image/png")})).json()["id"]
+            uploaded = (await c.post(f"{base}/images", params={"key": "logo"},
+                                     files={"file": ("logo.png", PNG, "image/png")})).json()
+            image, url_of["logo"] = uploaded["id"], uploaded["url"]
             await c.put(base, json={"values": {"business_name": "Glow Salon", "logo": image,
                                                "services": [{"name": "Haircut", "price": "Rs. 1,500"}]}})
             applied = await c.post(f"{base}/apply")
         await engine.dispose()
-        return applied, image
+        return applied, image, url_of
 
+    url_of = {}
     try:
-        applied, image = asyncio.run(go())
+        applied, image, _ = asyncio.run(go())
     finally:
         with psycopg.connect(url, autocommit=True) as conn:
             conn.execute("DELETE FROM users WHERE id = %s", (user,))
@@ -135,7 +138,7 @@ def test_update_my_site_through_the_api(monkeypatch):
     assert applied.status_code == 200 and body["ok"] and body["sample_banner"] is False and body["images"] == 1
     assert any("links checked" in s for s in body["steps"])
     saved = _all_text(store.read(rid))
-    assert "Glow Salon" in saved and f"/uploads/logo-{image[:8]}.png" in saved
+    assert "Glow Salon" in saved and url_of["logo"] in saved          # the Storage link, not a copied file (D-270)
 
 
 def test_the_sample_banner_in_the_layout_follows_the_required_details():

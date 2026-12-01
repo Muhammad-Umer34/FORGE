@@ -238,6 +238,8 @@ export interface ImageColours {
   background?: string;
   primary?: string | null;
   is_dark?: boolean;
+  /** The logo was kept as the site's logo (D-270). */
+  kept_as_logo?: boolean;
 }
 
 export interface ConfirmationDecision {

@@ -250,12 +250,26 @@ def _site_tx(storage: Storage, conn=None) -> Iterator:
             yield conn
 
 
+VISITOR_FILE = re.compile(r"^/visitor-files/([0-9a-f-]{36})/[0-9a-f]{32}$")
+
+
+def _visitor_files(storage: Storage, table: dict, values: dict) -> None:
+    """A photo a visitor sends is a file this site stored for them (D-270), never a link to anywhere else."""
+    for col in table["columns"]:
+        value = values.get(col["name"])
+        if col["type"] == "image" and value is not None:
+            found = VISITOR_FILE.match(value) if isinstance(value, str) else None
+            if not found or found.group(1) != storage.project_id:
+                raise SiteDataError(422, f"Please upload '{_label(col)}' again.", col["name"])
+
+
 def submit(storage: Storage, table_name: str, payload: Any, conn=None) -> dict:
     """Save one visitor submission (and an order's items) in one transaction. Returns {id, status, message}."""
     table = storage.table(table_name)
     if not table or table["role"] != "submission" or _is_child(storage, table):
         raise SiteDataError(404, "This site does not take that form.")
     values = check_submission(table, payload, storage.tz)
+    _visitor_files(storage, table, values)
     children = _children(storage, table)
     items = payload.get("items") if isinstance(payload, dict) else None
     if children and items is not None and not (isinstance(items, list) and 0 < len(items) <= 50):

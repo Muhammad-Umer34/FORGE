@@ -18,8 +18,8 @@ from agents.state import DataEntity, DataField
 # What the owner picks from, in their words -> the field type code uses.
 SIMPLE_TYPES = {"Short text": "text", "Long text": "long_text", "Number": "number", "Price": "money", "Date": "date",
                 "Time": "time", "Date and time": "datetime", "Email": "email", "Phone": "phone", "Web link": "url",
-                "Yes / No": "boolean", "Choice from a list": "choice"}
-TYPE_WORDS = {v: k for k, v in SIMPLE_TYPES.items()} | {"image": "Photo", "duration": "Length of time",
+                "Yes / No": "boolean", "Choice from a list": "choice", "Photo": "image"}
+TYPE_WORDS = {v: k for k, v in SIMPLE_TYPES.items()} | {"duration": "Length of time",
                                                          "reference": "Link to another list"}
 # Numbers an owner may change, per rule kind: (setting, unit, min, max).
 NUMBERS = {"lead_time": ("hours", "hours", 0, 720), "max_advance": ("days", "days", 1, 365),

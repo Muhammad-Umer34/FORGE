@@ -13,7 +13,7 @@ import { ApiError } from "@/services/client";
 import { imageBlob } from "@/services/businessDetails";
 import { listProjects } from "@/services/projects";
 import {
-  addRow, clearSamples, DataColumn, DataPage, DataTableSummary, deleteRow, listRows, listTables, updateRow, uploadPhoto,
+  addRow, clearSamples, DataColumn, DataPage, DataTableSummary, deleteRow, listRows, listTables, updateRow, uploadPhoto, visitorFileLink,
 } from "@/services/siteData";
 
 const GROUPS: { role: DataTableSummary["role"]; title: string }[] = [
@@ -80,6 +80,27 @@ function PhotoInput({ id, projectId, value, onChange }: {
              }} />
       {state && <span role="status" className="text-[12px] text-ink-muted">{state}</span>}
     </span>
+  );
+}
+
+/** A photo a visitor sent: opened through a short signed link, never a public one (D-270). */
+function VisitorPhotoLink({ projectId, path }: { projectId: string; path: string }) {
+  const [state, setState] = useState<string | null>(null);
+  return (
+    <button type="button" className={quiet} onClick={async () => {
+      setState("Opening…");
+      const tab = window.open("about:blank", "_blank");      // opened on the click, so pop-up blockers allow it
+      try {
+        const { url } = await visitorFileLink(projectId, path);
+        if (tab) tab.location.href = url; else window.location.href = url;
+        setState(null);
+      } catch (e) {
+        tab?.close();
+        setState(e instanceof ApiError ? e.message : "Could not open the photo.");
+      }
+    }}>
+      {state ?? "View photo"}
+    </button>
   );
 }
 
@@ -303,7 +324,9 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
                                 )}
                                 {columns.map((c) => (
                                   <td key={c.name} className="max-w-[16rem] truncate px-3 py-2 text-ink" title={String(row[c.name] ?? "")}>
-                                    {shown(row[c.name], c, page.names)}
+                                    {c.type === "image" && String(row[c.name] ?? "").startsWith("/visitor-files/") ? (
+                                      <VisitorPhotoLink projectId={projectId} path={String(row[c.name])} />
+                                    ) : shown(row[c.name], c, page.names)}
                                   </td>
                                 ))}
                                 <td className="whitespace-nowrap px-3 py-2 text-ink-muted">

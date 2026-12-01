@@ -2,6 +2,7 @@
 the owner keeps their own lists, and visitors' submissions are never deleted."""
 import asyncio
 import uuid
+from conftest import real_image
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -143,7 +144,7 @@ def test_sample_rows_in_use_stay_and_the_rest_go(site):
 
 
 
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+PNG = real_image("PNG")
 
 
 def test_item_photos_reach_only_this_sites_pages(site):                  # H3, D-268 (Round 4)
@@ -161,19 +162,42 @@ def test_item_photos_reach_only_this_sites_pages(site):                  # H3, D
             bad = await client.post(f"{base}/photo-uploads", files={"file": ("a.svg", b"<svg/>", "image/svg+xml")})
             up = (await client.post(f"{base}/photo-uploads", files={"file": ("cake.png", PNG, "image/png")})).json()
             added = await client.post(f"{base}/services", json={"name": "Cake", "duration": 30, "photo": up["url"]})
-            photo = up["url"].rsplit("/", 1)[1]
-            read = await client.get(f"/api/site-data/photos/{photo}", headers={"X-Forge-Site-Key": site["key"]})
-            no_key = await client.get(f"/api/site-data/photos/{photo}")
-        with psycopg.connect(_url(), autocommit=True) as conn:       # a business-details upload is not an item photo
-            logo = conn.execute("INSERT INTO site_assets (project_id, key, filename, mime, bytes, sha256) VALUES "
-                                "(%s, 'logo', 'l.png', 'image/png', %s, 'x') RETURNING id", (site["project"], PNG)).fetchone()[0]
+        with psycopg.connect(_url(), autocommit=True) as conn:       # a photo from before Storage, and a logo
+            old, logo = (conn.execute("INSERT INTO site_assets (project_id, key, filename, mime, bytes, sha256) VALUES "
+                                      "(%s, %s, 'p.png', 'image/png', %s, 'x') RETURNING id",
+                                      (site["project"], key, PNG)).fetchone()[0] for key in ("data:photo", "logo"))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            read = await client.get(f"/api/site-data/photos/{old}", headers={"X-Forge-Site-Key": site["key"]})
+            no_key = await client.get(f"/api/site-data/photos/{old}")
             other = await client.get(f"/api/site-data/photos/{logo}", headers={"X-Forge-Site-Key": site["key"]})
         await engine.dispose()
         return bad, up, added, read, no_key, other
 
     bad, up, added, read, no_key, other = asyncio.run(scenario())
-    assert bad.status_code == 422 and up["url"].startswith("/api/photos/")
+    assert bad.status_code == 422 and up["url"].startswith("https://storage.test/site-images/")   # D-270
+    assert up["url"].endswith("-800.webp")
     assert added.status_code == 200, added.text
     assert read.status_code == 200 and read.content == PNG and read.headers["content-type"] == "image/png"
     assert no_key.status_code == 401 and other.status_code == 404
+
+
+def test_the_owner_opens_a_visitors_photo_through_a_short_link(site):          # D-270
+    async def scenario():
+        engine = new_engine()
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[get_session] = session_dependency(engine)
+        app.dependency_overrides[get_verified_user_id] = lambda: site["user"]
+        base = f"/api/projects/{site['project']}/data/visitor-file"
+        mine = f"/visitor-files/{site['project']}/{'a' * 32}"
+        other = f"/visitor-files/{uuid.uuid4()}/{'a' * 32}"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            got = await client.get(base, params={"path": mine})
+            theirs = await client.get(base, params={"path": other})
+            odd = await client.get(base, params={"path": mine, "width": 123})
+        await engine.dispose()
+        return got, theirs, odd
+
+    got, theirs, odd = asyncio.run(scenario())
+    assert got.status_code == 200 and "visitor-uploads" in got.json()["url"] and "expires=600" in got.json()["url"]
+    assert theirs.status_code == 404 and odd.status_code == 404

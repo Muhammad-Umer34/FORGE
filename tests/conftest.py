@@ -17,3 +17,29 @@ _LIMITS = [
 def generous_limits(monkeypatch):
     for name in _LIMITS:
         monkeypatch.setattr(settings, name, 1_000_000)
+
+
+@pytest.fixture(autouse=True)
+def memory_storage():
+    """Pictures and files go to memory in every test, never to the real Supabase Storage (D-270)."""
+    from backend.services import storage
+    store = storage.MemoryStorage()
+    storage.use(store)
+    yield store
+    storage.use(None)
+
+
+def real_image(fmt: str = "PNG", size: tuple[int, int] = (40, 30), gps: bool = False) -> bytes:
+    """A small decodable picture; `gps` adds a location in its EXIF data, as phone photos have."""
+    import io
+
+    from PIL import Image
+    image = Image.new("RGB", size, (200, 120, 40))
+    buffer = io.BytesIO()
+    if gps:
+        exif = Image.Exif()
+        exif[0x8825] = {1: "N", 2: (31.0, 31.0, 0.0), 3: "E", 4: (74.0, 21.0, 0.0)}   # GPSInfo: Lahore
+        image.save(buffer, fmt, exif=exif)
+    else:
+        image.save(buffer, fmt)
+    return buffer.getvalue()

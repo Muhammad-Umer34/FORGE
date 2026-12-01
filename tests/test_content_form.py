@@ -54,7 +54,7 @@ def test_good_values_are_kept_and_cleaned():
     ("email", "not-an-email", "an email address"),
     ("map_embed_url", "javascript:alert(1)", "https://"),
     ("map_embed_url", "http://maps.google.com", "https://"),
-    ("social_handles", {"instagram": "https://evil.example/glow"}, "instagram.com"),
+    ("social_handles", {"instagram": "https://evil.example/glow"}, "@yourname"),
     ("social_handles", "just text", "social links"),
     ("hours", [{"day": "Monday", "opens": "18:00", "closes": "09:00"}], "opening before closing"),
     ("hours", [{"day": "Funday", "opens": "09:00", "closes": "18:00"}], "opening hours"),
@@ -73,3 +73,29 @@ def test_the_banner_count_follows_the_required_fields():
     assert filled(FIELDS, {}) == (0, 2)
     assert filled(FIELDS, {"business_name": "Glow", "phone": "", "members": []}) == (1, 2)
     assert filled(FIELDS, {"business_name": "Glow", "phone": "0300 1234567"}) == (2, 2)
+
+
+@pytest.mark.parametrize("network, typed, link", [
+    ("instagram", "@ayeshascakes", "https://instagram.com/ayeshascakes"),
+    ("instagram", "ayeshascakes", "https://instagram.com/ayeshascakes"),
+    ("instagram", "instagram.com/ayeshascakes", "https://instagram.com/ayeshascakes"),
+    ("instagram", "http://www.instagram.com/ayeshascakes/", "https://instagram.com/ayeshascakes/"),
+    ("facebook", "Ayesha.Cakes", "https://facebook.com/Ayesha.Cakes"),
+    ("tiktok", "@ayesha", "https://tiktok.com/@ayesha"),
+    ("youtube", "ayeshabakes", "https://youtube.com/@ayeshabakes"),
+    ("whatsapp", "0300 1234567", "https://wa.me/923001234567"),
+    ("instagram", "https://evil.example/x", None),
+    ("instagram", "my cakes page", None),
+    ("instagram", "instagram.com", None),
+    ("whatsapp", "call me", None),
+])
+def test_owners_can_type_a_name_handle_or_link(network, typed, link):
+    from agents.content_merge.form_handler import social_link
+    assert social_link(network, typed) == link
+
+
+def test_social_links_are_never_required():
+    from agents.content_merge.form_handler import filled
+    from agents.state import ContentField
+    fields = [ContentField(key="social_handles", label="Social handles", kind="fact", type="text", required=True)]
+    assert filled(fields, {}) == (0, 0)

@@ -108,6 +108,9 @@ export function ThemeSources({ left, notice, busy, onReadImage, onUse }: ThemeSo
 
       {panel === "logo" && result && (
         <div className="mt-4">
+          {result.kept_as_logo && (
+            <p className="mb-2 text-[13px] text-ink-muted">We also saved it as your site&apos;s logo. You can change it later in Business details.</p>
+          )}
           {result.monochrome || result.colours.length === 0 ? (
             <p className="text-[13px] text-ink-muted">
               Your logo is black and white, so it has no brand colour to use. Keep one of the themes above, or try a screenshot.

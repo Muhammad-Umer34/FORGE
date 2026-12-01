@@ -208,6 +208,27 @@ _MAX_EVENTS = 200
 _background: set[asyncio.Task] = set()      # keeps running build tasks referenced until they end
 
 
+async def _thumbnail(request_id: str) -> None:
+    """After a build, a picture of the site's home page for the projects list (D-270). Never fails the build."""
+    from sqlalchemy import select
+
+    from agents import thumbnail
+    from backend.db.tables import WebsiteRequest
+    from backend.routes.business_details import save_thumbnail
+    from backend.services import storage
+    live = preview.get(request_id)
+    if not live or storage.active() is None:
+        return
+    try:
+        picture = await asyncio.to_thread(thumbnail.capture, live.url)
+        async with app_sessionmaker()() as session:
+            project_id = await session.scalar(select(WebsiteRequest.project_id).where(WebsiteRequest.id == request_id))
+            if project_id:
+                await save_thumbnail(session, project_id, picture)
+    except Exception:                                    # a missing browser or a slow page: just no picture
+        logger.warning("No thumbnail for %s", request_id, exc_info=True)
+
+
 def start_in_background(app, request_id: str, graph_input, held) -> None:
     """Run the rest of the graph without the HTTP request waiting (the build can outlast the proxy's 180 s, D-181).
     `held` is the request's one-step lock, already taken by the caller and released when the run ends."""
@@ -222,6 +243,7 @@ def start_in_background(app, request_id: str, graph_input, held) -> None:
             logger.exception("Background run %s stopped", request_id)
         finally:
             await held.__aexit__(None, None, None)
+        await _thumbnail(request_id)
 
     task = asyncio.create_task(go())
     _background.add(task)
@@ -435,13 +457,13 @@ async def events(http: Request, request_id: str = Depends(_owned_request)):
 
 
 @router.post("/{request_id}/image")
-async def read_image_colours(http: Request, request_id: str = Depends(_owned_request), file: UploadFile = File(...),
-                             kind: str = Query("logo", pattern="^(logo|screenshot)$"),
+async def read_image_colours(http: Request, project_id: uuid.UUID, request_id: str = Depends(_owned_request),
+                             file: UploadFile = File(...), kind: str = Query("logo", pattern="^(logo|screenshot)$"),
                              user_id: uuid.UUID = Depends(get_verified_user_id), session: AsyncSession = Depends(get_session)):
     """
     Colours from an uploaded logo or website screenshot (theme Phase 2, D-163, D-164). Local code only
-    (Pillow + Material quantizer), no model call. The image is read in memory and never stored; the user
-    then picks a colour and sends it as a 'theme_source' confirmation decision.
+    (Pillow + Material quantizer), no model call; the user then picks a colour and sends it as a 'theme_source'
+    confirmation decision. A screenshot is never stored; a logo is kept as the site's logo (D-270).
     """
     await _pending(http, request_id, "confirmation")
     try:
@@ -451,9 +473,13 @@ async def read_image_colours(http: Request, request_id: str = Depends(_owned_req
     data = await file.read(logo_colours.MAX_BYTES + 1)
     try:
         extract = logo_colours.logo_colours if kind == "logo" else logo_colours.screenshot_colours
-        return await run_in_threadpool(extract, data)
+        colours = await run_in_threadpool(extract, data)
     except logo_colours.ImageError as error:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error))
+    if kind == "logo":
+        from backend.routes.business_details import keep_logo
+        colours["kept_as_logo"] = bool(await keep_logo(session, project_id, data, file.filename or "logo"))
+    return colours
 
 
 @router.post("/{request_id}/preview")

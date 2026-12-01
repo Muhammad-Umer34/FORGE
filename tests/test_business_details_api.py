@@ -6,19 +6,21 @@ import uuid
 import httpx
 import psycopg
 import pytest
+from conftest import real_image
 from fastapi import FastAPI
 
 from agents.database_generator.provision import plain_url
 from backend.core.config import settings
 from backend.core.deps import get_verified_user_id
 from backend.db.session import get_session
-from backend.routes.business_details import MAX_IMAGES, image_type, router
+from backend.routes.business_details import MAX_IMAGES, router
+from backend.services.images import image_type
 from pg_support import migrate_test_database, new_engine, requires_db, session_dependency
 from test_backend_agent import salon_plan
 
 pytestmark = requires_db
-PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
-JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 64
+PNG = real_image("PNG")
+JPEG = real_image("JPEG")
 WEBP = b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"\x00" * 64
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
 
@@ -65,8 +67,8 @@ def run(scenario):
 
 
 def test_images_are_told_by_their_bytes():
-    assert image_type(PNG)[0] == "image/png" and image_type(JPEG)[0] == "image/jpeg"
-    assert image_type(WEBP)[0] == "image/webp"
+    assert image_type(PNG) == "image/png" and image_type(JPEG) == "image/jpeg"
+    assert image_type(WEBP) == "image/webp"
     assert image_type(SVG) is None and image_type(b"MZ\x90\x00 an exe renamed .png") is None
 
 
@@ -107,7 +109,7 @@ def test_saving_checks_each_field_and_keeps_partial_answers(project):
     assert got.json()["values"] == {"business_name": "Glow Salon"}       # services live in Site data (D-268)
 
 
-def test_uploads_are_checked_and_only_the_owner_reaches_them(project):
+def test_uploads_are_checked_and_only_the_owner_reaches_them(project, memory_storage):
     base = f"/api/projects/{project['project']}/details"
     _built(project["project"])
 
@@ -134,12 +136,14 @@ def test_uploads_are_checked_and_only_the_owner_reaches_them(project):
         return good, svg, renamed, unknown, huge, saved, mine, theirs, theirs_form, over, gone
 
     good, svg, renamed, unknown, huge, saved, mine, theirs, theirs_form, over, gone = run(scenario)
-    assert good.status_code == 200 and good.json()["mime"] == "image/png"
+    assert good.status_code == 200 and good.json()["mime"] == "image/webp"          # cleaned and stored (D-270)
+    stored = [path for (bucket, path) in memory_storage.files if bucket == "site-images"]
+    assert stored and all(path.startswith(f"{project['project']}/") for path in stored)
     assert svg.status_code == 422 and renamed.status_code == 422 and "PNG, JPEG or WebP" in svg.json()["message"]
     assert unknown.status_code == 422 and huge.status_code == 413
-    assert saved.status_code == 200 and mine.content == PNG and mine.headers["x-content-type-options"] == "nosniff"
+    assert saved.status_code == 200 and mine.status_code == 307 and mine.headers["location"].endswith("-400.webp")
     assert theirs.status_code == 404 and theirs_form.status_code == 404
-    assert over.status_code == 422 and "at most 20" in over.json()["message"] and gone.json()["ok"]
+    assert over.status_code == 422 and f"at most {MAX_IMAGES}" in over.json()["message"] and gone.json()["ok"]
 
 
 def test_deleting_the_project_removes_details_and_images(project):
@@ -157,3 +161,25 @@ def test_deleting_the_project_removes_details_and_images(project):
         left = [conn.execute(f"SELECT count(*) FROM {t} WHERE project_id = %s", (project["project"],)).fetchone()[0]
                 for t in ("business_details", "site_assets")]
     assert left == [0, 0]
+
+
+def test_the_theme_logo_becomes_the_site_logo_once(project, memory_storage):     # D-270
+    from backend.db.session import make_sessionmaker
+    from backend.routes.business_details import keep_logo
+
+    async def go():
+        engine = new_engine()
+        try:
+            async with make_sessionmaker(engine)() as session:
+                first = await keep_logo(session, project["project"], PNG, "logo.png")
+                again = await keep_logo(session, project["project"], PNG, "other.png")
+            return first, again
+        finally:
+            await engine.dispose()
+
+    first, again = asyncio.run(go())
+    assert first and again is None                                    # an existing logo is never replaced
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        values = conn.execute("SELECT values FROM business_details WHERE project_id = %s", (project["project"],)).fetchone()[0]
+    assert values["logo"] == first
+    assert any(path.endswith("-icon-180.png") for _, path in memory_storage.files)

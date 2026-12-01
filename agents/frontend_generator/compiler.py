@@ -458,6 +458,13 @@ def _layout(site: Site) -> str:
     home_title = site.text(f"home.{fixed.SEO[0]}", "title") or site.business
     meta = {"title": {"default": home_title, "template": f"%s · {site.business}"},
             "description": site.text(f"home.{fixed.SEO[0]}", "description") or ""}
+    logo, share = site.owner.get("logo"), site.owner.get("share_image")
+    if isinstance(logo, str) and logo.endswith("-1600.webp"):      # the owner's logo in Storage has icons (D-270)
+        base = logo.removesuffix("-1600.webp")
+        meta["icons"] = {"icon": f"{base}-icon-32.png", "apple": f"{base}-icon-180.png"}
+    if isinstance(share, str) and share.startswith("https://"):     # the card a shared link shows (D-270)
+        meta["openGraph"] = {"title": home_title, "description": meta["description"], "siteName": site.business,
+                             "images": [{"url": share, "width": 1200, "height": 630}]}
     dark = ' className="dark"' if theme.get("default_mode") == "dark" else ""
     attrs = (f'data-density="{d.density}" data-corners="{d.corners}" data-type="{d.type_scale}" '
              f'data-surfaces="{d.surfaces}" data-rhythm="{d.rhythm}" data-images="{d.images}" '

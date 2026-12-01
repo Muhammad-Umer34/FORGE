@@ -59,6 +59,28 @@ async def lists(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_verified
     return refused or await _run(lambda s: {"tables": site_data.owner_summary(s)}, storage)
 
 
+@router.get("/visitor-file")
+async def visitor_file(project_id: uuid.UUID, path: str = Query(..., max_length=200), width: int = Query(800),
+                       user_id: uuid.UUID = Depends(get_verified_user_id), session: AsyncSession = Depends(get_session)):
+    """A signed link, valid for ten minutes, to a photo a visitor sent to this owner's site (D-270)."""
+    from backend.services import storage as files
+    from backend.services.site_data import VISITOR_FILE
+    _, refused = await _storage_or_refusal(project_id, user_id, session)
+    if refused:
+        return refused
+    found = VISITOR_FILE.match(path)
+    if not found or found.group(1) != str(project_id) or width not in (400, 800, 1600):
+        return _refused(SiteDataError(404, "That photo is not part of this site."))
+    store = files.active()
+    if store is None:
+        return _refused(SiteDataError(503, "Photos cannot be opened right now."))
+    try:
+        link = await store.signed_url(files.VISITOR_FILES, f"{path.removeprefix('/visitor-files/')}-{width}.webp", 600)
+    except files.StorageError:
+        return _refused(SiteDataError(503, "Photos cannot be opened right now."))
+    return {"ok": True, "url": link}
+
+
 @router.get("/{table}")
 async def rows(project_id: uuid.UUID, table: str, page: int = Query(0, ge=0, le=10_000),
                user_id: uuid.UUID = Depends(get_verified_user_id), session: AsyncSession = Depends(get_session)):
@@ -81,26 +103,30 @@ PHOTO_KEY = "data:photo"     # site_assets.key of a Site data photo; the site ma
 async def upload_photo(project_id: uuid.UUID, file: UploadFile = File(...),
                        user_id: uuid.UUID = Depends(get_verified_user_id), session: AsyncSession = Depends(get_session)):
     """A photo for one of the owner's items. The row keeps "/api/photos/<id>", which the site serves (D-268)."""
-    from backend.routes.business_details import image_type
+    from backend.services import images
+    from backend.services.storage import StorageError
     _, refused = await _storage_or_refusal(project_id, user_id, session)
     if refused:
         return refused
     data = await file.read(settings.MAX_IMAGE_UPLOAD_BYTES + 1)
     if len(data) > settings.MAX_IMAGE_UPLOAD_BYTES:
         return _refused(SiteDataError(413, f"Please use a photo under {settings.MAX_IMAGE_UPLOAD_BYTES // 1_048_576} MB."))
-    kind = image_type(data)
-    if not kind:
-        return _refused(SiteDataError(422, "Please upload a PNG, JPEG or WebP photo."))
     count = await session.scalar(select(func.count()).select_from(SiteAsset).where(
         SiteAsset.project_id == project_id, SiteAsset.key == PHOTO_KEY))
     if count >= MAX_DATA_PHOTOS:
         return _refused(SiteDataError(422, f"A site can keep at most {MAX_DATA_PHOTOS} item photos."))
-    asset = SiteAsset(project_id=project_id, key=PHOTO_KEY, filename=(file.filename or "photo")[:200], mime=kind[0],
-                      bytes=data, sha256=hashlib.sha256(data).hexdigest())
+    try:                                         # cleaned, three widths, Supabase Storage (D-270)
+        stored = await images.store(str(project_id), data)
+    except images.ImageRefused as error:
+        return _refused(SiteDataError(422, str(error)))
+    except StorageError:
+        return _refused(SiteDataError(503, "Photos cannot be saved right now. Please try again in a minute."))
+    asset = SiteAsset(project_id=project_id, key=PHOTO_KEY, filename=(file.filename or "photo")[:200],
+                      mime="image/webp", url=stored["url"], path=stored["path"], sha256=hashlib.sha256(data).hexdigest())
     session.add(asset)
     await session.commit()
-    # shortcut: a photo stays when its row is removed; clean unused photos when storage size starts to matter
-    return {"ok": True, "id": str(asset.id), "url": f"/api/photos/{asset.id}"}
+    # the row keeps the 800 px link: list items are small; the site reads it straight from Storage's CDN
+    return {"ok": True, "id": str(asset.id), "url": images.sized(stored["url"], 800)}
 
 
 @router.post("/clear-samples")
