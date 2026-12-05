@@ -20,6 +20,7 @@ API layer sets for the run with `recording()`; the API layer writes it to the da
 recorder (scripts, tests) nothing is written and everything else works the same.
 """
 import contextvars
+import json
 import logging
 import os
 import re
@@ -406,7 +407,17 @@ def _invoke_once(model: str, schema: type[T] | None, messages: list, usage: Call
 def _langchain_once(model: str, schema: type[T] | None, messages: list, task: str, record: CallRecord) -> dict:
     """Gemini (Vertex, AI Studio) and OpenRouter, through LangChain."""
     llm = _llm(model, task)
-    if schema:
+    if schema and provider() == "openrouter" and model.startswith("anthropic/"):
+        # Claude refuses a forced tool choice and rejects a big strict schema ("compiled grammar is too large": the
+        # planning designs). So: JSON mode with the schema in the prompt, checked by Pydantic; a wrong answer gets
+        # the usual corrective retry in `_structured` (D-275).
+        rule = "Reply with ONE JSON object that validates against this JSON Schema, and nothing else: " + json.dumps(schema.model_json_schema())
+        first = messages[0]
+        has_system = isinstance(first, SystemMessage)
+        head = [SystemMessage(content=(first.content + " " + rule) if has_system else rule)]
+        rest = messages[1:] if has_system else messages
+        result = llm.with_structured_output(schema, include_raw=True, method="json_mode").invoke(head + rest)
+    elif schema:
         result = llm.with_structured_output(schema, include_raw=True).invoke(messages)
     else:
         raw = llm.invoke(messages)

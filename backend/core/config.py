@@ -66,6 +66,12 @@ class Settings:
     LIMIT_IMAGE_READS_PER_USER_HOUR: int = int(os.getenv("LIMIT_IMAGE_READS_PER_USER_HOUR", "30"))
     MAX_IMAGE_UPLOAD_BYTES: int = int(os.getenv("MAX_IMAGE_UPLOAD_BYTES", str(2_621_440)))   # 2.5 MB incl. form overhead
     MAX_JSON_BODY_BYTES: int = int(os.getenv("MAX_JSON_BODY_BYTES", "65536"))
+    # Sharing with testers (D-274): sign-up needs this code when set; no new build starts once all recorded model calls
+    # together cost this many dollars (0 = no cap).
+    INVITE_CODE: str = os.getenv("INVITE_CODE", "").strip()
+    # Comma-separated user ids (the owner) that skip the per-user daily build limit; the app-wide limit and cap still apply.
+    LIMIT_EXEMPT_USER_IDS: set[str] = {u.strip() for u in os.getenv("LIMIT_EXEMPT_USER_IDS", "").split(",") if u.strip()}
+    FORGE_SPEND_CAP_USD: float = float(os.getenv("FORGE_SPEND_CAP_USD", "0"))
 
     # Sign-in (D-176 - D-178). Secrets live only in .env; tokens are refused if a secret is missing or short.
     JWT_ACCESS_SECRET: str = os.getenv("JWT_ACCESS_SECRET", "")

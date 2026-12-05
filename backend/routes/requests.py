@@ -286,8 +286,13 @@ async def list_requests(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_
 async def create_request(project_id: uuid.UUID, body: CreateRequest, http: Request,
                          user_id: uuid.UUID = Depends(get_verified_user_id), session: AsyncSession = Depends(get_session)):
     request_id = f"req_{uuid.uuid4().hex[:12]}"
+    if settings.FORGE_SPEND_CAP_USD and await call_records.total_cost(session) >= settings.FORGE_SPEND_CAP_USD:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, detail={
+            "code": "budget_used_up", "message": "The test budget for FORGE is used up, so no new websites can be started. Thank you for trying it."})
     rules = ((f"requests:user:{user_id}", settings.LIMIT_REQUESTS_PER_USER_DAY, limits.DAY),
              ("requests:all", settings.LIMIT_REQUESTS_PER_DAY, limits.DAY))
+    if str(user_id) in settings.LIMIT_EXEMPT_USER_IDS:
+        rules = rules[1:]
     try:  # every request runs the model, so it is limited per user and for the whole app (D-191)
         await limits.take(session, *rules)
     except limits.RateLimited as error:

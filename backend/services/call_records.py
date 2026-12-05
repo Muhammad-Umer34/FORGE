@@ -87,6 +87,12 @@ async def recorder_for(maker: async_sessionmaker[AsyncSession], request_id: str)
     return CallRecorder(maker, request_id, project_id, user_id)
 
 
+async def total_cost(session: AsyncSession) -> float:
+    """Everything the recorded model calls have cost so far, all users (D-274)."""
+    async with session.bind.connect() as conn:       # its own connection: the caller's session must not start a transaction
+        return float(await conn.scalar(text("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls")) or 0)
+
+
 def _plain(row) -> dict:
     out = dict(row._mapping)
     for key, value in out.items():
