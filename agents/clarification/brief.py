@@ -243,7 +243,7 @@ def _theme_card(theme: dict) -> dict:
     return {
         "id": theme["theme_id"], "kind": theme["kind"], "label": theme["label"], "reason": theme["reason"],
         "fonts": theme["fonts"], "radius": theme["radius"], "default_mode": theme["default_mode"],
-        "notes": theme.get("notes", []),
+        "notes": theme.get("notes", []), "extracted": theme.get("extracted"),
         "swatch": {mode: {k: theme["tokens"][mode][k] for k in _SWATCH_TOKENS} for mode in ("light", "dark")},
     }
 

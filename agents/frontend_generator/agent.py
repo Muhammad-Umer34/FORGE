@@ -36,7 +36,7 @@ def _total(usages: list[CallUsage]) -> UsageSummary:
 
 def run(plan: BuildPlan, business_type: str | None, request_id: str, config: RunConfig,
         progress: Callable[[dict], None], budget_usd: float = 1.0,
-        report: dict | None = None) -> tuple[AgentArtifacts, UsageSummary]:
+        report: dict | None = None, details: dict | None = None) -> tuple[AgentArtifacts, UsageSummary]:
     """`report`, when given, is filled with the run's numbers (the builder evaluation reads them)."""
     say = lambda message, **extra: progress({"stage": "frontend", "message": message, **extra})
     summary = input_summary(plan, business_type)
@@ -46,7 +46,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
         f"direction {plan.direction_preset or 'chosen'}, font {fonts}", input=summary)
 
     parts = parts_to_write(plan, Site(plan, business_type, request_id)) if config.build_gate else []
-    files = compile_site(plan, business_type, request_id)
+    files = compile_site(plan, business_type, request_id, details=details)
     say(f"Wrote {len(files)} files from the plan, no model call needed"
         + (f"; {len(parts)} custom part{'s' if len(parts) > 1 else ''} to write with AI" if parts else ""))
     live = _preview(plan, files, request_id, say) if config.preview else None
@@ -69,7 +69,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
 
     def compile_with(keep: dict[str, Part]) -> dict[str, str]:
         return compile_site(plan, business_type, request_id,
-                            {sid: {"module": p.module, "export_name": p.export_name} for sid, p in keep.items()})
+                            {sid: {"module": p.module, "export_name": p.export_name} for sid, p in keep.items()}, details)
 
     if live and written:
         files = compile_with(written)

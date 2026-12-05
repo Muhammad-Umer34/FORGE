@@ -157,3 +157,34 @@ def test_website_fonts_corners_and_notes_are_kept():
     no_colour = dict(REF, host="linear.app", primary=None, is_dark=True)
     linear = t.candidates("bakery", reference=no_colour)[2]
     assert linear["label"] == "Inspired by linear.app" and linear["default_mode"] == "dark"
+
+
+# ---------------------------------------------------------------- the user's own colour and font (D-281)
+def test_the_users_colour_is_the_primary_when_contrast_allows():
+    third = t.candidates("restaurant", logo_colour="#904a41")[2]       # the TOT brand: dark enough for white pages
+    assert third["tokens"]["light"]["primary"] == "#904a41"
+    assert third["tokens"]["light"]["ring"] == "#904a41"
+    assert t.contrast_ratio(third["tokens"]["light"]["primary-foreground"], "#904a41") >= 4.5
+    assert third["extracted"]["colours"] == [{"label": "Main colour", "hex": "#904a41"}]
+    assert all(t.failing_pairs(third["tokens"][m]) == [] for m in ("light", "dark"))
+
+
+def test_a_colour_that_fails_contrast_is_darkened_only_as_much_as_needed():
+    third = t.candidates("restaurant", logo_colour="#f2c94c")[2]       # light yellow: unreadable as text on white
+    light = third["tokens"]["light"]["primary"]
+    assert light != "#f2c94c" and t.contrast_ratio(light, third["tokens"]["light"]["background"]) >= 4.5
+    one_step_lighter = t.Hct.from_int(t._argb(light))
+    assert abs(one_step_lighter.hue - t.Hct.from_int(t._argb("#f2c94c")).hue) < 12     # same colour family, deeper tone
+    assert third["extracted"]["colours"][1]["hex"] == light
+    assert all(t.failing_pairs(third["tokens"][m]) == [] for m in ("light", "dark"))
+
+
+def test_a_websites_google_font_is_used_by_name_and_others_fall_back():
+    assert t.google_font('"Playfair Display", Georgia, serif') == "Playfair Display"
+    assert t.google_font("Inter Variable, sans-serif") == "Inter" and t.google_font("Airbnb Cereal VF, Arial") is None
+    own = dict(REF, heading_font="Fraunces", body_font="Karla", fonts_exact=True)
+    third = t.candidates("bakery", reference=own)[2]
+    assert third["fonts"] == {"heading": "Fraunces", "body": "Karla"} and third["extracted"]["font_exact"]
+    fallback = t.candidates("bakery", reference=REF)[2]
+    assert fallback["fonts"]["heading"] == "Inter" and not fallback["extracted"]["font_exact"]
+    assert "closest free match" in fallback["extracted"]["font_reason"]

@@ -318,6 +318,8 @@ def summarise(raw: dict, url: str) -> dict:
 
     pair_id, exact = theming.closest_font_pair(raw.get("heading_font") or "", raw.get("body_font") or "")
     heading_name = theming.first_font(raw.get("heading_font") or "")
+    heading_font, body_font = theming.google_font(raw.get("heading_font") or ""), theming.google_font(raw.get("body_font") or "")
+    exact = exact or bool(heading_font)                # their own Google font is used by name
     is_dark = theming.luminance(background) < 0.2
     if theming.font_class(raw.get("heading_font") or "") == "serif":
         personality = "elegant"
@@ -348,6 +350,8 @@ def summarise(raw: dict, url: str) -> dict:
         "type_scale": type_scale,
         "font_pair_id": pair_id,
         "fonts_exact": exact,
+        "heading_font": heading_font,
+        "body_font": body_font,
         "heading_font_source": heading_name,
         "personality": personality,
         "notes": notes,

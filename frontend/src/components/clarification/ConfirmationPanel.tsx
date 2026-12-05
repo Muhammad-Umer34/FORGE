@@ -48,9 +48,12 @@ function Tick({ on }: { on: boolean }) {
 export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }: ConfirmationPanelProps) {
   const [removedDefaults, setRemovedDefaults] = useState<string[]>([]);
   const [extras, setExtras] = useState<string[]>([]);
-  const [themePick, setThemePick] = useState({ forScreen: screen.theme_selected, id: screen.theme_selected });
-  const themeId = themePick.forScreen === screen.theme_selected ? themePick.id : screen.theme_selected;
-  const setThemeId = (id: string) => setThemePick({ forScreen: screen.theme_selected, id });
+  // A pick belongs to the set of themes it was made on: a new logo, screenshot or website changes the set, and the
+  // screen's own selection (the new source theme) wins.
+  const themeSet = screen.themes.map((t) => t.id).join("|");
+  const [themePick, setThemePick] = useState({ forScreen: themeSet, id: screen.theme_selected });
+  const themeId = themePick.forScreen === themeSet ? themePick.id : screen.theme_selected;
+  const setThemeId = (id: string) => setThemePick({ forScreen: themeSet, id });
   const selectedTheme = screen.themes.find((t) => t.id === themeId);
   const [editing, setEditing] = useState(false);
   const [editText, setEditText] = useState("");

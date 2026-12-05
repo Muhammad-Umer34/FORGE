@@ -1,3 +1,5 @@
+import json
+
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
@@ -93,9 +95,15 @@ def frontend_step(state: GraphState) -> dict:
     """The Frontend Agent writes the site (D-240), with a live preview and the build gate when the run turns them on.
     Repeat-safe: an unchanged file is not written again (P13)."""
     brief = state.get("brief")
+    from agents.file_store import active_store
+    try:
+        logo = getattr(active_store(), "logo_url", lambda _: None)(state["request"].project_id)   # the owner's own logo
+    except Exception:                      # a missing logo must never stop a build
+        logo = None
     artifacts, usage = frontend_agent.run(state["plan"], brief.business_type if brief else None,
                                           state["request"].request_id, state["run_config"], get_stream_writer(),
-                                          budget_left(state))   # custom parts spend only what the run has left
+                                          budget_left(state),   # custom parts spend only what the run has left
+                                          details={"logo": logo} if logo else None)
     return {"artifacts": {"frontend": artifacts}, "usage": usage}
 
 
@@ -103,7 +111,22 @@ def integrate(state: GraphState) -> dict:
     """The Integration Agent (D-252): one site from the three parts, and code checks that they fit."""
     result = integration_agent.run(state["plan"], state["request"].request_id, state.get("artifacts") or {},
                                    get_stream_writer())
+    _drop_samples(state)
     return {"artifacts": {"integration": result}}
+
+
+def _drop_samples(state: GraphState) -> None:
+    """A new site starts with empty lists (D-282): the sample rows only served the build's own checks."""
+    database = (state.get("artifacts") or {}).get("database")
+    if not (state["run_config"].database and database and database.status == "done"):
+        return
+    try:
+        from agents.file_store import active_store
+        from backend.services import site_data
+        contract = json.loads(active_store().read(state["request"].request_id)["db/schema.json"])
+        site_data.clear_samples(site_data.Storage(state["request"].project_id, contract["schema"], "", contract))
+    except Exception:                      # the owner can still clear them on the Site data page
+        pass
 
 
 def _route_after_planning(state: GraphState) -> str:

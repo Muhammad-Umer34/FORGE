@@ -36,5 +36,12 @@ class PostgresFileStore:
             rows = conn.execute("SELECT path, content FROM generated_files WHERE request_id = %s", (request_id,))
             return dict(rows.fetchall())
 
+    def logo_url(self, project_id: str) -> str | None:
+        """The logo the owner gave for this project (kept when they used it for the theme colours), if any."""
+        with self.pool.connection() as conn:
+            row = conn.execute("SELECT url FROM site_assets WHERE project_id = %s AND key = 'logo' AND url IS NOT NULL "
+                               "ORDER BY created_at DESC LIMIT 1", (project_id,)).fetchone()
+        return row[0] if row else None
+
     def close(self) -> None:
         self.pool.close()
