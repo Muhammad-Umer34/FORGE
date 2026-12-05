@@ -965,3 +965,16 @@ def test_a_typed_change_can_add_fields_like_the_plan_screen(monkeypatch):     # 
     assert len(inner(graph, config)["planning"].data_edits) == 1           # the unknown table's field was dropped
     post = next(r for r in inner(graph, config)["plan"].api_routes if r.method == "POST" and r.entity == "booking_requests")
     assert "hair_length" in post.request_fields
+
+
+def test_max_variant_sections():                                                                               # D-284
+    from agents.state import Customise
+    brief, plan = built_plan()
+    ok = [c for c in plan.components if c.component_id and not c.custom][:4]
+    for c in ok[:3]:
+        c.customise = Customise(change="a small change")
+    assert not [i for i in _issues(brief, plan) if i.startswith("19:") and "customised" in i]
+    ok[3].customise = Customise(change="one more")
+    assert any("at most 3" in i for i in _issues(brief, plan))
+    ok[3].customise, ok[0].showcase = None, "fresh"
+    assert any("needs a library component and no showcase" in i for i in _issues(brief, plan))

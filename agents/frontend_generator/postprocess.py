@@ -52,13 +52,13 @@ def _used(code: str, name: str) -> bool:
     return len(re.findall(rf"(?<![\w$.]){re.escape(name)}(?![\w$])", code)) > 0
 
 
-def fix_imports(code: str, folder: str) -> tuple[str, list[str], list[str]]:
+def fix_imports(code: str, folder: str, extra_allowed: frozenset = frozenset()) -> tuple[str, list[str], list[str]]:
     fixes, issues = [], []
     body = _IMPORT.sub("", code)
     for m in list(_IMPORT.finditer(code)):
         mod, what = m.group("mod"), m.group("what")
         own = mod.startswith("./") or mod.startswith("@/" + folder)
-        if mod not in ALLOWED and not own:
+        if mod not in ALLOWED and mod not in extra_allowed and not own:
             issues.append(f"import from '{mod}' is not allowed; use only: {', '.join(sorted(ALLOWED))}")
             continue
         names = _names(what)
@@ -148,15 +148,17 @@ def check_clickables(code: str) -> list[str]:
     return issues
 
 
-def postprocess(files: dict[str, str], folder: str) -> tuple[dict[str, str], list[str], dict[str, list[str]]]:
-    """(cleaned files, what was fixed, issues per file that code could not fix)."""
+def postprocess(files: dict[str, str], folder: str, extra_allowed: frozenset = frozenset()
+                ) -> tuple[dict[str, str], list[str], dict[str, list[str]]]:
+    """(cleaned files, what was fixed, issues per file that code could not fix). `extra_allowed`: imports a customised
+    copy already had in its library file (the cart, social links)."""
     out, fixes, issues = {}, [], {}
     for path, code in files.items():
         if not path.startswith(folder):
             issues.setdefault(path, []).append(f"{path} is outside the part's folder {folder}")
             continue
         if path.endswith((".tsx", ".ts")):
-            code, f1, i1 = fix_imports(code, folder)
+            code, f1, i1 = fix_imports(code, folder, extra_allowed)
             code, f2 = fix_icons(code)
             code, f3, i3 = fix_colours(code)
             i4 = check_clickables(code)

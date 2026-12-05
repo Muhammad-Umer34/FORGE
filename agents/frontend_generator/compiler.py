@@ -401,11 +401,13 @@ class Site:
         if part:
             name, props = part["export_name"], self.props(section)
             self.modules[name] = part["module"]
+            if part.get("variant") and section.customise:       # a patched copy takes the extra props too (D-284)
+                props.update({p.name: p.sample for p in section.customise.extra_props if p.sample is not None})
         elif section.custom or not section.component_id:
             name, props = self.fallback(section)
         else:
             name, props = _name(section.component_id), self.props(section)
-        if section.section_id in self.lists and not part:
+        if section.section_id in self.lists and not (part and not part.get("variant")):   # a variant keeps the live rows and cart
             return name, self._listed(section, name, props)
         return name, f"<{name} {{...{_js(props)}}} />"
 

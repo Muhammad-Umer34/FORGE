@@ -65,7 +65,7 @@ OVERRIDES: dict[tuple[str, str], dict] = {
     ("search-filter-bar", "totalCount"): AUTO, ("search-filter-bar", "initialCategory"): PLAN,
     ("search-filter-bar", "initialQuery"): PLAN, ("search-filter-bar", "categories"): {**PLAN, "required": False},
     ("navbar", "links"): PLAN, ("footer", "columns"): PLAN, ("page-header", "breadcrumbs"): {**PLAN, "required": False},
-    ("footer", "copyright"): AUTO, ("location-map", "directionsUrl"): AUTO, ("blog-post", "backHref"): PLAN,
+    ("footer", "copyright"): AUTO, ("footer", "socials"): AUTO, ("location-map", "directionsUrl"): AUTO, ("blog-post", "backHref"): PLAN,
     ("announcement-bar", "storageKey"): AUTO, ("lead-capture-popup", "storageKey"): AUTO,
     ("cookie-notice", "storageKey"): AUTO, ("legal-page", "lastUpdated"): AUTO, ("seo-head", "canonicalUrl"): AUTO,
     ("seo-head", "children"): AUTO, ("loading-and-error-states", "type"): AUTO,

@@ -11,8 +11,8 @@ from agents.planning import data_patterns, direction, fixed
 from agents.planning.content_schema import derive_content_schema, load_needs, needs_of, sample_content
 from agents.planning.schemas import DataDesign, PlanPatch, SiteDesign
 from agents.state import (
-    ApiRoute, Assumption, BuildPlan, DesignDirection, ClarifiedBrief, CustomComponentSpec, DashboardView, FormRule, Need, NotBuilt,
-    PlannedComponent, PlannedPage, PlanTestLink, RetrievalResult, TextSlot, WorkTask,
+    ApiRoute, Assumption, BuildPlan, DesignDirection, ClarifiedBrief, CustomComponentSpec, Customise, DashboardView, FormRule, Need, NotBuilt,
+    ExtraProp, PlannedComponent, PlannedPage, PlanTestLink, RetrievalResult, TextSlot, WorkTask,
 )
 
 HERO_HEADLINE = "home.hero.headline"
@@ -135,6 +135,22 @@ def _spec(spec, page_ids: set[str]) -> CustomComponentSpec:
                                sends=[f.strip() for f in spec.sends if f.strip()], file=file, export_name=export_name)
 
 
+def _sample(p) -> object:
+    text = (p.sample_text or "").strip()
+    if p.type == "number":
+        return float(text) if re.fullmatch(r"-?\d+(\.\d+)?", text) else 0
+    if p.type == "boolean":
+        return text.lower() in ("true", "yes", "1")
+    return [x.strip() for x in text.split(",") if x.strip()] if p.type == "string[]" else text
+
+
+def _customise(c) -> Customise | None:
+    """The planner's customise choice as the plan's own form; an empty change is no customisation (D-285)."""
+    change = (c.change or "").strip()
+    return Customise(change=change, extra_props=[ExtraProp(name=p.name.strip(), type=p.type, sample=_sample(p))
+                                                 for p in c.extra_props]) if change else None
+
+
 def _components(site: SiteDesign, brief: ClarifiedBrief, cat: Catalogue,
                 specs: dict[str, CustomComponentSpec]) -> list[PlannedComponent]:
     out = [PlannedComponent(section_id=sid, page="all", role="layout", component_id=cid, feature_id=fid)
@@ -157,7 +173,8 @@ def _components(site: SiteDesign, brief: ClarifiedBrief, cat: Catalogue,
                 component_id=None if custom else s.component_id, custom=custom,
                 custom_spec_id=s.custom_spec_id if custom else None,
                 settings={x.name: x.value for x in s.settings}, rationale=s.rationale,
-                showcase=(s.showcase or "").strip() or None if not custom else None))
+                showcase=(s.showcase or "").strip() or None if not custom and not s.customise else None,
+                customise=_customise(s.customise) if not custom and s.component_id and s.customise else None))
     return out
 
 

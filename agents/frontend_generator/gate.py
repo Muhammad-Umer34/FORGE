@@ -14,9 +14,10 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from agents import build_worker
+from agents.frontend_generator import patcher, variant_writer
 from agents.frontend_generator.custom_writer import Part, accept, system_prompt
 from agents.frontend_generator.postprocess import postprocess
-from agents.gateway import BudgetExceededError, CallUsage, call_files, usage_of
+from agents.gateway import BudgetExceededError, CallUsage, call_files, call_text, usage_of
 
 TASK = "frontend_fix"
 MAX_ROUNDS = 4                                    # D-230 (raised from 2 by the team, 2026-11-14)
@@ -96,12 +97,14 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
 
     def drop(sid: str, why: str) -> None:
         res.fallbacks.append((written[sid].name, why))
-        progress(f"Replaced {written[sid].name} with a plain section ({why})")
+        progress(f"Replaced {written[sid].name} with {'the standard part' if written[sid].kind != 'custom' else 'a plain section'} ({why})")
         written.pop(sid)
 
     def ask_fix(sid: str, layer: str, issues: list[build_worker.Issue]) -> dict[str, str] | None:
         """One model fix of one part: the cleaned files, or None (no usable reply; over budget drops the part)."""
         part = written[sid]
+        if part.kind == "variant":
+            return ask_patch_fix(sid, layer, issues)
         try:
             reply, usage = call_files(TASK, system_prompt(), _fix_prompt(part, files_of[sid], layer, issues),
                                       budget_usd - sum(u.cost_usd for u in res.usage))
@@ -117,10 +120,32 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
         if not accepted:
             progress(f"The fix for {part.name} broke its contract ({why}); kept the previous version")
             return None
-        return postprocess(accepted, part.folder)[0]
+        return postprocess(accepted, part.folder, part.allowed_imports)[0]
+
+    def ask_patch_fix(sid: str, layer: str, issues: list[build_worker.Issue]) -> dict[str, str] | None:
+        """A fix round of a customised component (D-285): patch blocks against the current copy, not a whole file."""
+        part, current = written[sid], files_of[sid][written[sid].file]
+        try:
+            reply, usage = call_text(variant_writer.TASK_FIX, variant_writer.system_prompt(),
+                                     variant_writer.fix_prompt(part, current, layer, issues),
+                                     budget_usd - sum(u.cost_usd for u in res.usage))
+        except BudgetExceededError:
+            drop(sid, "the spending limit was reached")
+            return None
+        except Exception as error:
+            res.usage.append(usage_of(error))
+            progress(f"The fix for {part.name} could not be used ({type(error).__name__})")
+            return None
+        res.usage.append(usage)
+        done = patcher.apply_blocks(current, reply)
+        checked = patcher.check(part.base, done.text, part.export_name) if done.text is not None else done
+        if checked.text is None:
+            progress(f"The fix for {part.name} was refused ({checked.why[:100]}); kept the previous version")
+            return None
+        return postprocess({part.file: checked.text}, part.folder, part.allowed_imports)[0]
 
     def check_issues(sid: str, files: dict[str, str]) -> list[build_worker.Issue]:
-        found = postprocess(files, written[sid].folder)[2]
+        found = postprocess(files, written[sid].folder, written[sid].allowed_imports)[2]
         return [build_worker.Issue(path, int((re.match(r"line (\d+)", m) or [0, 1])[1]), 1, m, "CHECK")
                 for path, messages in found.items() for m in messages]
 
@@ -180,8 +205,8 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
         candidates: dict[str, dict[str, str]] = {}
         for sid, issues in by_part.items():            # 2. one model fix round for every failing part
             part = written[sid]
-            if rounds_of[sid] >= MAX_ROUNDS:
-                drop(sid, f"still failing after {MAX_ROUNDS} fix rounds")
+            if rounds_of[sid] >= part.max_rounds:
+                drop(sid, f"still failing after {part.max_rounds} fix rounds")
                 continue
             rounds_of[sid] += 1
             res.rounds += 1

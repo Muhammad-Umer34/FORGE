@@ -7,7 +7,7 @@ import pytest
 from agents import build_worker
 from agents.frontend_generator import compile_site
 from agents.planning.content_schema import derive_content_schema, load_needs, sample_content
-from agents.state import BuildPlan, DesignDirection, PlannedComponent, PlannedPage
+from agents.state import BuildPlan, Customise, DesignDirection, PlannedComponent, PlannedPage
 
 pytestmark = pytest.mark.skipif(not (build_worker.TEMPLATE / "node_modules" / "next").is_dir(),
                                 reason="site_template packages not installed")
@@ -49,3 +49,32 @@ def test_a_restaurant_with_the_order_cart_type_checks():                       #
     assert "CartPanel" in files["app/layout.tsx"]
     typecheck = build_worker.build(files, build_id="test-order-cart").steps[0]
     assert typecheck.ok, "\n".join(f"{i.file}:{i.line} {i.message}" for i in typecheck.issues[:40]) or typecheck.output
+
+
+def test_a_customised_menu_type_checks_and_builds():                                                          # D-284
+    from test_frontend_compiler import _variant_site
+    plan, menu, part, part_files = _variant_site()
+    written = {menu.section_id: {"module": part.module, "export_name": part.export_name, "variant": True}}
+    files = {**compile_site(plan, "restaurant", "typecheck-variant", written), **part_files}
+    result = build_worker.build(files, build_id="test-customised-menu")
+    failed = next((s for s in result.steps if not s.ok), None)
+    assert failed is None, "\n".join(f"{i.file}:{i.line} {i.message}" for i in failed.issues[:40]) or failed.output
+
+
+def test_four_unplanned_requests_type_check_and_build_together():                                              # D-285
+    from agents.frontend_generator.custom_writer import variant_part
+    from test_variant_writer import UNPLANNED
+    plan = every_component_plan()
+    by_id = {c.component_id: c for c in plan.components}
+    written, part_files = {}, {}
+    for text, (component, extra, reply) in UNPLANNED.items():
+        c = by_id[component]
+        c.customise = Customise(change=text, extra_props=extra)
+        part, files, why = variant_part(c, reply)
+        assert part, why
+        written[c.section_id] = {"module": part.module, "export_name": part.export_name, "variant": True}
+        part_files.update(files)
+    files = {**compile_site(plan, "bakery", "typecheck-four", written), **part_files}
+    result = build_worker.build(files, build_id="test-four-unplanned")
+    failed = next((s for s in result.steps if not s.ok), None)
+    assert failed is None, "\n".join(f"{i.file}:{i.line} {i.message}" for i in failed.issues[:40]) or failed.output

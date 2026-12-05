@@ -301,7 +301,7 @@ def test_an_answer_from_an_old_tab_and_a_blank_request_are_refused_plainly():
 # ---------------------------------------------------------------- model call records through the API (D-273)
 class _OneReply:
     """A model that answers every call with a valid reply that cost $0.002 (what OpenRouter reports)."""
-    def with_structured_output(self, schema, include_raw):
+    def with_structured_output(self, schema, include_raw, **_options):
         return self
 
     def invoke(self, messages):

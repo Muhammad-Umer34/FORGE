@@ -20,6 +20,18 @@ class SettingOut(BaseModel):
     value: str
 
 
+class ExtraPropOut(BaseModel):
+    """A prop a customised component gets besides its own. The sample is plain text: a list is comma-separated."""
+    name: str                                  # camelCase, e.g. "sizes"
+    type: Literal["string", "number", "boolean", "string[]"] = "string"
+    sample_text: str = ""                      # "Small, Medium, Large" for a string[]
+
+
+class CustomiseOut(BaseModel):
+    change: str                                # the one small change wanted, in one plain sentence
+    extra_props: list[ExtraPropOut] = Field(default_factory=list)
+
+
 class SectionOut(BaseModel):
     """One feature section. Layout parts (header, footer, hero, page headers) are added by code."""
     page_id: str
@@ -29,6 +41,7 @@ class SectionOut(BaseModel):
     settings: list[SettingOut] = Field(default_factory=list)
     rationale: str = ""
     showcase: Optional[str] = None             # a reason to write this section fresh for this site (D-224), or null
+    customise: Optional[CustomiseOut] = None   # a small change to this library component for this site (D-285), or null
 
 
 class ItemFieldOut(BaseModel):

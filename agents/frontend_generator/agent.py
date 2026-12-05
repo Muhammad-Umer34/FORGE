@@ -17,6 +17,7 @@ from agents.file_store import active_store
 from agents.frontend_generator.compiler import Site, compile_site, input_summary
 from agents.frontend_generator.custom_writer import Part, parts_to_write, write_parts
 from agents.frontend_generator.gate import run_gate
+from agents.frontend_generator.variant_writer import write_variant
 from agents.frontend_generator.postprocess import postprocess
 from agents.gateway import CallUsage
 from agents.state import AgentArtifacts, BuildPlan, RunConfig, UsageSummary
@@ -62,14 +63,29 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
                 say(f"Wrote {part.name} (AI)" + (f", {len(fixes)} small fixes by code" if fixes else ""))
             else:
                 say(f"Could not write {part.name} ({why}); a plain section takes its place")
+    customised = [c for c in plan.components if c.customise] if config.build_gate else []
+    failed_variants = 0
+    if customised:                                  # library components patched for this site (D-285), a call at a time
+        say(f"Customising {len(customised)} library component{'s' if len(customised) > 1 else ''} with AI")
+        site = Site(plan, business_type, request_id)
+        for c in customised:
+            part, files_of_part, why, used = write_variant(c, plan, site.props(c), budget_usd - sum(u.cost_usd for u in usages), say)
+            usages += used
+            if part:
+                parts, part_files[c.section_id] = parts + [part], files_of_part
+                say(f"Customised {part.name}: {c.customise.change[:80]}")
+            else:
+                failed_variants += 1
+                say(f"Could not customise {c.section_id} ({why[:120]}); the standard part is used")
     written = {p.section_id: p for p in parts if p.section_id in part_files}
     stats = report if report is not None else {}
-    stats.update(parts=len(parts), written=len(written), write_failures=len(parts) - len(written), rounds=0, check_rounds=0,
+    stats.update(parts=len(parts), written=len(written), write_failures=len(parts) - len(written), variant_failures=failed_variants, rounds=0, check_rounds=0,
                  code_fixes=0, fallbacks=[], builds=0, gate_message="")
 
     def compile_with(keep: dict[str, Part]) -> dict[str, str]:
         return compile_site(plan, business_type, request_id,
-                            {sid: {"module": p.module, "export_name": p.export_name} for sid, p in keep.items()}, details)
+                            {sid: {"module": p.module, "export_name": p.export_name, "variant": p.kind == "variant"}
+                             for sid, p in keep.items()}, details)
 
     if live and written:
         files = compile_with(written)

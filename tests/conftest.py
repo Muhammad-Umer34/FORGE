@@ -20,6 +20,12 @@ def generous_limits(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_invite_code(monkeypatch):
+    """Sign-up tests must not depend on the machine's .env invite code (D-274); test_invite.py sets its own."""
+    monkeypatch.setattr(settings, "INVITE_CODE", "")
+
+
+@pytest.fixture(autouse=True)
 def memory_storage():
     """Pictures and files go to memory in every test, never to the real Supabase Storage (D-270)."""
     from backend.services import storage

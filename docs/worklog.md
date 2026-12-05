@@ -6,6 +6,27 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-05 · Customising a library component, Day 2 (D-285)
+- Planner: `customise` in the site-design schema, prompt bullet, plan checks (length, count, names).
+- Gateway: task `frontend_variant` (Sonnet 5.5) and `call_text`; `agents/frontend_generator/variant_writer.py` writes patch blocks, up to 3 tries with the refusal reason fed back.
+- Gate: a variant's fix round is patch-style; 2 rounds, then the library part returns. Agent run customises up to 3 sections one after another inside the $1 cap.
+- Tests: fake-model suite in `tests/test_variant_writer.py`, four unplanned requests (dark-mode switch, sold-out ribbon, sale countdown, per-product WhatsApp) built together in a real type check and build. No paid model call made.
+- Live trials (Muhammad approved, 2026-12-05, `tests/_live_trials.py`, writer only, planner not run): menu sizes $0.0141, sold-out ribbon $0.0113, sale countdown $0.0212, total $0.0465; each took 1 call, 0 fix rounds, no fallback; the three together passed a real type check and build. The model also removed imports it no longer used (and in the countdown swapped one icon), which the checks allowed.
+
+## 2026-12-05 · Customising a library component, Day 1 (D-284)
+
+**Why** Muhammad: when a customer needs only a slight change to a component we have (a size picker on the menu), an agent should edit a copy of it instead of FORGE ignoring the wish or writing a whole custom part. Plan: `plans/component-customisation-plan.md` (reviewed by Opus 5.5).
+
+**What**
+- `agents/state.py`: `ExtraProp`, `Customise`, `PlannedComponent.customise`, `Limits.max_variant_sections = 3`; plan check 19 counts customised sections and refuses one that is custom or showcase.
+- `agents/frontend_generator/patcher.py` (new): parse and apply SEARCH/REPLACE and INSERT_AFTER blocks all-or-nothing on LF text; guards; `prepare` renames the export and adds the extra props.
+- `custom_writer.py`: `variant_part(section, reply)` builds a `Part` of kind `variant` (2 fix rounds, keeps the library file's own imports). `gate.py` reads `Part.max_rounds` and says "the standard part" when it drops a variant. `postprocess.py` takes the extra allowed imports.
+- `compiler.py`: a variant still goes through `_listed()` (owner rows, categories, cart key) and gets its extra props.
+
+**Checked** `tests/test_patcher.py` (29), plus new tests in the compiler, gate and planning tests, and a real type check and production build of the menu with a hand-written patch. No model call, no cost.
+
+**Left open** (Day 2) the model-facing schema field and planner prompt, the writer prompt, a patch-style fix prompt (today's fix prompt asks for whole files), the `frontend_variant` gateway task, live runs for real costs.
+
 ## 2026-12-05 · Cart-style ordering (D-283)
 
 **Why** Muhammad: a site where visitors place orders gave a plain form; visitors should keep adding items while they scroll the menu, see the running order and total, then check out.

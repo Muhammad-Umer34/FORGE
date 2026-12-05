@@ -207,3 +207,39 @@ console.log(JSON.stringify([priceOf("Rs. 1,250"), priceOf("$18.50"), priceOf("")
                          cwd=Path(__file__).parent.parent / "site_template")
     assert run.returncode == 0, run.stderr[-500:]
     assert json.loads(run.stdout.strip().splitlines()[-1]) == [1250, 18.5, None, None, None, 2500, None, "Rs. 2,500"]
+
+
+# ---------------------------------------------------------------- a customised (patched) library section (D-284)
+def _variant_site():
+    from test_patcher import MENU_PATCH
+    from agents.frontend_generator.custom_writer import variant_part
+    from agents.state import Customise, ExtraProp
+    plan = restaurant_plan()
+    menu = next(c for c in plan.components if c.component_id == "menu-catalog-grid")
+    menu.customise = Customise(change="sizes", extra_props=[ExtraProp(name="sizes", type="string[]", sample=["S", "M", "L"])])
+    part, files, why = variant_part(menu, MENU_PATCH)
+    assert not why
+    return plan, menu, part, files
+
+
+def test_variant_keeps_live_list_and_cart_key():
+    plan, menu, part, files = _variant_site()
+    written = {menu.section_id: {"module": part.module, "export_name": part.export_name, "variant": True}}
+    page = compile_site(plan, "restaurant", "req_x", written)["app/menu/page.tsx"]
+    assert part.export_name in page and "asItems(rows_" in page and '"cartKey": "forge-cart-your-restaurant"' in page
+    other = {menu.section_id: {**written[menu.section_id], "variant": False}}           # a showcase or custom part
+    assert "asItems(" not in compile_site(plan, "restaurant", "req_x", other)["app/menu/page.tsx"]
+
+
+def test_variant_extra_props_passed():
+    plan, menu, part, _ = _variant_site()
+    written = {menu.section_id: {"module": part.module, "export_name": part.export_name, "variant": True}}
+    import re
+    assert re.search(r'"sizes": \[\s*"S",\s*"M",\s*"L"\s*\]', compile_site(plan, "restaurant", "req_x", written)["app/menu/page.tsx"])
+    assert '"sizes"' not in compile_site(plan, "restaurant", "req_x")["app/menu/page.tsx"]    # the library part gets none
+
+
+def test_variant_dropped_uses_library_part():
+    plan, menu, _, _ = _variant_site()
+    page = compile_site(plan, "restaurant", "req_x", {})["app/menu/page.tsx"]
+    assert "<MenuCatalogGrid " in page and "asItems(rows_" in page

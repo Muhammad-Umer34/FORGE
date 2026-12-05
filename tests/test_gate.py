@@ -95,3 +95,16 @@ def test_code_check_issues_never_drop_a_part(monkeypatch):
     clickable = 'export function Card() { return <div onClick={() => go()}>row</div> }\n'
     res, _, _ = _run(monkeypatch, clickable, [clickable, clickable])
     assert res.ok and res.check_rounds == 2 and PART.section_id in res.written and not res.fallbacks
+
+
+def test_variant_max_rounds_two(monkeypatch):                                                                 # D-284
+    global PART
+    saved = PART
+    PART = Part("home.card", "variant", "Card (customised)", "components/custom/card/card.tsx", "Card",
+                "export interface CardProps {}", max_rounds=2)
+    try:
+        res, _, lines = _run(monkeypatch, BAD, [BAD.replace("stmps", "broken")] * 4)
+    finally:
+        PART = saved
+    assert res.rounds == 2 and "home.card" not in res.written
+    assert any("the standard part" in line and "after 2 fix rounds" in line for line in lines)

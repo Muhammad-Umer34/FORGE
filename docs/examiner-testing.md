@@ -296,3 +296,9 @@ After restarting the backend and `python scripts/share.py`:
 3. Press "Review order": the order page lists the same lines, with + and - and a link "Add more from the menu". Fill your details and send: the owner sees the order and its items in Site data.
 4. Reload the page: the cart is still there. Send the order: the cart empties. An empty cart cannot be sent ("Your order is empty").
 5. Another site on the same computer has its own cart.
+
+## Customising a library component (D-284), Day 1: nothing to try in the studio yet
+The patch applier and its checks run only in the tests for now (`tests/test_patcher.py`, and a real build of the menu with a hand-written patch in `tests/test_frontend_typecheck.py`). No site is customised until Day 2 adds the planner and the model step, so there is nothing for an examiner to click.
+
+## Customising a library component (D-285), Day 2: wait for the live trials
+The planner can now ask for a customisation and a model writes the patch, but only the offline tests have run it. Nothing to try in the studio until the three live trials are approved and run; then ask for a small change (e.g. a size list next to each price) and check the section changes while the rest of the site is untouched.

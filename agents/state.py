@@ -355,6 +355,19 @@ class PlannedPage(BaseModel):
     section_ids: list[str] = Field(default_factory=list)   # top to bottom
 
 
+class ExtraProp(BaseModel):
+    """A prop a customised component gets in addition to the library part's own (always optional in the code)."""
+    name: str
+    type: Literal["string", "number", "boolean", "string[]"] = "string"
+    sample: Any = None                         # what the page passes, until the owner's own data replaces it
+
+
+class Customise(BaseModel):
+    """A section that keeps its library component but gets a per-site copy with one small change (D-284)."""
+    change: str                                # the requested change, one free-text sentence
+    extra_props: list[ExtraProp] = Field(default_factory=list)
+
+
 class PlannedComponent(BaseModel):
     """One section of a page, or a site-wide part (page "all"): header, footer, WhatsApp button."""
     section_id: str                            # "home.hero", "all.footer"; unique
@@ -369,6 +382,7 @@ class PlannedComponent(BaseModel):
     satisfies: list[str] = Field(default_factory=list)       # AcceptanceTest.test_id
     rationale: str = ""                        # why this component, one line
     showcase: Optional[str] = None             # written fresh by the model for this reason; the component is the fallback (D-224)
+    customise: Optional[Customise] = None      # a patched copy of the library component; the component is the fallback (D-284)
 
 
 class Need(BaseModel):
@@ -677,6 +691,7 @@ class Limits(BaseModel):
     call_hard_cap: int = 10                    # PLACEHOLDER; one call is always reserved for test generation
     max_confirmation_edits: int = 2            # PLACEHOLDER, set from config
     max_custom_features: int = 5               # PLACEHOLDER, "medium" size limit (D-135); no page or test cap (D-212)
+    max_variant_sections: int = 3              # library components the model may patch for this site (D-284)
     max_showcase_sections: int = 2             # sections the model may write fresh for creative reasons (D-224)
     max_extras_shown: int = 3                  # PLACEHOLDER (D-131)
     max_agent_retries: int = 2                 # PLACEHOLDER, set from config

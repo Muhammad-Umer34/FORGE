@@ -18,7 +18,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agents.build_worker import CATALOGUE, TEMPLATE
+from agents.frontend_generator import patcher
 from agents.frontend_generator.compiler import LEFT_OUT, Site, _name
+from agents.frontend_generator.postprocess import postprocess
 from agents.gateway import CallUsage, call_files_parallel
 from agents.planning.assemble import custom_file
 from agents.planning.content_schema import load_needs, needs_of
@@ -33,13 +35,16 @@ _TS_TYPE = {"number": "number", "boolean": "boolean"}   # every other field type
 class Part:
     """One model-written part and the contract code fixed for it."""
     section_id: str
-    kind: str                                # "custom" | "showcase"
+    kind: str                                # "custom" | "showcase" | "variant"
     name: str                                # what the owner calls it
     file: str                                # components/custom/<id>/<id>.tsx
     export_name: str
     props_code: str                          # the interface to copy, or the import of the library props type
     sample_props: dict = field(default_factory=dict)
     brief: str = ""                          # the user prompt
+    max_rounds: int = 4                      # model fix rounds before the gate drops the part (2 for a variant, D-284)
+    allowed_imports: frozenset = frozenset() # a variant may keep the imports its library file already had
+    base: str = ""                            # a variant: the prepared library copy that patches are measured against
 
     @property
     def folder(self) -> str:
@@ -170,6 +175,41 @@ def accept(part: Part, files: dict[str, str]) -> tuple[dict[str, str] | None, st
         if hit := FORBIDDEN_IN_MODEL_PARTS.search(text):
             return None, f"{path} uses '{hit.group(0)}': only FORGE's own forms may reach the API"
     return files, ""
+
+
+_TS = {"string": "string", "number": "number", "boolean": "boolean", "string[]": "string[]"}
+
+
+def variant_job(section: PlannedComponent) -> tuple[str, str, str] | None:
+    """(the prepared library copy, its file, its export) for a customised section, or None when the section has no
+    library component to copy. The prepared copy is what the model sees and what its patches apply to."""
+    entry = load_needs().get(section.component_id or "")
+    if not (section.customise and entry and (CATALOGUE / entry["file"]).exists()):
+        return None
+    base = (CATALOGUE / entry["file"]).read_text(encoding="utf-8")
+    file, export = custom_file("variant-" + section.section_id.replace(".", "-"))   # one per section, so names never clash
+    extra = [(p.name, _TS[p.type]) for p in section.customise.extra_props]
+    return patcher.prepare(base, entry["props"].removesuffix("Props"), export, extra), file, export
+
+
+def variant_part(section: PlannedComponent, reply: str) -> tuple[Part | None, dict[str, str] | None, str]:
+    """A customised section (D-284): the library file copied for this site, the agent's patch `reply` applied and
+    checked. (the Part, its files, "") or (None, None, why). No model call here: the reply comes from the caller."""
+    job = variant_job(section)
+    if job is None:
+        return None, None, "a customised section needs a library component"
+    prepared, file, export = job
+    result = patcher.patch(prepared, reply, export)
+    if result.text is None:
+        return None, None, result.why
+    entry = load_needs()[section.component_id]
+    part = Part(section.section_id, "variant", f"{_name(section.component_id)} (customised)", file, export,
+                "\n".join(patcher._props_lines(prepared)), brief=section.customise.change, max_rounds=2,
+                allowed_imports=patcher.imports_of((CATALOGUE / entry["file"]).read_text(encoding="utf-8")), base=prepared)
+    files, _, issues = postprocess({file: result.text}, part.folder, part.allowed_imports)
+    if issues:
+        return None, None, "; ".join(m for ms in issues.values() for m in ms)[:300]
+    return part, files, ""
 
 
 def write_parts(parts: list[Part], budget_usd: float) -> list[tuple[Part, dict[str, str] | None, str, CallUsage]]:

@@ -81,7 +81,7 @@ class _Reply:
 
 
 class _FakeLLM:
-    def with_structured_output(self, schema, include_raw):
+    def with_structured_output(self, schema, include_raw, **_options):
         return self
 
     def invoke(self, messages):
@@ -456,7 +456,7 @@ class _ScriptedLLM:
     def __init__(self, script):
         self.script = list(script)
 
-    def with_structured_output(self, schema, include_raw):
+    def with_structured_output(self, schema, include_raw, **_options):
         return self
 
     def invoke(self, messages):

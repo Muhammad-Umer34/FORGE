@@ -50,9 +50,10 @@ _TASK_MODEL_ENV = {
     "planning_fix": "PLANNING_FIX_MODEL",    # fix rounds and plan changes: a faster model
     "frontend_custom": "FRONTEND_MODEL",     # custom parts, the only model-written code (D-228)
     "frontend_fix": "FRONTEND_FIX_MODEL",    # build-gate fix rounds on those parts (D-230)
+    "frontend_variant": "FRONTEND_VARIANT_MODEL",   # a patch for a customised library component (D-285)
 }
 # a task with no model of its own uses another task's: code is written by the strongest model unless set apart
-_TASK_FALLBACK = {"frontend_custom": "planning", "frontend_fix": "frontend_custom"}
+_TASK_FALLBACK = {"frontend_custom": "planning", "frontend_fix": "frontend_custom", "frontend_variant": "frontend_custom"}
 _DEFAULT_MODEL = "gemini-3.8-flash"
 _TRANSIENT_CODES = {408, 429, 500, 502, 503, 504}
 _BACKOFF_SECONDS = (1.0, 3.0)          # PLACEHOLDER: waits before the 2nd and 3rd attempt
@@ -113,7 +114,7 @@ class BudgetExceededError(InvalidOutputError):
 
 # ---------------------------------------------------------------- one record per attempt (D-273)
 AGENT_OF_TASK = {"clarification": "clarification", "planning": "planning", "planning_fix": "planning",
-                 "frontend_custom": "frontend", "frontend_fix": "frontend"}
+                 "frontend_custom": "frontend", "frontend_fix": "frontend", "frontend_variant": "frontend"}
 
 
 @dataclass
@@ -236,6 +237,7 @@ CLAUDE_TASKS = {
     "planning_fix": ("claude-sonnet-5-5", "medium", 16_000, False),
     "frontend_custom": ("claude-sonnet-5-5", "high", 16_000, False),  # the only model-written code
     "frontend_fix": ("claude-sonnet-5-5", "medium", 16_000, False),
+    "frontend_variant": ("claude-sonnet-5-5", "medium", 8_000, False),   # patch blocks only, thinking counts (D-285)
 }
 CLAUDE_FALLBACK_MODEL = "claude-opus-5-5"
 CLAUDE_TIMEOUT_SECONDS = 120          # a high-effort code call can pass Gemini's 60 s
@@ -250,6 +252,7 @@ OPENROUTER_TASKS = {
     "planning_fix": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
     "frontend_custom": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "high"),
     "frontend_fix": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
+    "frontend_variant": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
 }
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_TIMEOUT_SECONDS = 120
@@ -668,6 +671,19 @@ def call_files(task: str, system: str, user: str, budget_usd: float | None = Non
     usage = CallUsage()
     try:
         return _files(task, system, user, usage)
+    except ModelCallError as error:
+        error.usage = usage
+        raise
+
+
+def call_text(task: str, system: str, user: str, budget_usd: float | None = None) -> tuple[str, CallUsage]:
+    """A plain-text reply (patch blocks for a customised component, D-285). No retry here: the caller applies the
+    patch, and a refused patch is a round of its own."""
+    if budget_usd is not None and budget_usd <= 0:
+        raise _budget_blocked(task)
+    usage = CallUsage()
+    try:
+        return _invoke_with_retries(None, [SystemMessage(content=system), HumanMessage(content=user)], task, usage)["parsed"], usage
     except ModelCallError as error:
         error.usage = usage
         raise
