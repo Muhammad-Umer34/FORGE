@@ -6,6 +6,38 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-05 · Customising a library component, Day 4 (D-287)
+- Plan screen: "Adjusted for you" fold listing each customised part and its change (`adjusted_parts` in the plan summary, `PlanReview.tsx`, type in `request.ts`; the frontend type check passes).
+- Business details form: a customised section's extra props are asked as optional fields (`content_schema.needs_of`); the compiler uses the owner's answer, else the plan's sample.
+- Known issues for what is out of scope: KI-55 updated.
+
+## 2026-12-05 · Customising a library component, Day 3 (D-286)
+- Whole suite before Day 3: 952 passed, 8 skipped, 0 failed.
+- Paid run of the 8-request set (`tests/_live_trials.py all`): 7 right first time, the 8th (testimonial stars) after one retry; $0.1276 in total; all eight patched components built together. Diffs and results in the report; results file `tests/_live_results.json`.
+- Fixed on the way: the icon check swapped real alias icons (CheckCircle2, HelpCircle) for Sparkles, in customised copies and custom parts (problem 51).
+- Planner-level run (`tests/_live_planner.py`, approved 2026-12-05): a restaurant brief with a sale countdown went through the real planner; it marked `home.call-to-action` (cta-banner) with 2 extra props; the patch took 2 calls ($0.0417; first was too big); build OK. The planner's own cost was not captured. The recorded countdown patch was rendered in a headless browser on the dark band layout (`tests/_render_countdown.py`, `tests/_shot.py`): readable, ticking.
+
+## 2026-12-05 · Customising a library component, Day 2 (D-285)
+- Planner: `customise` in the site-design schema, prompt bullet, plan checks (length, count, names).
+- Gateway: task `frontend_variant` (Sonnet 5.5) and `call_text`; `agents/frontend_generator/variant_writer.py` writes patch blocks, up to 3 tries with the refusal reason fed back.
+- Gate: a variant's fix round is patch-style; 2 rounds, then the library part returns. Agent run customises up to 3 sections one after another inside the $1 cap.
+- Tests: fake-model suite in `tests/test_variant_writer.py`, four unplanned requests (dark-mode switch, sold-out ribbon, sale countdown, per-product WhatsApp) built together in a real type check and build. No paid model call made.
+- Live trials (Muhammad approved, 2026-12-05, `tests/_live_trials.py`, writer only, planner not run): menu sizes $0.0141, sold-out ribbon $0.0113, sale countdown $0.0212, total $0.0465; each took 1 call, 0 fix rounds, no fallback; the three together passed a real type check and build. The model also removed imports it no longer used (and in the countdown swapped one icon), which the checks allowed.
+
+## 2026-12-05 · Customising a library component, Day 1 (D-284)
+
+**Why** Muhammad: when a customer needs only a slight change to a component we have (a size picker on the menu), an agent should edit a copy of it instead of FORGE ignoring the wish or writing a whole custom part. Plan: `plans/component-customisation-plan.md` (reviewed by Opus 5.5).
+
+**What**
+- `agents/state.py`: `ExtraProp`, `Customise`, `PlannedComponent.customise`, `Limits.max_variant_sections = 3`; plan check 19 counts customised sections and refuses one that is custom or showcase.
+- `agents/frontend_generator/patcher.py` (new): parse and apply SEARCH/REPLACE and INSERT_AFTER blocks all-or-nothing on LF text; guards; `prepare` renames the export and adds the extra props.
+- `custom_writer.py`: `variant_part(section, reply)` builds a `Part` of kind `variant` (2 fix rounds, keeps the library file's own imports). `gate.py` reads `Part.max_rounds` and says "the standard part" when it drops a variant. `postprocess.py` takes the extra allowed imports.
+- `compiler.py`: a variant still goes through `_listed()` (owner rows, categories, cart key) and gets its extra props.
+
+**Checked** `tests/test_patcher.py` (29), plus new tests in the compiler, gate and planning tests, and a real type check and production build of the menu with a hand-written patch. No model call, no cost.
+
+**Left open** (Day 2) the model-facing schema field and planner prompt, the writer prompt, a patch-style fix prompt (today's fix prompt asks for whole files), the `frontend_variant` gateway task, live runs for real costs.
+
 ## 2026-12-05 · Cart-style ordering (D-283)
 
 **Why** Muhammad: a site where visitors place orders gave a plain form; visitors should keep adding items while they scroll the menu, see the running order and total, then check out.

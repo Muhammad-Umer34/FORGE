@@ -29,6 +29,31 @@ Each entry:
 
 ---
 
+## 51. A customised component had its icons swapped
+**Symptom** In the live trials a patched banner, FAQ and footer showed a different icon (Sparkles) where the library had CheckCircle2, HelpCircle and others, and the writer was blamed (D-285 prompt line did not stop it).
+**Cause** Not the model: the code check that finds made-up icon names read only `declare const` names from lucide's type file, and real older names (CheckCircle2, HelpCircle) are exported only as aliases, so it called them unknown and replaced them. It hit custom parts the same way.
+**Tried** Reading the model's diffs first (the swap was not in its blocks), then the bytes of the check; a first fix had a backspace character in its regex from my own escaping, found by disassembling the function.
+**Fix** `lucide_icons()` also reads the `X as Y` names of the export list; test `test_old_lucide_names_that_still_work_are_not_swapped`.
+**Checked** 35 tests in postprocess, variant writer, gate and custom writer. The live trials were not repeated (no new paid call).
+
+## 50. Nobody wrote the patch
+**Symptom** Day 1 could apply and check a patch, but no planner asked for one and no model wrote one.
+**Cause** The model-facing schema had no customise field, the gateway had no patch task, and the gate's fix rounds still asked for whole files.
+**Tried** (1) a first fix-round test with a 2-line component failed: the size guard (rightly) called a 1-line change in a 2-line file too big, so the test file needed a realistic size. (2) A real menu patch used a size list as a string and failed the type check; the extra prop type `string[]` was added on Day 1.
+**Fix** `frontend_variant` task and `call_text`, `variant_writer.py`, planner field and prompt, plan checks, patch-style fix rounds, agent wiring (D-285).
+**Checked** `tests/test_variant_writer.py` (fake model answers: good patch, anchor missing, anchor twice, too big, forbidden code, CANNOT, spending limit, patch fix round, fallback, four unplanned requests) and a real type check and build of all four unplanned requests in one site. No paid call made.
+
+## 49. A small change to a library part had no way in
+**Symptom** A customer wanting sizes on the menu got the standard menu, or a whole new part written from nothing.
+
+**Steps**
+1. Library components have a fixed props list and a few pre-written layouts, so the planner can only choose between them.
+2. The showcase and custom-part writers rewrite a whole file, which costs about twice a patch and drifts from the library.
+3. While building the check, the first real patch of the menu failed the type check: its extra `sizes` prop was declared as a string but used as a list. The gate caught it; the extra-prop types now include `string[]`.
+4. A model-written copy cannot use the library's own imports (the cart) under today's import check, so a variant may keep the imports its library file had.
+
+**Fix** D-284 (Day 1).
+
 ## 48. The order page was a plain form
 **Symptom** Visitors wanted to keep adding items while scrolling the menu; the site gave a form with a dropdown row per item.
 

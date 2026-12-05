@@ -409,6 +409,13 @@
         "required": false
       },
       {
+        "name": "cartKey",
+        "type": "string",
+        "kind": "copy",
+        "max_length": 120,
+        "required": false
+      },
+      {
         "name": "className",
         "type": "string",
         "kind": "code",
@@ -1209,6 +1216,13 @@
         "type": "string",
         "kind": "code",
         "max_length": 120,
+        "required": false
+      },
+      {
+        "name": "socials",
+        "type": "SocialHandlesMap",
+        "kind": "code",
+        "content_key": "social_handles",
         "required": false
       },
       {

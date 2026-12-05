@@ -50,6 +50,13 @@ How to design:
   two neighbouring sections on a page the same kind of layout.
 - showcase: for at most 2 sections where this business needs something no catalogue layout gives (usually not
   needed), give one sentence on what to write fresh; otherwise null. The chosen component stays as the fallback.
+- customise: for at most 3 sections where the chosen component is right but the business needs ONE small change to how
+  it looks or behaves in the browser (a size list shown next to each price, a sold-out ribbon, a sale countdown, a
+  per-product WhatsApp button, a dark-mode switch). Give the change in one plain sentence, and any new inputs it needs
+  as extra_props (camelCase name, type string, number, boolean or string[], and a sample_text). An agent then edits a
+  copy of that component for this site. Do not use it for a change bigger than about a third of the component (use a
+  custom part), for anything that must be stored or sent to the server (the data design handles that: also say so in
+  unsure), or together with showcase. Otherwise null.
 - unsure: list any choice you made without enough information, in one plain sentence each.
 {_RULES_SHARED}"""
 

@@ -147,6 +147,7 @@ export interface PlanData {
   hero_headline: string;
   hero_alternatives: string[];
   custom_parts: { name: string; purpose: string }[];
+  adjusted_parts?: { name: string; change: string }[];
   stored: { title: string; columns: string[]; statuses: string[] }[];
   details_needed: string[];
   not_built: { asked: string; reason: string; alternative: string }[];

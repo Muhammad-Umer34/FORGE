@@ -133,6 +133,24 @@ def test_register_signs_in_with_safe_cookie_and_argon2_hash():
     run(scenario())
 
 
+def test_a_wrong_or_missing_invite_code_is_refused_and_the_right_one_works(monkeypatch):    # D-274
+    from backend.core.config import settings
+    monkeypatch.setattr(settings, "INVITE_CODE", "right-code")
+
+    async def scenario():
+        async with harness() as h:
+            for code in (None, "wrong"):
+                body = {"email": h.new_email(), "password": PASSWORD, "display_name": "Test"}
+                if code:
+                    body["invite_code"] = code
+                response = await h.post("/api/auth/register", json=body)
+                assert response.status_code == 403 and response.json()["detail"]["code"] == "invite_required"
+            ok = await h.post("/api/auth/register", json={"email": h.new_email(), "password": PASSWORD,
+                                                          "display_name": "Test", "invite_code": " right-code "})
+            assert ok.status_code == 201
+    run(scenario())
+
+
 def test_register_refuses_same_email_in_other_case_and_bad_input():
     async def scenario():
         async with harness() as h:

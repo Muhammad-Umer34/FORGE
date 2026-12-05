@@ -8,7 +8,7 @@ import re
 from agents.catalogue import Catalogue
 from agents.planning import data_patterns, fixed, texts
 from agents.planning.assemble import form_sections, live_sections
-from agents.planning.content_schema import needs_of, section_keys
+from agents.planning.content_schema import load_needs, needs_of, section_keys
 from agents.state import BuildPlan, ClarifiedBrief, Limits, RetrievalResult
 
 _FORBIDDEN = ("login", "password", "payment", "checkout", "card_number", "auth", "account")
@@ -276,6 +276,19 @@ def _variety(plan: BuildPlan, limits: Limits) -> list[str]:
     showcase = [c.section_id for c in plan.components if c.showcase]
     if len(showcase) > limits.max_showcase_sections:
         out.append(f"19: {len(showcase)} sections are marked to be written fresh, at most {limits.max_showcase_sections}")
+    variants = [c for c in plan.components if c.customise]
+    if len(variants) > limits.max_variant_sections:
+        out.append(f"19: {len(variants)} sections are marked to be customised, at most {limits.max_variant_sections}")
+    for c in variants:
+        if c.custom or not c.component_id or c.showcase:
+            out.append(f"19: section '{c.section_id}' is customised, so it needs a library component and no showcase")
+            continue
+        own = {n["name"] for n in (load_needs().get(c.component_id) or {}).get("needs", [])}
+        names = [p.name for p in c.customise.extra_props]
+        if len(c.customise.change) > 300 or len(names) > 5 or len(set(names)) < len(names) or own & set(names) \
+                or not all(re.fullmatch(r"[a-z][A-Za-z0-9]*", n) for n in names):
+            out.append(f"19: the change or the extra inputs of '{c.section_id}' are not usable (a sentence of at most 300 "
+                       "characters; up to 5 new camelCase inputs, none named like the component's own)")
     return out
 
 
