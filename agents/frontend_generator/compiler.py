@@ -19,7 +19,7 @@ from typing import Any
 from agents.frontend_generator.photos import Dealer
 from agents.planning import direction as design
 from agents.planning import fixed
-from agents.planning.content_schema import load_needs, needs_of, section_keys
+from agents.planning.content_schema import load_needs, needs_of, section_keys, snake
 from agents.state import BuildPlan, PlannedComponent
 
 DEFAULT_FONT = "Inter"
@@ -402,7 +402,17 @@ class Site:
             name, props = part["export_name"], self.props(section)
             self.modules[name] = part["module"]
             if part.get("variant") and section.customise:       # a patched copy takes the extra props too (D-284)
-                props.update({p.name: p.sample for p in section.customise.extra_props if p.sample is not None})
+                for p in section.customise.extra_props:         # the owner's own answer first (D-287), else the plan's sample
+                    given = self.owner.get(snake(p.name))
+                    if p.type == "string[]" and isinstance(given, str):
+                        given = [x.strip() for x in given.split(",") if x.strip()]
+                    elif p.type == "number" and isinstance(given, str):
+                        given = float(given) if re.fullmatch(r"-?\d+(\.\d+)?", given.strip()) else None
+                    elif p.type == "boolean" and isinstance(given, str):
+                        given = given.strip().lower() in ("true", "yes", "1")
+                    value = given if given not in (None, "", []) else p.sample
+                    if value is not None:
+                        props[p.name] = value
         elif section.custom or not section.component_id:
             name, props = self.fallback(section)
         else:

@@ -28,6 +28,12 @@ def load_needs() -> dict[str, Any]:
 def snake(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
 
+def _form_type(p) -> str:
+    """The form field type for an extra prop: a date-like string asks for a date and time."""
+    if p.type in ("number", "boolean"):
+        return p.type
+    return "datetime" if p.type == "string" and re.search(r"date|end|until|deadline|expir", p.name, re.I) else "text"
+
 
 def needs_of(section: PlannedComponent, specs: dict[str, CustomComponentSpec]) -> list[dict[str, Any]]:
     """Every need of one section, as plain dicts in the Needs List format."""
@@ -35,7 +41,13 @@ def needs_of(section: PlannedComponent, specs: dict[str, CustomComponentSpec]) -
         spec = specs.get(section.custom_spec_id)
         return [n.model_dump() for n in spec.needs] if spec else []
     entry = load_needs().get(section.component_id or "")
-    return entry["needs"] if entry else []
+    own = entry["needs"] if entry else []
+    if not section.customise:
+        return own
+    # a customised section's extra props are asked from the owner too (D-287): optional facts, so a blank is fine
+    asked = [{"name": p.name, "type": _form_type(p), "kind": "fact", "required": False,
+              "label": snake(p.name).replace("_", " ").capitalize()} for p in section.customise.extra_props]
+    return own + asked
 
 
 def content_key(need: dict[str, Any], owner: str = "") -> str:

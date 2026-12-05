@@ -149,6 +149,19 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver 
           </Fold>
         )}
 
+        {(plan.adjusted_parts ?? []).length > 0 && (
+          <Fold title="Adjusted for you" summary={(plan.adjusted_parts ?? []).map((p) => p.name).join(" · ")}>
+            <ul className="space-y-2 text-[15px] text-ink">
+              {(plan.adjusted_parts ?? []).map((part) => (
+                <li key={part.name + part.change}>
+                  <span className="font-medium">{part.name}</span>
+                  <span className="text-ink-muted"> · {part.change}</span>
+                </li>
+              ))}
+            </ul>
+          </Fold>
+        )}
+
         {tables.length > 0 && (
           <Fold
             title="What your site will keep"

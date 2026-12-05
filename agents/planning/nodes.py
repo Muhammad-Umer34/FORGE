@@ -116,6 +116,8 @@ def plan_view(plan: BuildPlan, p: PlanningState, limits) -> dict:
         "hero_headline": fill_samples(hero.text, plan.sample_content or {}) if hero else "",
         "hero_alternatives": [fill_samples(a, plan.sample_content or {}) for a in hero.alternatives] if hero else [],
         "custom_parts": [{"name": s.name, "purpose": s.purpose} for s in plan.custom_specs],
+        "adjusted_parts": [{"name": names[c.section_id], "change": c.customise.change}      # D-285: a library part changed for this site
+                           for c in plan.components if c.customise],
         "stored": [{"title": v.title, "columns": v.columns, "statuses": v.statuses} for v in plan.dashboard_views],
         "data": data_edits.view(plan.data_entities),                # "What your site will keep" (D-244)
         "data_edits_left": max(limits.max_data_edits - len(p.data_edits), 0),

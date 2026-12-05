@@ -6,6 +6,11 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-05 · Customising a library component, Day 4 (D-287)
+- Plan screen: "Adjusted for you" fold listing each customised part and its change (`adjusted_parts` in the plan summary, `PlanReview.tsx`, type in `request.ts`; the frontend type check passes).
+- Business details form: a customised section's extra props are asked as optional fields (`content_schema.needs_of`); the compiler uses the owner's answer, else the plan's sample.
+- Known issues for what is out of scope: KI-55 updated.
+
 ## 2026-12-05 · Customising a library component, Day 3 (D-286)
 - Whole suite before Day 3: 952 passed, 8 skipped, 0 failed.
 - Paid run of the 8-request set (`tests/_live_trials.py all`): 7 right first time, the 8th (testimonial stars) after one retry; $0.1276 in total; all eight patched components built together. Diffs and results in the report; results file `tests/_live_results.json`.

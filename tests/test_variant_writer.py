@@ -261,3 +261,23 @@ def test_the_planner_customise_choice_reaches_the_plan_and_the_gateway_knows_the
 
 def test_the_writer_prompt_forbids_unrelated_changes():
     assert "Do not remove imports or change anything unrelated" in variant_writer.system_prompt()
+
+
+# ---------------------------------------------------------------- the owner's answers for extra props (D-287)
+def test_extra_props_become_optional_owner_form_fields_and_the_owner_answer_reaches_the_page():
+    from agents.frontend_generator.compiler import Site
+    from agents.planning.content_schema import derive_content_schema, load_needs
+    section = PlannedComponent(section_id="home.cta-banner", page="home", component_id="cta-banner",
+                               customise=Customise(change="countdown", extra_props=[
+                                   ExtraProp(name="saleEnds", type="string", sample="2026-01-01T00:00"),
+                                   ExtraProp(name="soldOut", type="string[]", sample=["Tea"])]))
+    fields = {f.key: f for f in derive_content_schema([section], {})}
+    assert fields["sale_ends"].type == "datetime" and not fields["sale_ends"].required
+    assert fields["sold_out"].type == "text" and fields["sale_ends"].needed_by == ["home.cta-banner"]
+    plan = BuildPlan(components=[section], direction=DesignDirection(chosen=True))
+    wr = {"module": "components/custom/x/x", "export_name": "VariantX", "variant": True}
+    for owner, want in (({}, "2026-01-01T00:00"), ({"sale_ends": "2027-03-04T10:00", "sold_out": "Tea, Cake"}, "2027-03-04T10:00")):
+        site = Site(plan, "restaurant", "s", {"home.cta-banner": wr}, owner)
+        tag = site.render(section)[1] if isinstance(site.render(section), tuple) else site.render(section)
+        assert want in str(tag)
+    assert "Cake" in str(tag)
