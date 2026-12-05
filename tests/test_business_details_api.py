@@ -13,6 +13,7 @@ from agents.database_generator.provision import plain_url
 from backend.core.config import settings
 from backend.core.deps import get_verified_user_id
 from backend.db.session import get_session
+from backend.routes import owner_data
 from backend.routes.business_details import MAX_IMAGES, router
 from backend.services.images import image_type
 from pg_support import migrate_test_database, new_engine, requires_db, session_dependency
@@ -55,6 +56,7 @@ def run(scenario):
         engine = new_engine()
         app = FastAPI()
         app.include_router(router)
+        app.include_router(owner_data.router)
         app.dependency_overrides[get_session] = session_dependency(engine)
         who = {"id": None}
         app.dependency_overrides[get_verified_user_id] = lambda: who["id"]
@@ -183,3 +185,39 @@ def test_the_theme_logo_becomes_the_site_logo_once(project, memory_storage):    
         values = conn.execute("SELECT values FROM business_details WHERE project_id = %s", (project["project"],)).fetchone()[0]
     assert values["logo"] == first
     assert any(path.endswith("-icon-180.png") for _, path in memory_storage.files)
+
+
+def test_the_form_names_the_list_kept_in_site_data_and_quick_add_counts(project):     # friend test: menu not found
+    from agents.database_generator import provision
+    from backend.services import site_data
+    plan = salon_plan()
+    _built(project["project"])
+    pid = str(project["project"])
+    site_data.use_pool(None)
+    site_data.pool(_url())
+    made = provision.provision(plan.data_entities, _url(), pid)
+    provision.register(_url(), pid, made, "req_details")
+    base = f"/api/projects/{pid}"
+
+    async def scenario(client, who):
+        who["id"] = project["user"]
+        before = (await client.get(f"{base}/details")).json()
+        (services,) = before["site_lists"]
+        assert services["table"] == "services" and services["label"] == "Services"
+        assert {c["name"] for c in services["columns"]} >= {"name", "duration", "price"}
+        assert "photo" not in {c["name"] for c in services["columns"]}
+        assert "Stylists" in before["site_data_names"] and "Appointments" not in before["site_data_names"]
+        # the quick add posts to the same owner-data endpoint the Site data page uses
+        added = await client.post(f"{base}/data/services", json={"name": "Blow dry", "duration": 30, "price": 15})
+        assert added.status_code == 200 and added.json()["ok"]
+        after = (await client.get(f"{base}/details")).json()
+        assert after["site_lists"][0]["rows"] == services["rows"] + 1
+        who["id"] = uuid.uuid4()                             # somebody else's project stays closed
+        assert (await client.get(f"{base}/details")).status_code == 404
+
+    try:
+        run(scenario)
+    finally:
+        provision.drop(_url(), pid)
+        site_data.pool().close()
+        site_data.use_pool(None)

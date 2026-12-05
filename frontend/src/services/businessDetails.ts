@@ -40,12 +40,22 @@ export interface DetailImage {
 
 export type Values = Record<string, unknown>;
 
+/** A list the site keeps on the Site data page (D-268), with the columns a quick add asks for. */
+export interface SiteList {
+  table: string;
+  label: string;
+  rows: number | null;
+  columns: { name: string; label: string; type: string; required: boolean; options: string[] }[];
+}
+
 export interface DetailsForm {
   groups: DetailGroup[];
   values: Values;
   images: DetailImage[];
   required_filled: number;
   required_total: number;
+  site_lists: SiteList[];
+  site_data_names: string[];
 }
 
 export interface ApplyResult {

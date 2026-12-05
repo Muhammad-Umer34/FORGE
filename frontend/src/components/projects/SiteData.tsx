@@ -292,7 +292,7 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
                     <p className="mt-6 text-[14px] text-ink-muted">Loading…</p>
                   ) : page.rows.length === 0 ? (
                     <p className="mt-6 text-[14px] text-ink-muted">
-                      {table.role === "submission" ? "Nothing yet. It appears here when visitors send it." : "This list is empty. Add the first row."}
+                      {table.role === "submission" ? "Nothing yet. It appears here when visitors send it." : `Nothing here yet. Add your first ${table.label.toLowerCase()} with the Add button.`}
                     </p>
                   ) : (
                     <div className="mt-4 overflow-x-auto rounded-xl border border-line">

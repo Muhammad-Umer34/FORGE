@@ -1,6 +1,7 @@
 """The owner's dashboard (D-250) on the local PostgreSQL: only the owner reaches it, statuses follow the allowed moves,
 the owner keeps their own lists, and visitors' submissions are never deleted."""
 import asyncio
+import json
 import uuid
 from conftest import real_image
 from datetime import datetime, time, timedelta
@@ -201,3 +202,18 @@ def test_the_owner_opens_a_visitors_photo_through_a_short_link(site):          #
     got, theirs, odd = asyncio.run(scenario())
     assert got.status_code == 200 and "visitor-uploads" in got.json()["url"] and "expires=600" in got.json()["url"]
     assert theirs.status_code == 404 and odd.status_code == 404
+
+
+def test_a_finished_build_leaves_the_new_sites_lists_empty(site, monkeypatch):      # D-282
+    from types import SimpleNamespace
+
+    from agents import file_store
+    from agents.orchestrator.graph import _drop_samples
+    s = site["storage"]
+    assert any(t["rows"] for t in site_data.owner_summary(s))                      # the build's checks needed rows
+    store = SimpleNamespace(read=lambda request_id: {"db/schema.json": json.dumps(s.contract | {"schema": s.schema})})
+    monkeypatch.setattr(file_store, "active_store", lambda: store)
+    state = {"run_config": SimpleNamespace(database=True), "artifacts": {"database": SimpleNamespace(status="done")},
+             "request": SimpleNamespace(request_id="req_owner", project_id=site["project"])}
+    _drop_samples(state)
+    assert [t["rows"] for t in site_data.owner_summary(s)] == [0] * len(site_data.owner_summary(s))
