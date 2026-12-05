@@ -56,7 +56,7 @@ def test_good_values_are_kept_and_cleaned():
     ("map_embed_url", "http://maps.google.com", "https://"),
     ("social_handles", {"instagram": "https://evil.example/glow"}, "@yourname"),
     ("social_handles", "just text", "social links"),
-    ("hours", [{"day": "Monday", "opens": "18:00", "closes": "09:00"}], "opening before closing"),
+    ("hours", [{"day": "Monday", "opens": "09:00", "closes": "09:00"}], "must differ"),
     ("hours", [{"day": "Funday", "opens": "09:00", "closes": "18:00"}], "opening hours"),
     ("business_name", "x" * 201, "under 200"),
     ("about_text", "a site to spread hate against a religious group", "can't be used"),     # D-255 on site text
@@ -99,3 +99,9 @@ def test_social_links_are_never_required():
     from agents.state import ContentField
     fields = [ContentField(key="social_handles", label="Social handles", kind="fact", type="text", required=True)]
     assert filled(fields, {}) == (0, 0)
+
+
+def test_hours_that_close_after_midnight_are_kept():                          # D-278 (friend test: 5 pm to 2 am)
+    cleaned, problems = validate(FIELDS, {"hours": [{"day": "Friday", "opens": "17:00", "closes": "02:00"}]}, assets=set())
+    assert problems == {} and cleaned["hours"] == [{"day": "Friday", "opens": "17:00", "closes": "02:00"}]
+

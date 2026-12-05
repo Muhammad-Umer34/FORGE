@@ -73,6 +73,16 @@ export function BusinessHours({
     const currentDayIdx = now.getDay()
     const currentMinutes = now.getHours() * 60 + now.getMinutes()
 
+    // Yesterday's evening that runs past midnight (closes earlier than it opens) is still open this morning
+    const yesterday = schedule.find((s) => s.dayIndex === (currentDayIdx + 6) % 7)
+    if (yesterday && !yesterday.isClosed) {
+      const yOpen = parseTimeToMinutes(yesterday.openTime)
+      const yClose = parseTimeToMinutes(yesterday.closeTime)
+      if (yOpen !== null && yClose !== null && yClose < yOpen && currentMinutes < yClose) {
+        return { isOpen: true, isLunch: false, currentDayIdx }
+      }
+    }
+
     const todayEntry = schedule.find((s) => s.dayIndex === currentDayIdx)
     if (!todayEntry || todayEntry.isClosed) {
       return { isOpen: false, isLunch: false, currentDayIdx }
@@ -96,7 +106,8 @@ export function BusinessHours({
       }
     }
 
-    const isOpen = currentMinutes >= openMin && currentMinutes < closeMin
+    // Closing earlier than opening means closing after midnight: open from the opening time to the end of the day
+    const isOpen = closeMin < openMin ? currentMinutes >= openMin : currentMinutes >= openMin && currentMinutes < closeMin
     return { isOpen, isLunch: false, currentDayIdx }
   }, [schedule])
 
