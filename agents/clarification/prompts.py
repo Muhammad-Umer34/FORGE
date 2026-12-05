@@ -10,7 +10,7 @@ import re
 
 PROMPT_VERSIONS = {
     "intake": "v6.8",
-    "answer": "v6.1",
+    "answer": "v6.2",
     "edit": "v6.1",
     "review": "v6.2",
     "tests": "v6.1",
@@ -107,15 +107,19 @@ ANSWER_SYSTEM = f"""You interpret one free-text answer that a FORGE user typed f
 Map the answer to the listed option ids when it means one or more of them. If it is a purpose
 question or a kind-of-business question, also give business_type (and goal) in your own short words. Put anything new the user asks
 for into new_items (use FEATURE LIST ids for candidate_feature_id, or null).
+Facts the answer states about the business (a key from the FACT KEYS list, the value, the exact words) go into facts;
+never guess, leave facts empty otherwise.
 Set understood to false if the answer does not answer the question.
 {_DATA_RULE}"""
 
 
-def answer_user(question_text: str, options: list[dict], answer_text: str, feature_list: str) -> str:
+def answer_user(question_text: str, options: list[dict], answer_text: str, feature_list: str, fact_keys: str = "") -> str:
+    keys = f"FACT KEYS (key: allowed value):\n{fact_keys}\n\n" if fact_keys else ""
     return (
         f"QUESTION: {question_text}\n"
         f"OPTIONS (id: label): {json.dumps(options, ensure_ascii=False)}\n\n"
         f"FEATURE LIST:\n{feature_list}\n\n"
+        f"{keys}"
         f"<user_text>\n{answer_text}\n</user_text>"
     )
 

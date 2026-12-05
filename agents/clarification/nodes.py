@@ -24,7 +24,7 @@ from agents.gateway import (
     SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, ModelCallError, call_structured, usage_of,
 )
 from agents.state import (
-    BriefCheck, ClarificationState, ClarifiedBrief, FailureInfo, GraphState, Limits,
+    Assumption, BriefCheck, ClarificationState, ClarifiedBrief, FailureInfo, GraphState, Limits,
     UsageSummary, budget_left, can_freeze, sum_usage,
 )
 
@@ -267,7 +267,7 @@ def interpret_answer(state: GraphState) -> dict:
         options = [o.model_dump(include={"option_id", "label"}) for o in q.options]
         try:
             out, usage = _call(state, c, AnswerInterpretation, prompts.ANSWER_SYSTEM,
-                               prompts.answer_user(q.text, options, clean, cat.feature_summary()))
+                               prompts.answer_user(q.text, options, clean, cat.feature_summary(), profile.key_help()))
         except InvalidOutputError as error:   # other ModelCallErrors pause the run (persistence plan)
             return {"clarification": _fail(c, "interpret_answer", "system", str(error)), "usage": _spent(error)}
         update["usage"] = usage
@@ -286,6 +286,9 @@ def interpret_answer(state: GraphState) -> dict:
                 slots.apply_option_answer(c, q, allowed if q.multi_select else allowed[:1], cat)
             if out.new_items:
                 c.input_flags += grounding.items_from_model(c, out.new_items, answer.text or "")
+            new_facts, fact_flags = profile.facts_from_model(out.facts, clean, source="answered")   # Day 2
+            profile.merge(c, new_facts)
+            c.input_flags += fact_flags
 
     if c.out_of_scope:
         c.status = "out_of_scope"
@@ -296,6 +299,10 @@ def interpret_answer(state: GraphState) -> dict:
 def draft_brief(state: GraphState) -> dict:
     c, limits, cat = _ctx(state)
     grounding.propose_extras(c, cat, limits)
+    if (radius := profile.delivery_radius(c)) and not any(a.default_applied == f"{radius} km" for a in c.assumptions):
+        c.assumptions.append(Assumption(                 # Day 2: said by the owner, shown, but never checked
+            text=f"We deliver within {radius} km", default_applied=f"{radius} km",
+            reason="Shown on your site and order form. FORGE does not check distances: you decide each order."))
     previous = state.get("brief")
     brief = briefs.draft_brief(c, cat, version=previous.version if previous else 1)
     c.status = "checking"
@@ -321,7 +328,8 @@ def check_brief(state: GraphState) -> dict:
             stated = {f.id: f.name for f in brief.features if f.source == "user_stated"}
             review_notes += [f'We added "{stated[i]}". Remove it with Edit if you did not want it.'
                              for i in out.invented_feature_ids if i in stated]
-            review_notes += [f'We may not have covered: "{m}". Use Edit to add it.' for m in out.missed_requests]
+            review_notes += [f'We may not have covered: "{m}". Use Edit to add it.' for m in out.missed_requests
+                             if not profile.covered(c, m)]          # Day 2: what the plan already holds is not missing
         except ModelCallError as error:
             update["usage"] = _spent(error)
 

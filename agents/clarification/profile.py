@@ -17,7 +17,7 @@ from agents.clarification.grounding import evidence_found
 from agents.clarification.policy import mask_private
 from agents.clarification.schemas import IntakeFact
 from agents.planning import data_patterns
-from agents.state import BusinessFact
+from agents.state import BusinessFact, ClarificationState
 
 MAX_FACTS = 30
 # key -> (kind, repeatable, recipe switch whose options a choice must use)
@@ -95,7 +95,8 @@ def _checked(fact: IntakeFact, source_text: str) -> str | None:
     return value if evidence_found(value, source_text) else None            # text must come from the request
 
 
-def facts_from_model(raw: list[IntakeFact], source_text: str) -> tuple[list[BusinessFact], list[str]]:
+def facts_from_model(raw: list[IntakeFact], source_text: str,
+                     source: str = "said") -> tuple[list[BusinessFact], list[str]]:
     """The facts that pass the checks, and a flag for each one dropped."""
     kept: list[BusinessFact] = []
     flags: list[str] = []
@@ -115,6 +116,78 @@ def facts_from_model(raw: list[IntakeFact], source_text: str) -> tuple[list[Busi
         if len(kept) >= MAX_FACTS:
             flags.append("too_many_facts")
             break
-        kept.append(BusinessFact(key=fact.key, value=value, owner_words=_clean(fact.evidence), source="said",
+        kept.append(BusinessFact(key=fact.key, value=value, owner_words=_clean(fact.evidence), source=source,
                                  sure=bool(fact.certain)))
     return kept, flags
+
+
+# ---------------------------------------------------------------- Day 2: the profile answers questions
+def merge(c: ClarificationState, new: list[BusinessFact]) -> None:
+    """Facts from a typed answer join the profile. A later answer to a single-value key replaces the older fact
+    (the owner just said it); a repeatable key only adds what is new."""
+    for fact in new:
+        if FACT_KEYS[fact.key][1]:
+            if not any(f.key == fact.key and f.value.lower() == fact.value.lower() for f in c.profile):
+                c.profile.append(fact)
+        else:
+            c.profile = [f for f in c.profile if f.key != fact.key] + [fact]
+
+
+def _fact(c: ClarificationState, key: str) -> BusinessFact | None:
+    return next((f for f in c.profile if f.key == key), None)
+
+
+def _switch_value(fact: BusinessFact, switch: dict) -> str | None:
+    """The option of a recipe switch that a fact means: the same value, or for a number the option with that number."""
+    for o in switch["options"]:
+        if o["value"] == fact.value.lower() or ("number" in o and _same_number(o["number"], fact.value)):
+            return o["value"]
+    return None
+
+
+def _same_number(number, text: str) -> bool:
+    m = _NUMBER.search(text)
+    return bool(m) and float(m.group(0)) == float(number)
+
+
+def switch_hint(c: ClarificationState, switch: dict) -> tuple[str | None, bool]:
+    """(the option the owner's words point to, whether we are sure). The link is the "fact" of the switch in the recipes."""
+    fact = _fact(c, switch.get("fact", "")) if switch.get("fact") else None
+    value = _switch_value(fact, switch) if fact else None
+    return (value, fact.sure) if value else (None, False)
+
+
+def locked_choices(c: ClarificationState) -> tuple[dict[str, str], list[BusinessFact]]:
+    """Recipe answers the profile settles for sure ("recipe.switch" -> option), and the facts that settled them."""
+    locked, used = {}, []
+    for recipe in data_patterns.load().values():
+        for switch in recipe["switches"]:
+            value, sure = switch_hint(c, switch)
+            if value and sure:
+                locked[f"{recipe['id']}.{switch['id']}"] = value
+                used.append(_fact(c, switch["fact"]))
+    return locked, used
+
+
+def delivery_radius(c: ClarificationState) -> str | None:
+    """The delivery radius in km when the owner said it for sure."""
+    fact = _fact(c, "delivery_radius_km")
+    return fact.value if fact and fact.sure else None
+
+
+_STOP = {"the", "a", "an", "of", "to", "and", "or", "my", "our", "we", "i", "in", "for", "on", "is", "it", "with"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _STOP}
+
+
+def covered(c: ClarificationState, request: str) -> bool:
+    """True when every word of a "we may not have covered" request is in the owner's words for a fact that the
+    plan really uses (a locked choice, or the delivery radius). Then it is not missing."""
+    _, used = locked_choices(c)
+    if (radius := _fact(c, "delivery_radius_km")) and radius.sure:
+        used.append(radius)
+    have = set().union(*(_words(f.owner_words) for f in used)) if used else set()
+    want = _words(request)
+    return bool(want) and want <= have

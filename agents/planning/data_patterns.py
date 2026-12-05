@@ -296,6 +296,19 @@ def hold_areas(plan, areas: list[str]) -> set[str]:
     return {f"{target.name}.area"}
 
 
+def hold_radius(plan, radius_km: str | None) -> None:
+    """Day 2: the owner said how far they deliver. The form that takes a delivery address says so on the address field.
+    Distances are not checked (the owner decides each order)."""
+    if not radius_km:
+        return
+    posted = {r.entity for r in plan.api_routes if r.method == "POST"}
+    for e in plan.data_entities:
+        if e.role == "submission" and e.name in posted:
+            for f in e.fields:
+                if f.name == "address" and "within" not in f.label:
+                    f.label = f"{f.label or 'Delivery address'} (we deliver within {radius_km} km)"
+
+
 # ---------------------------------------------------------------- plain-English rule sentences
 def _field(e: DataEntity | None, name: str) -> DataField | None:
     return next((x for x in e.fields if x.name == name), None) if e else None

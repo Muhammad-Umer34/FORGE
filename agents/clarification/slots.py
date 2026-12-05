@@ -7,10 +7,10 @@ missing, what blocks the build, which question comes next, and applies option an
 from dataclasses import dataclass, field
 
 from agents.catalogue import Catalogue
-from agents.clarification import grounding
+from agents.clarification import grounding, profile
 from agents.clarification.schemas import NO_VISITOR_ACTION, VISITOR_ACTION_FEATURES, UserAnswer
 from agents.planning import data_patterns
-from agents.state import Assumption, ClarificationState, Limits, OutOfScopeInfo, Question, QuestionOption, Slot
+from agents.state import Assumption, BusinessFact, ClarificationState, Limits, OutOfScopeInfo, Question, QuestionOption, Slot
 
 
 # "You decide" for visitor actions picks the baseline's usual way of being contacted.
@@ -100,9 +100,11 @@ def build_question(gap: Gap, c: ClarificationState, cat: Catalogue, limits: Limi
 
     if gap.kind == "F":
         switch = gap.extra["switch"]
+        hinted, _ = profile.switch_hint(c, switch)          # the owner's own words beat the fixed recommendation
         return Question(**common, text=switch["question"], allow_you_decide=True,
                         options=[QuestionOption(option_id=o["value"], label=o["label"],
-                                                recommended=bool(o.get("recommended"))) for o in switch["options"]])
+                                                recommended=(o["value"] == hinted) if hinted else bool(o.get("recommended")))
+                                 for o in switch["options"]])
 
     if gap.kind == "G":
         return Question(**common, text="What kind of business is it? For example: bakery, hair salon, event decorators.",
@@ -148,6 +150,7 @@ def data_gap(c: ClarificationState, limits: Limits) -> Gap | None:
     if sum(1 for q in c.questions if q.kind == "F") >= limits.max_data_questions:
         return None
     asked = {q.slot for q in c.questions}
+    settled, _ = profile.locked_choices(c)                   # what the owner already said is not asked again
     for fid in dict.fromkeys(m.feature_id for m in c.matches):
         recipes = data_patterns.recipes_for(fid, c.business_type)
         if not recipes:
@@ -155,7 +158,7 @@ def data_gap(c: ClarificationState, limits: Limits) -> Gap | None:
         recipe = data_patterns.load()[recipes[0]]
         for s in sorted((s for s in recipe["switches"] if s.get("ask")), key=lambda s: s.get("priority", 9)):
             key = f"data:{recipe['id']}.{s['id']}"
-            if key not in asked and f"{recipe['id']}.{s['id']}" not in c.data_choices:
+            if key not in asked and f"{recipe['id']}.{s['id']}" not in {**settled, **c.data_choices}:
                 return Gap("F", key, s["question"], extra={"recipe": recipe["id"], "switch": s})
     return None
 
@@ -245,6 +248,12 @@ def apply_option_answer(c: ClarificationState, q: Question, option_ids: list[str
 
     elif q.kind == "F":                                  # "<recipe>.<switch>" -> the owner's answer, locked (D-244)
         c.data_choices[q.slot.removeprefix("data:")] = option_ids[0]
+        recipe_id, _, switch_id = q.slot.removeprefix("data:").partition(".")
+        switch = next((x for x in data_patterns.load().get(recipe_id, {}).get("switches", []) if x["id"] == switch_id), {})
+        label = next((o.label for o in q.options if o.option_id == option_ids[0]), "")
+        if switch.get("fact") and label:                     # the owner's answer joins the profile
+            profile.merge(c, [BusinessFact(key=switch["fact"], value=option_ids[0], owner_words=label[:80],
+                                           source="answered", sure=True)])
 
     elif q.slot == "custom_limit":
         for item in grounding.custom_items(c):

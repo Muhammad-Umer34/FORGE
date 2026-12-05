@@ -94,6 +94,7 @@ class AnswerInterpretation(BaseModel):
     goal: Optional[str] = Field(default=None, description="For a purpose question: one short sentence, or null.")
     is_business: Optional[bool] = None
     new_items: list[IntakeItem] = Field(default_factory=list, description="Extra things the user asked for in this answer.")
+    facts: list[IntakeFact] = Field(default_factory=list, description="Facts about the business the answer states, as in the first reading.")
 
 
 class EditInterpretation(BaseModel):

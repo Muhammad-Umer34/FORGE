@@ -6,6 +6,15 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Clarification quality, Day 2: the profile answers questions (D-289)
+- A fact the owner stated for sure now settles a recipe switch (`"fact"` on the switch in `data_patterns.json`: fulfilment, notice_hours, item_options, menu_categories). `profile.locked_choices` feeds `data_gap` (not asked again) and `draft_brief` (locked as the owner's answer; a real answer still wins).
+- A half-sure fact: the question is still asked, with the owner's words as the recommended option (`profile.switch_hint`).
+- Choosing an option adds an "answered" fact; a typed answer adds facts through `AnswerInterpretation.facts` (answer prompt v6.2), checked like intake facts (`profile.merge`: a later answer replaces an older single-value fact).
+- Delivery radius: in the brief text ("Delivers within 5 km of the business."), on the order form's address label, and as an assumption that says FORGE does not check distances. Not checked anywhere.
+- `check_brief` drops "We may not have covered" when every word is in the owner's words for a fact the plan uses (`profile.covered`).
+- Checked: `tests/test_profile_gate.py` 12 passed. Whole suite: 974 passed, 8 skipped (the 2 internet-only tests in test_integration_live.py left out, as they fail on a DNS lookup here).
+- Open: `to_data_choices` of the plan is `brief.data_choices` here (no function of that name); a notice time with no matching recipe option (3 days) is not locked (KI-56).
+
 ## 2026-12-06 · Clarification quality, Day 1: the business profile (D-288)
 - Branch `clarification-requests-fixes` (from main d8f6e4a). Record only: nothing asks, plans or builds differently.
 - `BusinessFact` (key, value, owner_words, source, sure) and `profile` on ClarificationState, ClarifiedBrief and BuildPlan (default empty; old paused runs load). `msgpack_allowlist` picks the class up by itself.

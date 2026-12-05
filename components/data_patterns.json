@@ -330,13 +330,13 @@
       "features": ["order-request"],
       "business_words": ["bakery", "cake", "restaurant", "cafe", "shop", "store", "boutique", "food", "kitchen", "catering", "florist", "sweets"],
       "switches": [
-        {"id": "fulfilment", "ask": true, "priority": 1, "default": "both", "question": "How do customers get their order?",
+        {"id": "fulfilment", "fact": "fulfilment", "ask": true, "priority": 1, "default": "both", "question": "How do customers get their order?",
          "options": [{"value": "pickup", "label": "They pick it up"}, {"value": "delivery", "label": "We deliver it"}, {"value": "both", "label": "Both", "recommended": true}]},
         {"id": "pickup_time", "ask": true, "priority": 2, "default": "yes", "question": "Should customers choose when they need the order?",
          "options": [{"value": "yes", "label": "Yes, they pick a date and time", "recommended": true}, {"value": "no", "label": "No"}]},
-        {"id": "prep_hours", "ask": false, "default": "24", "question": "How much notice do you need for an order?",
+        {"id": "prep_hours", "fact": "notice_hours", "ask": false, "default": "24", "question": "How much notice do you need for an order?",
          "options": [{"value": "2", "label": "2 hours", "number": 2}, {"value": "24", "label": "1 day", "number": 24}, {"value": "48", "label": "2 days", "number": 48}]},
-        {"id": "item_options", "ask": false, "default": "no", "question": "Do items have options such as size or flavour?",
+        {"id": "item_options", "fact": "item_options", "ask": false, "default": "no", "question": "Do items have options such as size or flavour?",
          "options": [{"value": "yes", "label": "Yes"}, {"value": "no", "label": "No"}]}
       ],
       "entities": [
@@ -422,7 +422,7 @@
       "label": "Listings",
       "features": ["product-grid", "menu-catalog", "services-price-list", "portfolio", "team", "search-filter", "product-detail"],
       "switches": [
-        {"id": "categories", "ask": false, "default": "yes", "question": "Are your listings grouped into categories?",
+        {"id": "categories", "fact": "menu_categories", "ask": false, "default": "yes", "question": "Are your listings grouped into categories?",
          "options": [{"value": "yes", "label": "Yes"}, {"value": "no", "label": "No"}]},
         {"id": "prices", "ask": false, "default": "yes", "question": "Do your listings show a price?",
          "options": [{"value": "yes", "label": "Yes"}, {"value": "no", "label": "No"}]}

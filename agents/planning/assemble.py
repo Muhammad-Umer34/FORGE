@@ -451,6 +451,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
         route_fields(plan, held)
     if held := data_patterns.hold_areas(plan, brief.service_areas):          # only the owner's areas (D-269)
         route_fields(plan, held)
+    data_patterns.hold_radius(plan, next((f.value for f in brief.profile if f.key == "delivery_radius_km" and f.sure), None))   # Day 2
     entities = {e.name: e for e in plan.data_entities}
     routes = {r.route_id: r for r in plan.api_routes}
     slot_ids = {t.slot_id for t in plan.texts}

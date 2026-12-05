@@ -7,7 +7,7 @@ The brief carries feature ids only; Context Retrieval chooses components (D-116)
 import re
 
 from agents.catalogue import Catalogue
-from agents.clarification import grounding
+from agents.clarification import grounding, profile
 from agents.clarification.schemas import NO_VISITOR_ACTION, VISITOR_ACTION_FEATURES
 from agents import theming
 from agents.clarification.slots import get_slot
@@ -98,7 +98,7 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
         integrations=[{"kind": _EMBED_FEATURES[fid], "feature_id": fid} for fid in feature_ids if fid in _EMBED_FEATURES],
         unsupported=unsupported,
         assumptions=list(c.assumptions),
-        data_choices=dict(c.data_choices),
+        data_choices={**profile.locked_choices(c)[0], **c.data_choices},      # the owner's own answers win
         visitor_details=list(c.visitor_details),
         service_areas=list(c.service_areas),
         profile=[f.model_copy() for f in c.profile],
@@ -164,6 +164,8 @@ def clarified_text(brief: ClarifiedBrief, c: ClarificationState) -> str:
         parts.append(f"Look: {brief.theme['label']}, with {brief.theme['fonts']['heading']} headings.")
     if brief.service_areas:                              # D-269
         parts.append("Delivers only to: " + ", ".join(brief.service_areas) + ".")
+    if radius := profile.delivery_radius(brief):         # Day 2
+        parts.append(f"Delivers within {radius} km of the business.")
     if brief.visitor_details:                            # D-246
         parts.append("Visitors also tell you: " + ", ".join(brief.visitor_details) + ".")
     for q in c.questions:                                # the owner's data answers (D-244)
