@@ -6,6 +6,14 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Clarification quality, Day 1: the business profile (D-288)
+- Branch `clarification-requests-fixes` (from main d8f6e4a). Record only: nothing asks, plans or builds differently.
+- `BusinessFact` (key, value, owner_words, source, sure) and `profile` on ClarificationState, ClarifiedBrief and BuildPlan (default empty; old paused runs load). `msgpack_allowlist` picks the class up by itself.
+- Intake prompt v6.8 lists the fact keys (choice options read from the recipes); `IntakeOutput.facts`; new `agents/clarification/profile.py` keeps a fact only if its words are in the request and the value is allowed.
+- The brief and plan copy the profile; `brief_view_for_model` and the planner's brief view leave it out.
+- Checked: `tests/test_profile.py` 10 passed (restaurant R1, bakery case, made-up facts dropped); test_brief, test_slots, test_clarification_flow, test_persistence 54 passed, 5 skipped. Full suite: 962 passed, 8 skipped, 2 failed (both in test_integration_live.py, which needs the internet: DNS lookup fails here; they fail the same without my changes).
+- Open: the facts are not used yet (Day 2).
+
 ## 2026-12-05 · Customising a library component, Day 4 (D-287)
 - Plan screen: "Adjusted for you" fold listing each customised part and its change (`adjusted_parts` in the plan summary, `PlanReview.tsx`, type in `request.ts`; the frontend type check passes).
 - Business details form: a customised section's extra props are asked as optional fields (`content_schema.needs_of`); the compiler uses the owner's answer, else the plan's sample.

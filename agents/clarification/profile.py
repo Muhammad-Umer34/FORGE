@@ -1,0 +1,120 @@
+# D:\FYP\FORGE-1\agents\clarification\profile.py
+"""
+The business profile (clarification quality plan, Day 1): what the owner said about the business, kept with their own
+words. Record only for now: no question, plan or site reads it yet.
+
+The model proposes facts (a key from FACT_KEYS, a value, the exact words); this module keeps a fact only when
+- the key is one we know,
+- the owner's words are really in the request (same check as grounding.items_from_model), and
+- the value is allowed for that key: a recipe option for choices, a plain number in range for numbers, and, for text,
+  words that appear in the request (so a fact cannot be invented).
+Anything else is dropped and reported as a flag. No case is hard-coded: the options of a choice come from the recipes
+in components/data_patterns.json.
+"""
+import re
+
+from agents.clarification.grounding import evidence_found
+from agents.clarification.policy import mask_private
+from agents.clarification.schemas import IntakeFact
+from agents.planning import data_patterns
+from agents.state import BusinessFact
+
+MAX_FACTS = 30
+# key -> (kind, repeatable, recipe switch whose options a choice must use)
+FACT_KEYS: dict[str, tuple[str, bool, tuple[str, str] | None]] = {
+    "business_name": ("text", False, None),
+    "phone": ("phone", False, None),
+    "whatsapp": ("phone", False, None),
+    "instagram": ("text", False, None),
+    "item": ("text", True, None),                           # one thing they sell, a name only
+    "menu_categories": ("choice", False, ("yes_no", "")),   # the menu is split into categories
+    "menu_category": ("text", True, None),                  # a named category
+    "notice_hours": ("number:1:720", False, None),          # how much notice an order needs, in hours
+    "fulfilment": ("choice", False, ("orders", "fulfilment")),   # "takeaway" means pick up
+    "delivery_radius_km": ("number:0.1:500", False, None),
+    "branches": ("int:1:20", False, None),
+    "item_options": ("choice", False, ("orders", "item_options")),
+    "item_option": ("text", True, None),                    # a kind of option: size, flavour
+}
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+
+
+def key_help() -> str:
+    """The FACT KEYS list for the intake prompt, with the allowed values of each choice read from the recipes."""
+    lines = []
+    for key, (kind, repeatable, switch) in FACT_KEYS.items():
+        allowed = _options(switch)
+        what = ("one of " + ", ".join(allowed)) if allowed else \
+            {"text": "short text, words from the request", "phone": "the number as written"}.get(kind.split(":")[0]) or \
+            ("a number" + (" (hours)" if key == "notice_hours" else " (km)" if key.endswith("_km") else ""))
+        lines.append(f"- {key}: {what}{'; one fact per item' if repeatable else ''}")
+    return "\n".join(lines)
+
+
+def _options(switch: tuple[str, str] | None) -> list[str]:
+    if not switch:
+        return []
+    pattern, switch_id = switch
+    if pattern == "yes_no":
+        return ["yes", "no"]
+    recipe = data_patterns.load().get(pattern, {})
+    return [str(o["value"]) for s in recipe.get("switches", []) if s["id"] == switch_id for o in s["options"]]
+
+
+def _clean(value: str) -> str:
+    return " ".join(mask_private(value or "").split())[:80]
+
+
+def _number(kind: str, value: str) -> str | None:
+    _, low, high = kind.split(":")
+    m = _NUMBER.search(value)
+    if not m:
+        return None
+    number = float(m.group(0))
+    if not (float(low) <= number <= float(high)) or (kind.startswith("int") and number != int(number)):
+        return None
+    return str(int(number)) if number == int(number) else str(number)
+
+
+def _checked(fact: IntakeFact, source_text: str) -> str | None:
+    """The cleaned value, or None when the key, the words or the value do not hold up."""
+    spec = FACT_KEYS.get(fact.key)
+    if spec is None or not evidence_found(fact.evidence, source_text):
+        return None
+    kind, _, switch = spec
+    value = _clean(fact.value)
+    if not value:
+        return None
+    if kind == "choice":
+        return value.lower() if value.lower() in _options(switch) else None
+    if kind.startswith(("number", "int")):
+        return _number(kind, value)
+    if kind == "phone":
+        digits = re.sub(r"\D", "", value)
+        return value if 7 <= len(digits) <= 15 and digits in re.sub(r"\D", "", source_text) else None
+    return value if evidence_found(value, source_text) else None            # text must come from the request
+
+
+def facts_from_model(raw: list[IntakeFact], source_text: str) -> tuple[list[BusinessFact], list[str]]:
+    """The facts that pass the checks, and a flag for each one dropped."""
+    kept: list[BusinessFact] = []
+    flags: list[str] = []
+    for fact in raw:
+        value = _checked(fact, source_text)
+        if value is None:
+            flags.append(f"dropped_unverified_fact:{fact.key}")
+            continue
+        repeatable = FACT_KEYS[fact.key][1]
+        same_key = [f for f in kept if f.key == fact.key]
+        if (fact.key, value.lower()) in {(f.key, f.value.lower()) for f in kept}:
+            continue
+        if same_key and not repeatable:             # two different answers for one thing: keep the first, not sure
+            same_key[0].sure = False
+            flags.append(f"conflicting_fact:{fact.key}")
+            continue
+        if len(kept) >= MAX_FACTS:
+            flags.append("too_many_facts")
+            break
+        kept.append(BusinessFact(key=fact.key, value=value, owner_words=_clean(fact.evidence), source="said",
+                                 sure=bool(fact.certain)))
+    return kept, flags

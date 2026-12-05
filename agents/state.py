@@ -185,6 +185,16 @@ class Assumption(BaseModel):
     default_applied: Optional[str] = None
 
 
+class BusinessFact(BaseModel):
+    """One thing the owner said about the business, with their own words as the proof (clarification quality, Day 1).
+    Record only: nothing reads it yet. Never written or read by a model after intake; code copies it to the brief and plan."""
+    key: str                                   # e.g. "fulfilment", "delivery_radius_km", "branches", "menu_categories"
+    value: str                                 # a recipe option value, a plain number as text, or short text
+    owner_words: str                           # the exact words from the request (or the answer) that show it
+    source: Literal["said", "answered", "chosen_for_you"] = "said"
+    sure: bool = False                         # True only when the model was certain and code checked the words and value
+
+
 class FailureInfo(BaseModel):
     """Set when a clarification run cannot continue. While this is set the brief must not be frozen."""
     node: str
@@ -245,6 +255,7 @@ class ClarificationState(BaseModel):
     data_choices: dict[str, str] = Field(default_factory=dict)   # answers to data questions (D-244)
     visitor_details: list[str] = Field(default_factory=list)     # details visitors must give, from the request (D-246)
     service_areas: list[str] = Field(default_factory=list)       # places the owner delivers to or serves (D-269)
+    profile: list[BusinessFact] = Field(default_factory=list)    # what the owner said, with their words (Day 1; empty = old runs)
     repairs_used: int = 0
     calls_used: int = 0                        # model calls made by this agent, checked against call_hard_cap
     risk_flags: list[str] = Field(default_factory=list)   # triggers for the model review (D-126)
@@ -322,6 +333,7 @@ class ClarifiedBrief(BaseModel):
     visitor_details: list[str] = Field(default_factory=list)  # what visitors must give, in the user's words; each
     # becomes a field in the plan's data (D-246, plan check 30)
     service_areas: list[str] = Field(default_factory=list)    # places the owner delivers to; a required choice (D-269)
+    profile: list[BusinessFact] = Field(default_factory=list)  # exact copy of the clarification profile (never sent to a model)
     frozen_at: Optional[datetime] = None       # set at freeze, after the user confirms
 
 
@@ -577,6 +589,7 @@ class BuildPlan(BaseModel):
     components: list[PlannedComponent] = Field(default_factory=list)
     custom_specs: list[CustomComponentSpec] = Field(default_factory=list)
     theme: dict[str, Any] = Field(default_factory=dict)      # exact copy of brief.theme; never written by a model
+    profile: list[BusinessFact] = Field(default_factory=list)  # exact copy of brief.profile; never written by a model
     content_schema: list[ContentField] = Field(default_factory=list)  # drives the business details form
     texts: list[TextSlot] = Field(default_factory=list)
     data_entities: list[DataEntity] = Field(default_factory=list)

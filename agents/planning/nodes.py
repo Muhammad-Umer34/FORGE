@@ -65,7 +65,7 @@ def _spent(error: BaseException) -> UsageSummary:
 def _brief_view(state: GraphState) -> dict:
     """The brief as the model sees it: no theme colours, no clarified text written for the user."""
     brief = state["brief"]
-    view = brief.model_dump(mode="json", exclude={"theme", "clarified_text", "frozen_at", "status", "version"})
+    view = brief.model_dump(mode="json", exclude={"theme", "clarified_text", "frozen_at", "status", "version", "profile"})
     view["features"] = [f for f in view["features"] if f["tier"] != "unsupported"]
     view["test_cases"] = [{"test_id": t.test_id, "feature": t.requirement_ref, "then": t.then} for t in brief.test_cases]
     return view

@@ -13,7 +13,7 @@ from typing import Any
 from langgraph.types import interrupt
 
 from agents.catalogue import Catalogue, load_catalogue
-from agents.clarification import acceptance, grounding, intent, policy, prompts, slots
+from agents.clarification import acceptance, grounding, intent, policy, profile, prompts, slots
 from agents.clarification import brief as briefs
 from agents.clarification.schemas import (
     NO_VISITOR_ACTION, AnswerInterpretation, BriefReview, ConfirmationDecision, EditInterpretation,
@@ -146,7 +146,7 @@ def intake(state: GraphState) -> dict:
         return {"clarification": _reply(c, obvious, text)}
     try:
         out, usage = _call(state, c, IntakeOutput, prompts.INTAKE_SYSTEM,
-                           prompts.intake_user(text, cat.feature_summary(), cat.unsupported_summary()))
+                           prompts.intake_user(text, cat.feature_summary(), cat.unsupported_summary(), profile.key_help()))
     except InvalidOutputError as error:
         return {"clarification": _fail(c, "intake", "understanding", str(error)), "usage": _spent(error)}
 
@@ -159,6 +159,8 @@ def intake(state: GraphState) -> dict:
     c.audience = out.audience
     c.visitor_details = [" ".join(d.split())[:60] for d in out.visitor_details if d.strip()][:10]   # D-246
     c.service_areas = areas(out.service_areas)                                                       # D-269
+    c.profile, fact_flags = profile.facts_from_model(out.facts, text)                                # Day 1: record only
+    c.input_flags += fact_flags
     c.personality = out.personality if out.personality in theming.PERSONALITIES else None
     c.hue_family = out.hue_family if out.hue_family in theming.HUE_FAMILIES else None
     # A hex code in the user's own words wins over the model's reading of it (D-158).

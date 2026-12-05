@@ -101,6 +101,7 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
         data_choices=dict(c.data_choices),
         visitor_details=list(c.visitor_details),
         service_areas=list(c.service_areas),
+        profile=[f.model_copy() for f in c.profile],
     )
     brief.clarified_text = clarified_text(brief, c)
     return brief

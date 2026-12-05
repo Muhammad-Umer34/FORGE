@@ -421,7 +421,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
     data = data or DataDesign()
     plan = BuildPlan(
         brief_version=brief.version, pages=pages, footer_links=site.footer_links, components=comps,
-        custom_specs=list(specs.values()), theme=dict(brief.theme or {}),
+        custom_specs=list(specs.values()), theme=dict(brief.theme or {}), profile=[f.model_copy() for f in brief.profile],
         content_schema=derive_content_schema(comps, specs), texts=_text_slots(comps, specs, old_texts or []),
         api_routes=data.routes, dashboard_views=data.dashboard_views,
         form_rules=[r.model_copy(deep=True) for r in data.form_rules],

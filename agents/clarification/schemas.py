@@ -32,6 +32,13 @@ class IntakeItem(BaseModel):
     retracted: bool = Field(default=False, description="True if the user takes this item back later in the request.")
 
 
+class IntakeFact(BaseModel):
+    key: str = Field(description="One key from the FACT KEYS list.")
+    value: str = Field(description="The value: an allowed option for that key, a plain number, or short text.")
+    evidence: str = Field(description="The exact words copied from the request that show this fact.")
+    certain: bool = Field(default=True, description="False if the request only hints at it.")
+
+
 class IntakeOutput(BaseModel):
     message_kind: Literal["website_request", "greeting", "about_forge", "off_topic", "unclear", "prohibited",
                           "two_businesses", "account_action"] = Field(
@@ -73,6 +80,10 @@ class IntakeOutput(BaseModel):
         default_factory=list,
         description="Only if the user names the places they deliver to or serve (e.g. \"DHA\", \"Gulberg\"): each "
                     "place in a few words. Otherwise empty.")
+    facts: list[IntakeFact] = Field(
+        default_factory=list,
+        description="Facts about the business the user stated, using only keys from the FACT KEYS list, each with "
+                    "the exact evidence words. Only what the request says. Otherwise empty.")
 
 
 class AnswerInterpretation(BaseModel):

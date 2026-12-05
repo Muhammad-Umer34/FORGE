@@ -9,7 +9,7 @@ import json
 import re
 
 PROMPT_VERSIONS = {
-    "intake": "v6.7",
+    "intake": "v6.8",
     "answer": "v6.1",
     "edit": "v6.1",
     "review": "v6.2",
@@ -65,6 +65,9 @@ Rules:
 - retracted is true when the user later takes the item back ("actually no payments").
 - Layout parts such as a top menu, header or footer are always included; do not list them unless the user asked.
 - Business details (phone number, prices, opening times, photos) are content: kind "content".
+- facts: besides items, list each fact the user states about the business, with a key from the FACT KEYS list, the
+  value, and the exact words that show it. "Takeaway" or "collect" means pick up: fulfilment pickup; delivery and
+  takeaway together is both. Only what the request says: never guess a number or a name. Otherwise leave facts empty.
 - The website itself and the business itself are not items ("a website for my shop" has no items).
 - A link to another website the user wants to look like ("like www.example.com") is not an item.
 - personality, hue_family and brand_colour describe the look ONLY when the user said something about it;
@@ -90,10 +93,12 @@ Rules:
   them out."""
 
 
-def intake_user(request_text: str, feature_list: str, unsupported_list: str) -> str:
+def intake_user(request_text: str, feature_list: str, unsupported_list: str, fact_keys: str = "") -> str:
+    keys = f"FACT KEYS (key: allowed value):\n{fact_keys}\n\n" if fact_keys else ""
     return (
         f"FEATURE LIST (id: name, example phrases):\n{feature_list}\n\n"
         f"UNSUPPORTED LIST (id: example phrases):\n{unsupported_list}\n\n"
+        f"{keys}"
         f"<user_text>\n{request_text}\n</user_text>"
     )
 
