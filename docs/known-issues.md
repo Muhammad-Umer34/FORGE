@@ -59,6 +59,8 @@ Retr = Context Retrieval.
 | KI-41 | Site keys are cached for 60 s and rate limits are counted in memory, per server process | Backend | Low | Open: move to a shared store if FORGE runs on several servers |
 | KI-42 | A new connection to Supabase took about 7 s from this machine (2026-11-24); one round trip ~0.3 s (2026-11-29), so each saved step is slow | Backend | Medium | Mitigated (D-262): an answer 12.5 s → 2.3 s; still open for the build steps |
 | KI-43 | Plan check 30 matches a visitor detail by its exact words, so a field with other words ("number of people" against "Guests") does not count; fix rounds did not add a field, and 4 of 12 data evaluation requests stopped there (D2) | Planning | High | Fixed (D-251): code adds the field; D3 12 of 12 planned |
+| KI-44 | Model cost was kept only as a total in the run's saved state: Cancel deleted it, a greeting's cost was never kept, the tokens of a failed call were dropped, and no per-call record existed (the LLM_CALL table of D-133 was never built) | Gateway, API | High | Fixed, see below |
+| KI-45 | A call that fails with a provider outage (the run pauses, to be continued later) is in `llm_calls`, but not in the run's own total in its saved state, so the $1 cap does not count it | Gateway | Low | Open |
 
 ## Scope limits
 
@@ -111,3 +113,4 @@ Retr = Context Retrieval.
 | KI-17 | `LocationMap` and `VideoSection` embed any host (no allowlist, no sandbox) | Allow-lists: video embeds only from YouTube and Vimeo players, maps only from Google Maps embeds; anything else shows the empty state | Fixed (Phase 3 Group 1, 2026-11-14) |
 | KI-26 | FORGE's own studio (`frontend/`) runs Next.js 16.4.0, which Next.js reports as having a known security vulnerability (fixed in 16.4.6; the site template already uses 16.4.6) | Studio upgraded to Next.js 16.4.6 with eslint-config-next 16.4.6; type check and lint pass, studio checked in the browser | Fixed (2026-11-14) |
 | KI-07 | Custom parts can never get a data model or API: only catalogue `onSubmit` components count as forms (`assemble.py` `form_sections`) | A custom spec lists the fields it `sends`; it is then a form like a catalogue one (data call, POST route, form rule) | Fixed (Phase 3 Group 2, 2026-11-14) |
+| KI-44 | Model cost lost on Cancel and for failed calls; no per-call record | `llm_calls` (one row per attempt, written as it happens, no cascade delete), cost views, a failed call's spending carried on its error (D-273) | Fixed (2026-12-05, uncommitted) |

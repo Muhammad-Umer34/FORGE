@@ -6,6 +6,42 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-05 · Cost of every model call in the database, and OpenRouter as the provider (D-272, D-273)
+
+**Why** Muhammad: track cost, model, provider and tokens for every run, finished or cancelled, tied to its project,
+with totals. The Claude and Vertex keys stopped working, so calls go through OpenRouter. Plan:
+`plans/cost-tracking-plan.md` (approved, days 1-5).
+
+**What**
+- Day 1, OpenRouter (D-272): `LLM_PROVIDER=openrouter`; GPT-6 Luna for clarification, Sonnet 5.5 for planning, plan
+  fixes, custom parts and build fixes, each with its own fallback and reasoning effort; overridable in `.env`.
+  Cost of each reply is OpenRouter's reported charge; `PRICES` holds OpenRouter's prices as the fallback.
+  `scripts/openrouter_prices.py` compares the table with openrouter.ai. `langchain-openai==1.7.0` back in
+  requirements; `.env` got `LLM_PROVIDER=openrouter`.
+- Day 2, records (D-273): a `CallRecord` for every attempt (retries, fallbacks, invalid output, errors, refusals,
+  calls blocked by the cap), handed to the run's recorder (`gateway.recording()`); the step name comes from
+  LangGraph. A failed call's spending travels on its error (`usage_of`), so steps add it to the run total.
+  Parallel custom-part calls now carry the run's context.
+- Day 3, database: migration 0012 (`llm_calls`, views `run_costs`, `project_costs`, `user_costs`; no foreign keys;
+  hidden from the REST API); `backend/services/call_records.py` writes each row in the background.
+- Day 4, wiring: every graph step run by the API records its calls; Cancel and greetings keep their rows;
+  `GET /api/projects/{id}/costs` (owner only; a deleted project's cost stays visible to its owner).
+
+**Checked** Gateway tests 51 (OpenRouter client, settings and key spellings; real charge vs estimate with cache;
+a record per attempt with retries, fallback, invalid output, refusal, budget block; a broken recorder; parallel
+calls; step names through `invoke` and `astream`). `tests/test_call_records.py` (4) and 2 new API tests on a real
+PostgreSQL: rows written from worker threads, cancelled and forgotten runs keep their cost, project and user totals,
+owner-only access, a deleted project keeps its cost. Migration 0012 down and up. Full suite: no new failures (the
+cloud copy lacks the build toolchain and mail settings for 32 older tests, which fail the same way without these
+changes). On Muhammad's computer after Day 1: 860 passed, 0 failed; the price check matches OpenRouter.
+
+**Open** The code is in the cloud copy and must be copied to `D:\FYP\FORGE-1` (folder access was blocked).
+Migration 0012 is approved for Supabase and not applied yet. The first real OpenRouter calls (a small file call and
+booking-01) wait for Muhammad's "run the paid calls". KI-45 (a paused call is not in the run's own total). Not
+committed.
+
+---
+
 ## 2026-11-30 · Pictures and files in Supabase Storage, days 1-3 (D-270)
 
 **What**

@@ -13,7 +13,8 @@ One website request is one LangGraph run (`orchestrator/graph.py`), saved step b
 4. The run stops at `GENERATING` until the builder agents exist.
 
 Every model call goes through `gateway.py`; agents never write to the database (D-133). `LLM_PROVIDER` picks
-Vertex AI (default), AI Studio or OpenRouter (D-218); the models per task are set in `.env`.
+OpenRouter (D-272), Claude (D-258), Vertex AI or AI Studio. On OpenRouter, Sonnet 5.5 does the reasoning-heavy tasks
+and GPT-6 Luna does clarification; `OPENROUTER_<TASK>_MODEL` changes one in `.env`.
 
 ## Building sites (Phase 3, in progress)
 

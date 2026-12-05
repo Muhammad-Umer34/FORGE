@@ -16,6 +16,7 @@ import asyncio
 import json
 import logging
 import uuid
+from contextlib import nullcontext
 from datetime import datetime, timezone
 
 import psycopg
@@ -26,7 +27,7 @@ from langgraph.types import Command
 from psycopg_pool import PoolTimeout
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from agents import file_store, logo_colours, preview, tracing
+from agents import file_store, gateway, logo_colours, preview, tracing
 
 from agents.orchestrator.graph import BUILD_NODES
 from agents.catalogue import load_catalogue
@@ -41,7 +42,7 @@ from backend.db.session import app_sessionmaker, get_session
 from backend.models.requests import (
     ConfirmationDecision, CreateRequest, PlanDecision, RequestEnvelope, RequestSummary, UserAnswer,
 )
-from backend.services import limits
+from backend.services import call_records, limits
 from backend.services import requests as service
 
 router = APIRouter(prefix="/api/projects/{project_id}/requests", tags=["Requests"])
@@ -124,11 +125,13 @@ async def _run(app, request_id: str, graph_input, durability: str = "sync") -> R
     trips to the database (12 s); a crash then only asks the same question again (D-262)."""
     graph = app.state.forge_graph
     events = progress.setdefault(request_id, [])
+    recorder = await _call_recorder(app, request_id)
     try:   # "sync": each step is saved before the next one starts, so a crash loses at most the current step
-        async for event in graph.astream(graph_input, tracing.run_config(request_id, ("studio",)), durability=durability,
-                                         stream_mode="custom"):
-            events.append(event)                     # progress lines from the build step (D-233)
-            del events[:-_MAX_EVENTS]
+        with gateway.recording(recorder) if recorder else nullcontext():   # every model call to llm_calls (D-273)
+            async for event in graph.astream(graph_input, tracing.run_config(request_id, ("studio",)),
+                                             durability=durability, stream_mode="custom"):
+                events.append(event)                     # progress lines from the build step (D-233)
+                del events[:-_MAX_EVENTS]
     except Exception as error:   # a bug or an outage, never the user's fault
         logger.exception("Run %s stopped", request_id)
         state, _ = await service.run_state(graph, request_id, count_running=False)
@@ -136,8 +139,18 @@ async def _run(app, request_id: str, graph_input, durability: str = "sync") -> R
             return _message(request_id, "paused", _PAUSED)
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR,
                             "FORGE had a technical problem. Your request was fine. Please try again.") from error
+    finally:
+        if recorder:
+            await recorder.flush()                   # the step's rows are saved before its answer is sent
     snapshot = await graph.aget_state(_config(request_id))
     return _envelope(request_id, snapshot.values, snapshot.interrupts)
+
+
+async def _call_recorder(app, request_id: str) -> call_records.CallRecorder | None:
+    """Writes the run's model calls (D-273). Uses the app's own database; tests may set app.state.call_sessionmaker.
+    None when there is no database (then the run works as before, without records)."""
+    maker = getattr(app.state, "call_sessionmaker", None) or (app_sessionmaker() if settings.SUPABASE_DB_URL else None)
+    return await call_records.recorder_for(maker, request_id) if maker else None
 
 
 async def _current(graph, session: AsyncSession, request_id: str, count_running: bool = True) -> RequestEnvelope:

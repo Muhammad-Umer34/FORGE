@@ -236,3 +236,17 @@ Claude on Supabase. Times: first question 45 s, each answer ~10 s, plan ~90 s, b
 | H17 | Low | Order form | The item list fills in after ~3 s (empty until then); "Items in an order" heading; the 2-day error says "book" for an order | Small confusions on the customer's side |
 | H18 | Medium (found in the re-test) | Plan screen | "\"Needed on\" must be at least 1 day ahead (your answer)" although the owner wrote "2 days advance"; the first run got 2 days. The rule is locked, so the owner cannot correct it | The model reads the notice inconsistently and labels its own choice as the owner's answer |
 
+## Cost tracking: how to check it (D-272, D-273)
+
+After migration 0012 and with `LLM_PROVIDER=openrouter` in `.env`:
+
+1. Start a request in the studio, answer one question, then press Cancel. In Supabase, `select * from run_costs
+   where request_id = '<id>'` shows the run as `cancelled` with its calls, tokens and cost.
+2. Send "hello" as a new request. It is answered and not kept as a request, but `llm_calls` has its row and
+   `run_costs` shows it as `removed`.
+3. Finish a full run. `GET /api/projects/<id>/costs` shows the project total, the cost of finished runs apart from
+   cancelled or failed ones, and each run with its models (GPT-6 Luna for questions, Sonnet 5.5 for the plan).
+4. Compare one row's `provider_call_id` and `cost_usd` with the same call on OpenRouter's activity page.
+5. Another user calling `/api/projects/<id>/costs` for this project gets 404.
+6. `python scripts/openrouter_prices.py` says the price table matches OpenRouter.
+

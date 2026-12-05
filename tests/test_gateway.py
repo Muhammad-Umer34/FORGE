@@ -7,7 +7,9 @@ from agents import gateway
 @pytest.fixture
 def env(monkeypatch):
     for name in ("LLM_PROVIDER", "VERTEX_API_KEY", "STUDIO_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "CLAUDE_API_KEY",
-                 "CLAUDE_PLANNING_MODEL", "CLAUDE_PLANNING_EFFORT", "CLAUDE_FALLBACK_MODEL"):
+                 "CLAUDE_PLANNING_MODEL", "CLAUDE_PLANNING_EFFORT", "CLAUDE_FALLBACK_MODEL", "OPENROUTER_API_KEY",
+                 "OPEN_ROUTER_API_KEY", "OPENROUTER_PLANNING_MODEL", "OPENROUTER_CLARIFICATION_FALLBACK",
+                 "OPENROUTER_FRONTEND_CUSTOM_EFFORT"):
         monkeypatch.delenv(name, raising=False)
     return monkeypatch
 
@@ -87,7 +89,7 @@ class _FakeLLM:
 
 
 def test_each_call_adds_its_cost(monkeypatch):
-    monkeypatch.setattr(gateway, "_llm", lambda model: _FakeLLM())
+    monkeypatch.setattr(gateway, "_llm", lambda model, task="planning": _FakeLLM())
     monkeypatch.setattr(gateway, "model_for", lambda task: "gemini-2.5-pro")
     result, usage = gateway.call_structured("planning", object, "s", "u", budget_usd=0.5)
     assert result == "ok" and usage.cost_usd == pytest.approx((10_000 * 1.25 + 2_000 * 10.0) / 1e6)
@@ -95,7 +97,7 @@ def test_each_call_adds_its_cost(monkeypatch):
 
 @pytest.mark.parametrize("budget", [0.0, -0.01])
 def test_no_call_is_made_once_the_budget_is_spent(monkeypatch, budget):
-    monkeypatch.setattr(gateway, "_llm", lambda model: pytest.fail("the model must not be called"))
+    monkeypatch.setattr(gateway, "_llm", lambda model, task="planning": pytest.fail("the model must not be called"))
     with pytest.raises(gateway.BudgetExceededError):
         gateway.call_structured("planning", object, "s", "u", budget_usd=budget)
 
@@ -199,7 +201,7 @@ def test_one_line_switches_the_provider_and_its_own_models(env):
     env.setenv("CLAUDE_PLANNING_MODEL", "claude-opus-5-5")
     env.setenv("CLAUDE_PLANNING_EFFORT", "high")
     assert gateway.model_for("planning") == "claude-opus-5-5" and gateway.effort_for("planning") == "high"
-    assert gateway._fallback_model() == "claude-opus-5-5"
+    assert gateway._fallback_model("planning") == "claude-opus-5-5"
     env.setenv("LLM_PROVIDER", "vertex")                  # and back: Gemini names, untouched
     assert gateway.api_key() == "vertex-key" and gateway.model_for("planning") == "gemini-2.5-pro"
 
@@ -310,7 +312,7 @@ class _TextLLM:
 
 def test_a_reply_without_files_gets_one_corrective_retry(monkeypatch):
     llm = _TextLLM(["sorry, here is some prose", '<file path="a.tsx">ok</file>'])
-    monkeypatch.setattr(gateway, "_llm", lambda model: llm)
+    monkeypatch.setattr(gateway, "_llm", lambda model, task="planning": llm)
     files, usage = gateway.call_files("planning", "s", "u")
     assert files == {"a.tsx": "ok\n"} and usage.calls == 2 and usage.cost_usd > 0
 
@@ -335,3 +337,304 @@ def test_parallel_calls_count_running_calls_against_the_budget(monkeypatch):
     assert [list(r[0]) for r in results] == [[f"part{i}.tsx"] for i in range(5)] and peak[0] <= 3
     tight = gateway.call_files_parallel(jobs, budget_usd=gateway.RESERVE_PER_CALL_USD * 2)   # room for two at a time
     assert sum(isinstance(r[0], gateway.BudgetExceededError) for r in tight) >= 1
+
+
+# ---------------------------------------------------------------- OpenRouter (D-272), no network
+@pytest.fixture
+def openrouter(env):
+    env.setenv("LLM_PROVIDER", "openrouter")
+    env.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    env.setenv("VERTEX_API_KEY", "vertex-key")            # present, but the one line picks OpenRouter
+    env.setattr(gateway, "_BACKOFF_SECONDS", (0, 0))
+    return env
+
+
+def test_openrouter_uses_sonnet_for_reasoning_and_luna_for_clarification(openrouter):
+    assert gateway.api_key() == "sk-or-test"
+    assert gateway.model_for("clarification") == "openai/gpt-6-luna"
+    assert gateway._fallback_model("clarification") == "anthropic/claude-sonnet-5.5"
+    for task in ("planning", "planning_fix", "frontend_custom", "frontend_fix"):
+        assert gateway.model_for(task) == "anthropic/claude-sonnet-5.5"
+        assert gateway._fallback_model(task) == "anthropic/claude-opus-5.5"
+    assert gateway.effort_for("frontend_custom") == "high"
+
+
+def test_openrouter_settings_can_be_changed_in_env(openrouter):
+    openrouter.setenv("OPENROUTER_PLANNING_MODEL", "openai/gpt-6-luna")
+    openrouter.setenv("OPENROUTER_CLARIFICATION_FALLBACK", "anthropic/claude-haiku-5.5")
+    openrouter.setenv("OPENROUTER_FRONTEND_CUSTOM_EFFORT", "medium")
+    assert gateway.model_for("planning") == "openai/gpt-6-luna"
+    assert gateway._fallback_model("clarification") == "anthropic/claude-haiku-5.5"
+    assert gateway.effort_for("frontend_custom") == "medium"
+
+
+def test_openrouter_key_may_be_spelled_with_an_underscore(openrouter):
+    openrouter.delenv("OPENROUTER_API_KEY")
+    openrouter.setenv("OPEN_ROUTER_API_KEY", "sk-or-other")
+    assert gateway.api_key() == "sk-or-other"
+
+
+def test_openrouter_client_uses_its_key_address_cap_and_effort(openrouter):
+    client = gateway._llm("anthropic/claude-sonnet-5.5", "frontend_custom")
+    assert client.model_name == "anthropic/claude-sonnet-5.5"
+    assert client.openai_api_base == gateway.OPENROUTER_URL
+    assert client.openai_api_key.get_secret_value() == "sk-or-test"
+    assert client.max_tokens == gateway.MAX_OUTPUT_TOKENS
+    assert client.temperature is None
+    assert client.extra_body == {"reasoning": {"effort": "high"}}
+
+
+def _openrouter_reply(cost=0.0123, cached=0, written=0):
+    """What OpenRouter sends back, through the real LangChain OpenAI client (no network: a fake HTTP transport)."""
+    import json
+
+    import httpx
+
+    def answer(request):
+        body = json.loads(request.content)
+        content = json.dumps({"name": "Ali's Bakery"}) if body.get("response_format") else "<file path=\"a.tsx\">x</file>"
+        usage = {"prompt_tokens": 10_000, "completion_tokens": 2_000, "total_tokens": 12_000,
+                 "prompt_tokens_details": {"cached_tokens": cached, "cache_write_tokens": written}}
+        if cost is not None:
+            usage["cost"] = cost
+        return httpx.Response(200, json={"id": "gen-1", "model": body["model"], "object": "chat.completion",
+                                         "created": 1, "usage": usage, "choices": [{
+                                             "index": 0, "finish_reason": "stop",
+                                             "message": {"role": "assistant", "content": content}}]})
+    return httpx.Client(transport=httpx.MockTransport(answer))
+
+
+def _fake_openrouter(env, http):
+    from langchain_openai import ChatOpenAI
+    real = gateway._openrouter_client
+
+    def client(model, task):
+        built = real(model, task)
+        return ChatOpenAI(model=built.model_name, api_key="sk-or-test", base_url=gateway.OPENROUTER_URL,
+                          max_retries=0, http_client=http, extra_body=built.extra_body)
+    env.setattr(gateway, "_openrouter_client", client)
+
+
+def test_openrouter_cost_is_the_real_charge_it_reports(openrouter):
+    _fake_openrouter(openrouter, _openrouter_reply(cost=0.0123))
+    result, usage = gateway.call_structured("clarification", Small, "s", "u", budget_usd=1.0)
+    assert result.name == "Ali's Bakery"
+    assert usage.calls == 1 and usage.prompt_tokens == 10_000 and usage.completion_tokens == 2_000
+    assert usage.cost_usd == pytest.approx(0.0123)
+    assert usage.models == ["openai/gpt-6-luna"]
+
+
+def test_openrouter_cost_is_estimated_when_the_reply_has_none(openrouter):
+    _fake_openrouter(openrouter, _openrouter_reply(cost=None, cached=4_000, written=1_000))
+    _, usage = gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+    # Sonnet 5.5: 5,000 uncached at $2, 4,000 cache reads at $0.10, 1,000 cache writes at $2.50, 2,000 out at $10
+    assert usage.cost_usd == pytest.approx((5_000 * 2.0 + 4_000 * 0.10 + 1_000 * 2.50 + 2_000 * 10.0) / 1e6)
+
+
+def test_openrouter_file_mode_counts_cost_too(openrouter):
+    _fake_openrouter(openrouter, _openrouter_reply(cost=0.05))
+    files, usage = gateway.call_files("frontend_custom", "s", "u", budget_usd=1.0)
+    assert files == {"a.tsx": "x\n"} and usage.cost_usd == pytest.approx(0.05)
+
+
+def test_openrouter_prices_match_what_openrouter_lists():
+    """The table read from openrouter.ai on 2026-12-05 (USD per 1M tokens: input, output, cache read)."""
+    listed = {"anthropic/claude-sonnet-5.5": (2.0, 10.0, 0.10), "anthropic/claude-opus-5.5": (4.0, 20.0, 0.20),
+              "openai/gpt-6-luna": (0.10, 0.50, 0.01), "anthropic/claude-haiku-5.5": (0.10, 0.50, 0.01)}
+    for model, (price_in, price_out, read) in listed.items():
+        assert gateway.PRICES[model] == (price_in, price_out)
+        assert gateway.CACHE_READ_SHARE[model] * price_in == pytest.approx(read)
+
+
+# ---------------------------------------------------------------- one record per attempt (D-273), no network
+class _Transient(Exception):
+    code = 503
+
+
+class _ScriptedLLM:
+    """Answers each attempt from a list: an exception to raise, "bad" (schema not met) or "ok"."""
+    def __init__(self, script):
+        self.script = list(script)
+
+    def with_structured_output(self, schema, include_raw):
+        return self
+
+    def invoke(self, messages):
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        raw = SimpleNamespace(usage_metadata={"input_tokens": 1_000, "output_tokens": 100},
+                              response_metadata={"model_name": "gemini-2.5-pro-001", "id": "resp-1"})
+        if step == "bad":
+            return {"raw": raw, "parsed": None, "parsing_error": "field 'name' missing"}
+        return {"raw": raw, "parsed": Small(name="ok"), "parsing_error": None}
+
+
+@pytest.fixture
+def scripted(env):
+    env.setenv("VERTEX_API_KEY", "vertex-key")
+    env.setenv("PLANNING_MODEL", "gemini-2.5-pro")
+    env.setenv("FALLBACK_MODEL", "gemini-3.8-flash")
+    env.setattr(gateway, "_BACKOFF_SECONDS", (0, 0))
+
+    def use(*script):
+        llm = _ScriptedLLM(script)
+        env.setattr(gateway, "_llm", lambda model, task="planning": llm)
+        return []                          # the test's record list
+    return use
+
+
+def test_every_attempt_is_recorded_retries_included(scripted):
+    records = scripted(_Transient("busy"), _Transient("busy"), "ok")
+    with gateway.recording(records.append):
+        result, usage = gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+    assert result.name == "ok"
+    assert [(r.attempt, r.status, r.is_fallback) for r in records] == [(1, "error", False), (2, "error", False),
+                                                                        (3, "ok", False)]
+    ok = records[-1]
+    assert (ok.task, ok.agent, ok.provider, ok.model) == ("planning", "planning", "vertex", "gemini-2.5-pro")
+    assert ok.model_used == "gemini-2.5-pro-001" and ok.provider_call_id == "resp-1"
+    assert (ok.input_tokens, ok.output_tokens, ok.cost_source) == (1_000, 100, "estimate")
+    assert ok.cost_usd == pytest.approx((1_000 * 1.25 + 100 * 10.0) / 1e6) and ok.price_in == 1.25
+    assert ok.finished_at >= ok.started_at and "busy" in records[0].error
+    assert usage.calls == 3 and usage.cost_usd == pytest.approx(ok.cost_usd)    # failed attempts had no tokens
+
+
+def test_the_fallback_model_is_recorded_as_such(scripted):
+    records = scripted(ValueError("unknown model"), "ok")
+    with gateway.recording(records.append):
+        gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+    assert [(r.model, r.status, r.is_fallback) for r in records] == [("gemini-2.5-pro", "error", False),
+                                                                      ("gemini-3.8-flash", "ok", True)]
+
+
+def test_output_wrong_twice_is_recorded_and_its_cost_still_counts(scripted):
+    records = scripted("bad", "bad")
+    with gateway.recording(records.append), pytest.raises(gateway.InvalidOutputError) as failed:
+        gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+    assert [r.status for r in records] == ["invalid_output", "invalid_output"]
+    assert "missing" in records[0].error
+    spent = gateway.usage_of(failed.value)
+    assert spent.calls == 2 and spent.prompt_tokens == 2_000
+    assert spent.cost_usd == pytest.approx(sum(r.cost_usd for r in records)) and spent.cost_usd > 0
+
+
+def test_a_provider_failure_keeps_what_was_spent(scripted):
+    records = scripted("bad", _Transient("down"), _Transient("down"), _Transient("down"), _Transient("down"))
+    with gateway.recording(records.append), pytest.raises(gateway.ModelCallError) as failed:
+        gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+    assert [r.status for r in records] == ["invalid_output", "error", "error", "error", "error"]
+    assert gateway.usage_of(failed.value).cost_usd == pytest.approx(records[0].cost_usd)
+
+
+def test_a_call_blocked_by_the_budget_is_recorded_without_cost(scripted):
+    records = scripted()
+    with gateway.recording(records.append), pytest.raises(gateway.BudgetExceededError):
+        gateway.call_files("planning", "s", "u", budget_usd=0)
+    assert [(r.status, r.cost_usd, r.input_tokens) for r in records] == [("budget_blocked", 0.0, None)]
+
+
+def test_file_mode_without_a_file_block_is_recorded_as_invalid(env, scripted):
+    records = scripted()
+    replies = iter(["no files here", '<file path="a.tsx">x</file>'])
+    env.setattr(gateway, "_langchain_once", lambda model, schema, messages, task, record: {"parsed": next(replies)})
+    with gateway.recording(records.append):
+        files, _ = gateway.call_files("planning", "s", "u", budget_usd=1.0)
+    assert files == {"a.tsx": "x\n"} and [r.status for r in records] == ["invalid_output", "ok"]
+
+
+def test_a_broken_recorder_never_stops_the_call(scripted):
+    scripted("ok")
+
+    def broken(record):
+        raise RuntimeError("database down")
+    with gateway.recording(broken):
+        result, _ = gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+    assert result.name == "ok"
+
+
+def test_without_a_recorder_nothing_is_recorded(scripted):
+    scripted("ok")
+    gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)    # no error, nothing to check against
+
+
+def test_parallel_calls_reach_the_run_recorder(env, scripted):
+    records = scripted()
+    env.setattr(gateway, "_langchain_once",
+                lambda model, schema, messages, task, record: {"parsed": '<file path="a.tsx">x</file>'})
+    with gateway.recording(records.append):
+        results = gateway.call_files_parallel([("frontend_custom", "s", f"part {i}") for i in range(5)], budget_usd=5.0)
+    assert all(isinstance(files, dict) for files, _ in results)
+    assert len(records) == 5 and {r.agent for r in records} == {"frontend"}
+
+
+def test_records_name_the_graph_step(scripted):
+    from typing import TypedDict
+
+    from langgraph.graph import END, START, StateGraph
+
+    class S(TypedDict, total=False):
+        name: str
+
+    def design_site(state):
+        result, _ = gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+        return {"name": result.name}
+
+    graph = StateGraph(S)
+    graph.add_node("design_site", design_site)
+    graph.add_edge(START, "design_site")
+    graph.add_edge("design_site", END)
+    records = scripted("ok")
+    with gateway.recording(records.append):
+        graph.compile().invoke({})
+    assert records[0].step == "design_site"
+
+
+def test_openrouter_record_carries_the_real_charge_and_cache(openrouter):
+    _fake_openrouter(openrouter, _openrouter_reply(cost=0.0123, cached=4_000, written=1_000))
+    records = []
+    with gateway.recording(records.append):
+        gateway.call_structured("clarification", Small, "s", "u", budget_usd=1.0)
+    r = records[0]
+    assert (r.provider, r.model, r.agent, r.status) == ("openrouter", "openai/gpt-6-luna", "clarification", "ok")
+    assert (r.cost_usd, r.cost_source, r.provider_call_id) == (0.0123, "provider", "gen-1")
+    assert (r.cached_tokens, r.cache_write_tokens, r.input_tokens, r.output_tokens) == (4_000, 1_000, 10_000, 2_000)
+    assert (r.price_in, r.price_out, r.price_cache_read) == pytest.approx((0.10, 0.50, 0.01))
+
+
+def test_claude_record_counts_cache_and_refusals(claude):
+    claude(("refusal", None), ("refusal", None))         # Sonnet, then the fallback Opus
+    records = []
+    with gateway.recording(records.append), pytest.raises(gateway.ModelCallError):
+        gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+    assert [(r.model, r.status, r.is_fallback) for r in records] == [("claude-sonnet-5-5", "refused", False),
+                                                                      ("claude-opus-5-5", "refused", True)]
+    assert records[0].input_tokens == 1_000 and records[0].cost_usd > 0
+
+
+def test_records_reach_the_recorder_through_the_servers_async_stream(scripted):
+    """The API runs the graph with astream; its sync steps run in worker threads and must still see the recorder."""
+    import asyncio
+    from typing import TypedDict
+
+    from langgraph.graph import END, START, StateGraph
+
+    class S(TypedDict, total=False):
+        name: str
+
+    def write_texts(state):
+        result, _ = gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+        return {"name": result.name}
+
+    graph = StateGraph(S)
+    graph.add_node("write_texts", write_texts)
+    graph.add_edge(START, "write_texts")
+    graph.add_edge("write_texts", END)
+    records = scripted("ok")
+
+    async def run():
+        with gateway.recording(records.append):
+            async for _ in graph.compile().astream({}, stream_mode="custom"):
+                pass
+    asyncio.run(run())
+    assert [(r.step, r.status) for r in records] == [("write_texts", "ok")]

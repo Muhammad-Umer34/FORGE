@@ -6,8 +6,10 @@ match the latest migration.
 """
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, MetaData, String, Text, func, text
+from sqlalchemy import (Boolean, DateTime, ForeignKey, Integer, MetaData, Numeric, SmallInteger, String, Text, func,
+                        text)
 from sqlalchemy.dialects.postgresql import BYTEA, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -160,3 +162,40 @@ class SiteAsset(Base):
     sha256: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
+
+
+class LlmCall(Base):
+    """One model call attempt (D-273): written by backend/services/call_records.py from the gateway's CallRecord.
+    No foreign keys: a call's cost stays when its request, project or owner is deleted. Totals: the run_costs,
+    project_costs and user_costs views (migration 0012)."""
+    __tablename__ = "llm_calls"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    request_id: Mapped[str | None] = mapped_column(String(32), index=True)
+    project_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), index=True)
+    agent: Mapped[str] = mapped_column(String(30))
+    step: Mapped[str | None] = mapped_column(String(60))
+    task: Mapped[str] = mapped_column(String(30))
+    provider: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(100))
+    model_used: Mapped[str | None] = mapped_column(String(100))
+    attempt: Mapped[int] = mapped_column(SmallInteger, server_default=text("1"))
+    is_fallback: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cached_tokens: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    reasoning_tokens: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    cost_usd: Mapped[Decimal] = mapped_column(Numeric(14, 8), server_default=text("0"))
+    cost_source: Mapped[str] = mapped_column(String(10))
+    price_in: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    price_out: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    price_cache_read: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
+    status: Mapped[str] = mapped_column(String(20))
+    error: Mapped[str | None] = mapped_column(Text)
+    provider_call_id: Mapped[str | None] = mapped_column(String(100))
+    latency_ms: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

@@ -15,7 +15,8 @@ from langgraph.types import interrupt
 
 from agents.catalogue import load_catalogue
 from agents.clarification.prompts import sanitise
-from agents.gateway import SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, call_structured
+from agents.gateway import (SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, call_structured,
+                            usage_of)
 from agents.planning import assemble, checks, data_edits, data_patterns, direction, fixed, prompts, texts
 from agents.planning.schemas import DataDesign, PlanDecision, PlanPatch, SiteDesign, SiteTexts
 from agents.state import Assumption, BuildPlan, FailureInfo, GraphState, PlanningState, UsageSummary, budget_left
@@ -45,12 +46,20 @@ def _call(state: GraphState, p: PlanningState, task: str, schema, system: str, u
     usage = CallUsage()
     try:
         result, usage = call_structured(task, schema, system, user, budget_left(state, p.spent_before_usd))
-        return result, UsageSummary(calls=usage.calls, prompt_tokens=usage.prompt_tokens,
-                                    completion_tokens=usage.completion_tokens,
-                                    unknown_token_calls=usage.unknown_token_calls, total_latency_ms=usage.latency_ms,
-                                    estimated_cost_usd=usage.cost_usd)
+        return result, _summary(usage)
     finally:
         p.calls_used += max(usage.calls, 1)
+
+
+def _summary(u: CallUsage) -> UsageSummary:
+    return UsageSummary(calls=u.calls, prompt_tokens=u.prompt_tokens, completion_tokens=u.completion_tokens,
+                        unknown_token_calls=u.unknown_token_calls, total_latency_ms=u.latency_ms,
+                        estimated_cost_usd=u.cost_usd)
+
+
+def _spent(error: BaseException) -> UsageSummary:
+    """What a failed call spent before it raised: billed all the same, so it counts toward the run total (D-273)."""
+    return _summary(usage_of(error))
 
 
 def _brief_view(state: GraphState) -> dict:
@@ -143,7 +152,7 @@ def design_site(state: GraphState) -> dict:
     try:
         out, usage = _call(state, p, "planning", SiteDesign, prompts.site_system(cat, limits), user)
     except InvalidOutputError as error:
-        return {"planning": _fail(p, "design_site", str(error))}
+        return {"planning": _fail(p, "design_site", str(error)), "usage": _spent(error)}
     p.site_design = assemble.tidy(out).model_dump(mode="json")
     return {"planning": p, "usage": usage}
 
@@ -167,7 +176,7 @@ def design_data(state: GraphState) -> dict:
         out, usage = _call(state, p, "planning", DataDesign, prompts.data_system(state["run_config"].limits),
                            prompts.data_user(_brief_view(state), sections, recipes, others))
     except InvalidOutputError as error:
-        return {"planning": _fail(p, "design_data", str(error))}
+        return {"planning": _fail(p, "design_data", str(error)), "usage": _spent(error)}
     p.data_design = out.model_dump(mode="json")
     return {"planning": p, "usage": usage}
 
@@ -295,7 +304,7 @@ def _redesign(state: GraphState, p: PlanningState, node: str, user: str) -> dict
     try:
         out, usage = _call(state, p, "planning_fix", PlanPatch, prompts.FIX_SYSTEM, user)
     except InvalidOutputError as error:
-        return {"planning": _fail(p, node, str(error))}
+        return {"planning": _fail(p, node, str(error)), "usage": _spent(error)}
     if node == "apply_change":                           # asked-for fields go in as the owner's own edits (D-269)
         room = state["run_config"].limits.max_data_edits - len(p.data_edits)
         p.data_edits += [{"op": "add_field", "entity": f.entity, "label": f.label.strip()[:60], "type": f.type,
@@ -369,7 +378,8 @@ def write_texts(state: GraphState) -> dict:
         out, usage = _call(state, p, "planning", SiteTexts, prompts.TEXT_SYSTEM,
                            prompts.text_user(context, _slot_view(plan, only), sorted(rules.placeholders)))
     except InvalidOutputError as error:
-        return _undo_change(p) if p.before_change else {"planning": _fail(p, "write_texts", str(error))}
+        failed = _undo_change(p) if p.before_change else {"planning": _fail(p, "write_texts", str(error))}
+        return {**failed, "usage": _spent(error)}
     _apply_texts(plan, out, rules, only)
     p.issues = [f"{k}: {'; '.join(v)}" for k, v in texts.text_problems(plan, rules).items()]
     return {"planning": p, "plan": plan, "usage": usage}
@@ -386,7 +396,8 @@ def rewrite_texts(state: GraphState) -> dict:
                            prompts.rewrite_user(_text_context(state), _slot_view(plan, set(problems)),
                                                 sorted(rules.placeholders), problems))
     except InvalidOutputError as error:
-        return _undo_change(p) if p.before_change else {"planning": _fail(p, "rewrite_texts", str(error))}
+        failed = _undo_change(p) if p.before_change else {"planning": _fail(p, "rewrite_texts", str(error))}
+        return {**failed, "usage": _spent(error)}
     if assemble.HERO_HEADLINE not in problems:
         out.hero_headlines = []                    # keep the chosen hero
     _apply_texts(plan, out, rules)

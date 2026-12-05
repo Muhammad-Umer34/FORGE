@@ -3,6 +3,13 @@
 FastAPI server for FORGE. It runs the agent pipeline (`agents/`) behind a small HTTP API.
 Model calls go through the LLM gateway in `agents/gateway.py` (Google Gemini; model ids from `.env`).
 
+**OpenRouter (D-272), used now.** `LLM_PROVIDER=openrouter` and `OPENROUTER_API_KEY` (or `OPEN_ROUTER_API_KEY`).
+Models per task, fallback and reasoning effort are in `OPENROUTER_TASKS` in `agents/gateway.py`: GPT-6 Luna for
+clarification (fallback Sonnet 5.5), Sonnet 5.5 for planning, plan fixes, custom parts and build fixes (fallback Opus
+5.5). Override one in `.env` with `OPENROUTER_<TASK>_MODEL`, `OPENROUTER_<TASK>_FALLBACK`, `OPENROUTER_<TASK>_EFFORT`.
+The cost of each call is the charge OpenRouter reports; `python scripts/openrouter_prices.py` shows if the fallback
+price table is out of date.
+
 **Model provider (D-184).** Calls go to **Vertex AI** (Google Cloud project `gen-lang-client-0455463515`, so they use the
 project's credits) whenever `VERTEX_API_KEY` is set; otherwise to the Google AI Studio API with `STUDIO_API_KEY`.
 `LLM_PROVIDER=vertex|studio` forces one. Primary and fallback model always use the same provider. Two traps, handled:

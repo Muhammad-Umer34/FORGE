@@ -29,6 +29,39 @@ Each entry:
 
 ---
 
+## 39. Cost was not kept for each model call, and was lost on Cancel
+**Symptom** Muhammad asked for the cost, model, provider and tokens of every run, finished or cancelled, in the
+database. Only one total per run existed, inside the run's saved LangGraph state.
+
+**Steps**
+1. **Look first.** The gateway counted tokens and priced them from `PRICES`; the total went into `UsageSummary`.
+   Three gaps: Cancel deletes the saved state (and the total with it); a greeting's request row and state are
+   deleted; when a call raised, the tokens it already spent were thrown away. The "LLM calls table" that
+   `UsageSummary` and the gateway header promised (D-133) was never built.
+2. **Provider.** The Claude and Vertex keys stopped working, so OpenRouter came back (removed in D-258). A read-only
+   check of the key: 436 models, a $5 cap, Sonnet and Opus answered test calls. OpenRouter returns the real charge
+   with every reply, read through LangChain's `response_metadata["token_usage"]["cost"]` (checked with a fake HTTP
+   transport before relying on it). Models per task: Luna for clarification, Sonnet for the rest (D-272).
+3. **One record per attempt.** `_invoke_once` builds a `CallRecord` and, in `finally`, adds it to the call's usage
+   and hands it to the run's recorder, so retries, fallbacks and failures are all kept.
+   - A test caught a real bug: the parallel custom-part calls ran in a thread pool that did not carry the run's
+     context, so their records would have had no recorder. First fix copied the context inside the worker thread,
+     which copies the wrong (empty) context; the test still failed. The context is now copied in the caller.
+4. **Database.** Migration 0012: `llm_calls` with no foreign keys (cost must outlive a cancel or a deleted
+   project) and three views. Tested up and down on a local PostgreSQL 16; the constraint names first came out
+   doubled (`ck_llm_calls_ck_llm_calls_...`) because of the naming convention, fixed.
+5. **Wiring.** One place runs every graph step (`routes/requests._run`): it looks up the request's project and owner,
+   wraps the run in `gateway.recording()`, and waits for the writes before answering. A test with LangGraph's
+   `astream` confirmed the sync steps (worker threads) see the recorder.
+
+**Result** A cancelled run and a forgotten greeting keep their rows; `GET /api/projects/{id}/costs` shows the total
+and each run; a deleted project's cost stays for its owner; a broken database never stops a run.
+
+**Status** Built and tested in the cloud copy (2026-12-05). Waiting: copy to `D:\FYP\FORGE-1`, migration 0012 on
+Supabase (approved), and the first real OpenRouter run.
+
+---
+
 ## 38. Every site showed sample content (the business details form)
 **Symptom** Sites were built with "Your Salon", stock photos, "Sample service name 1" and a dummy phone number. The
 plan already listed the details each site needs, but `agents/content_merge/` was an empty stub.
