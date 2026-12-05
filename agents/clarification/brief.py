@@ -8,11 +8,12 @@ import re
 
 from agents.catalogue import Catalogue
 from agents.clarification import grounding, profile
+from agents.planning import data_patterns
 from agents.clarification.schemas import NO_VISITOR_ACTION, VISITOR_ACTION_FEATURES
 from agents import theming
 from agents.clarification.slots import get_slot
 from agents.state import (
-    BriefFeature, ClarificationState, ClarifiedBrief, Limits, UnsupportedItem,
+    BriefFeature, ClarificationState, ClarifiedBrief, CoveredRequest, Limits, UnsupportedItem,
 )
 
 _MUST_SOURCES = {"user_stated", "user_confirmed", "user_delegated"}
@@ -83,6 +84,7 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
         ))
 
     brief = ClarifiedBrief(
+        covered=covered_requests(c),
         version=version,
         baseline=grounding.choose_baseline(c, cat),
         business_type=c.business_type,
@@ -105,6 +107,20 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
     )
     brief.clarified_text = clarified_text(brief, c)
     return brief
+
+
+def covered_requests(c: ClarificationState) -> list[CoveredRequest]:
+    """Requests an existing field already does, said in plain words (Day 3)."""
+    fields = data_patterns.switch_fields()
+    out = []
+    for item in c.requested_items:
+        known = fields.get(item.resolved_to or "")
+        if item.resolution == "covered" and known:
+            out.append(CoveredRequest(
+                asked=item.text, field=item.resolved_to or "",
+                how=f'Already part of your site: in Site data, turn "{known["label"]}" off for a row of '
+                    f'"{known["entity_label"]}" and it disappears from your site.'))
+    return out
 
 
 def style_reference(c: ClarificationState) -> dict | None:
@@ -164,6 +180,8 @@ def clarified_text(brief: ClarifiedBrief, c: ClarificationState) -> str:
         parts.append(f"Look: {brief.theme['label']}, with {brief.theme['fonts']['heading']} headings.")
     if brief.service_areas:                              # D-269
         parts.append("Delivers only to: " + ", ".join(brief.service_areas) + ".")
+    if brief.covered:                                    # Day 3
+        parts.append("Already covered by your site: " + "; ".join(x.asked for x in brief.covered) + ".")
     if radius := profile.delivery_radius(brief):         # Day 2
         parts.append(f"Delivers within {radius} km of the business.")
     if brief.visitor_details:                            # D-246
@@ -260,6 +278,7 @@ def brief_view_for_model(brief: ClarifiedBrief) -> dict:
         "features": [{"id": f.id, "name": f.name, "priority": f.priority, "source": f.source, "tier": f.tier}
                      for f in brief.features],
         "NOT INCLUDED": [u.asked for u in brief.unsupported],
+        "ALREADY COVERED": [x.asked for x in brief.covered],
         # what the site's data will enforce, so the review does not report it as missed (Round 4, H10)
         "owner answers": brief.data_choices, "delivery areas": brief.service_areas,
         "details visitors give": brief.visitor_details,
@@ -279,6 +298,7 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
                    for e in c.proposed_extras if e.status == "pending"],
         "themes": [_theme_card(t) for t in theme_candidates(c)],
         "theme_selected": selected,
+        "covered_notice": [{"asked": x.asked, "how": x.how} for x in brief.covered],
         "limits_notice": [{"asked": u.asked, "reason": u.reason, "alternative": u.alternative_text}
                           for u in brief.unsupported],
         "assumptions": [a.text for a in brief.assumptions],

@@ -85,6 +85,7 @@ each row (every try, wrong turns, how it was checked) is in `problem-journal.md`
 
 | # | Date | Issue | Found by | Cause | Fix | Decision |
 |---|---|---|---|---|---|---|
+| 72 | 2026-12-06 | The restaurant request's two branches, review form and hide-an-item wish were dropped or marked "Not included" | Restaurant request complaint | No place for branches; a wish already done by a field matched the admin panel; reviews had no choice | Branches list, covered-by field, two-choice review question (Day 3) | D-290 |
 | 71 | 2026-12-06 | "How do customers get their order?" was asked although the request said delivery and takeaway; "delivery within 5 KM" was reported as not covered | Restaurant request complaint | Questions and the review ignored what the owner said | The profile settles switches and notes (Day 2) | D-289 |
 | 70 | 2026-12-06 | The owner's own words (notice time, radius, branches, dishes) were lost after intake | Restaurant request complaint | Intake kept only features, areas and theme hints | Business profile with evidence, record only (Day 1) | D-288 |
 | 69 | 2026-12-05 | A customised component (and custom parts) had library icons swapped for Sparkles | Day 3 live trials | The icon check treated real alias names (CheckCircle2, HelpCircle) as made up | The check also reads aliases from the package's export list | D-286 |

@@ -66,6 +66,10 @@ def open_gaps(c: ClarificationState, cat: Catalogue, limits: Limits) -> list[Gap
     for item in c.requested_items:
         if item.resolution == "ambiguous":
             gaps.append(Gap("C", f"item:{item.item_id}", f"what you meant by '{item.text}'", item.item_id))
+    for item in c.requested_items:                       # Day 3: a wish we meet halfway is a choice, not "not included"
+        cap = cat.capabilities.get(item.resolved_to or "")
+        if item.resolution == "unsupported" and cap and cap.ask and not item.retracted:
+            gaps.append(Gap("R", f"item:{item.item_id}", f"how to handle '{item.text}'", item.item_id))
     if len(grounding.custom_items(c)) > limits.max_custom_features:
         gaps.append(Gap("E", "custom_limit", "which special features to keep"))
     return gaps
@@ -129,6 +133,12 @@ def build_question(gap: Gap, c: ClarificationState, cat: Catalogue, limits: Limi
         return Question(**common, text=f'Which of these did you mean by "{item.text}"?',
                         options=[QuestionOption(option_id=f, label=cat.features[f].name) for f in ids],
                         allow_you_decide=True, allow_other_text=other)
+
+    if gap.kind == "R" and item:
+        ask = cat.capabilities[item.resolved_to].ask
+        return Question(**common, text=ask["text"], allow_you_decide=True,
+                        options=[QuestionOption(option_id=o["id"], label=o["label"], recommended=bool(o.get("recommended")))
+                                 for o in ask["options"]])
 
     if gap.kind == "D" and item:
         cap = cat.capabilities.get(item.resolved_to or "")
@@ -243,6 +253,14 @@ def apply_option_answer(c: ClarificationState, q: Question, option_ids: list[str
                 alternatives=[cap.alternative_text] if cap and cap.alternative_text else [],
             )
 
+    elif q.kind == "R":                                  # the owner chose how the wish is met: its features join the site
+        item = next(i for i in c.requested_items if f"item:{i.item_id}" == q.slot)
+        option = next(o for o in cat.capabilities[item.resolved_to].ask["options"] if o["id"] == option_ids[0])
+        for fid in option["add"]:
+            grounding.add_match(c, cat, fid, source, item)
+        item.resolution, item.resolved_to = "feature", option["add"][0]
+        item.alternative_accepted = True
+
     elif q.kind == "G":                                  # the only option: not a business (typed answers: nodes)
         c.is_business = False
 
@@ -273,6 +291,8 @@ def _default_choice(gap: Gap, q: Question, c: ClarificationState, cat: Catalogue
         return [item.candidate_feature_id]
     if gap.kind == "D":
         return ["yes"]                                   # build the rest of the site without it
+    if gap.kind == "R":
+        return [next(o.option_id for o in q.options if o.recommended)]
     return [o.option_id for o in q.options][:q.max_selections or len(q.options)]   # custom_limit: keep the first
 
 
@@ -306,6 +326,13 @@ def apply_defaults(c: ClarificationState, cat: Catalogue, limits: Limits) -> lis
 def apply_you_decide(c: ClarificationState, q: Question, cat: Catalogue) -> None:
     """'You decide': pick the default and log it as an Assumption the user will see (source user_delegated)."""
     if q.kind == "F":                                    # nothing stored: the planner chooses (D-244)
+        return
+    if q.kind == "R":
+        choice = next(o.option_id for o in q.options if o.recommended)
+        apply_option_answer(c, q, [choice], cat, delegated=True)
+        c.assumptions.append(Assumption(
+            text=f"{next(o.label for o in q.options if o.option_id == choice)} (chosen for you)",
+            reason=f'You chose "You decide" for: {q.text}', default_applied=choice))
         return
     if q.kind == "B":
         choice = _DEFAULT_VISITOR_ACTION.get(grounding.choose_baseline(c, cat) or "", "contact-form")

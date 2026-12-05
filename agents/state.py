@@ -106,10 +106,11 @@ class RequestedItem(BaseModel):
     candidate_feature_id: Optional[str] = None     # model's best catalogue match (checked by code)
     alternative_feature_id: Optional[str] = None   # set when a second feature is equally plausible
     candidate_capability_id: Optional[str] = None  # model's unsupported-list match (checked by code)
+    covered_by: Optional[str] = None           # model's "table.field that already does this" (checked by code, Day 3)
     is_core: bool = False                      # the item is the main purpose of the site (D-109)
     retracted: bool = False                    # the user took it back ("actually no payments") (D-113)
     resolution: Literal[
-        "unresolved", "ambiguous", "feature", "custom", "unsupported", "noted", "dropped_by_user",
+        "unresolved", "ambiguous", "feature", "custom", "unsupported", "noted", "dropped_by_user", "covered",
     ] = "unresolved"
     resolved_to: Optional[str] = None          # feature_id, capability_id or "style"/"content"
     alternative_accepted: bool = False         # core unsupported item: the user accepted the alternative
@@ -148,7 +149,7 @@ class Question(BaseModel):
     """
     question_id: str
     number: int                                # 1-based position among the questions of this request
-    kind: Literal["A", "B", "C", "D", "E", "F", "G"]   # F: data question (D-244); G: kind of business (D-261)
+    kind: Literal["A", "B", "C", "D", "E", "F", "G", "R"]   # F: data (D-244); G: kind of business (D-261); R: a wish that needs a choice (Day 3)
     slot: str                                  # slot name, or "item:<item_id>", "custom_limit"
     text: str
     options: list[QuestionOption] = Field(default_factory=list)
@@ -308,6 +309,13 @@ class AcceptanceTest(BaseModel):
     expected_result: str                       # stored in TEST_CASE.expected_result
 
 
+class CoveredRequest(BaseModel):
+    """A request that a field the site already has does (Day 3): shown to the owner in plain words, never "not included"."""
+    asked: str                                 # the owner's words
+    field: str                                 # "table.field" in a data recipe
+    how: str                                   # what the owner does, in plain words
+
+
 class ClarifiedBrief(BaseModel):
     """The single output of the Clarification Agent. Versioned and frozen."""
     version: int = 1
@@ -334,6 +342,7 @@ class ClarifiedBrief(BaseModel):
     # becomes a field in the plan's data (D-246, plan check 30)
     service_areas: list[str] = Field(default_factory=list)    # places the owner delivers to; a required choice (D-269)
     profile: list[BusinessFact] = Field(default_factory=list)  # exact copy of the clarification profile (never sent to a model)
+    covered: list[CoveredRequest] = Field(default_factory=list)   # requests an existing field already does (Day 3)
     frozen_at: Optional[datetime] = None       # set at freeze, after the user confirms
 
 

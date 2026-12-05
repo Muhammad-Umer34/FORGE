@@ -36,6 +36,8 @@ class Feature:
     business_types: tuple[str, ...]
     user_phrases: tuple[str, ...]
     not_for: tuple[tuple[str, str], ...]  # (feature_id, reason) that this feature is often confused with
+    needs_fact: tuple[str, ...] = ()     # suggested only when the owner gave one of these facts (Day 3)
+    implied_by: tuple[tuple[str, int], ...] = ()   # (fact key, at least) that make the feature part of the site
 
     @property
     def main_page(self) -> str | None:
@@ -68,6 +70,7 @@ class Capability:
     reason: str
     alternative_text: str
     alternative_feature_ids: tuple[str, ...]
+    ask: dict | None = None              # a question with choices that replaces "not included" (Day 3)
 
 
 @dataclass(frozen=True)
@@ -109,7 +112,7 @@ class Catalogue:
     def unsupported_summary(self) -> str:
         """Compact unsupported list for a model prompt."""
         return "\n".join(
-            f"- {c.capability_id}: {', '.join(c.phrases[:4])}" for c in self.capabilities.values()
+            f"- {c.capability_id}: {', '.join(c.phrases[:8])}" for c in self.capabilities.values()
         )
 
 
@@ -144,6 +147,8 @@ def _build_features(components: list[dict[str, Any]]) -> dict[str, Feature]:
             business_types=tuple(sorted({b for c in comps for b in c["businessTypes"]})),
             user_phrases=tuple(p for c in comps for p in c.get("userPhrases") or []),
             not_for=tuple(not_for.items()),
+            needs_fact=tuple(dict.fromkeys(k for c in comps for k in c.get("needsFact") or [])),
+            implied_by=tuple((i["fact"], int(i["atLeast"])) for c in comps for i in c.get("impliedBy") or []),
         )
     return features
 
@@ -165,6 +170,7 @@ def load_catalogue() -> Catalogue:
             phrases=tuple(u["phrases"]),
             reason=u["reason"],
             alternative_text=u.get("alternativeText", ""),
+            ask=u.get("ask"),
             alternative_feature_ids=tuple(
                 dict.fromkeys(component_to_feature[c] for c in u.get("alternativeComponents", [])
                               if c in component_to_feature)

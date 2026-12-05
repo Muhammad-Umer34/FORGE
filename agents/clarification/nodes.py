@@ -20,6 +20,7 @@ from agents.clarification.schemas import (
     IntakeOutput, GeneratedTests, UserAnswer,
 )
 from agents import reference_style, theming
+from agents.planning import data_patterns
 from agents.gateway import (
     SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, ModelCallError, call_structured, usage_of,
 )
@@ -146,7 +147,8 @@ def intake(state: GraphState) -> dict:
         return {"clarification": _reply(c, obvious, text)}
     try:
         out, usage = _call(state, c, IntakeOutput, prompts.INTAKE_SYSTEM,
-                           prompts.intake_user(text, cat.feature_summary(), cat.unsupported_summary(), profile.key_help()))
+                           prompts.intake_user(text, cat.feature_summary(), cat.unsupported_summary(), profile.key_help(),
+                                                data_patterns.switch_help()))
     except InvalidOutputError as error:
         return {"clarification": _fail(c, "intake", "understanding", str(error)), "usage": _spent(error)}
 
@@ -298,6 +300,7 @@ def interpret_answer(state: GraphState) -> dict:
 # ---------------------------------------------------------------- N9 - N11
 def draft_brief(state: GraphState) -> dict:
     c, limits, cat = _ctx(state)
+    grounding.add_implied(c, cat)                        # Day 3: a fact the owner gave may need a feature
     grounding.propose_extras(c, cat, limits)
     if (radius := profile.delivery_radius(c)) and not any(a.default_applied == f"{radius} km" for a in c.assumptions):
         c.assumptions.append(Assumption(                 # Day 2: said by the owner, shown, but never checked

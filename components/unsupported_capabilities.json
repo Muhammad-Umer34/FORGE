@@ -48,14 +48,14 @@
       "multi-vendor",
       "web shop with orders and payment"
     ],
-    "reason": "No cart, checkout or order management; the library showcases products and collects requests.",
+    "reason": "There is no cart, checkout or order management. The site shows your products and collects order requests.",
     "alternativeComponents": [
       "product-card-grid",
       "product-detail",
       "order-request-form",
       "whatsapp-button"
     ],
-    "alternativeText": "A product showcase with an enquiry or order-request form."
+    "alternativeText": "A product showcase with a form where customers send an order request."
   },
   {
     "capability_id": "user-accounts-login",
@@ -102,7 +102,7 @@
       "manage orders in a dashboard",
       "staff login"
     ],
-    "reason": "Admin screens are out of FORGE's scope.",
+    "reason": "A separate admin panel is not built. You keep your items, orders and messages in FORGE's Site data screen.",
     "alternativeComponents": [],
     "alternativeText": "Changes are requested through FORGE as a revision."
   },
@@ -126,7 +126,7 @@
       "Facebook Messenger chat plugin",
       "ChatGPT on my site"
     ],
-    "reason": "No chatbot or live-chat component in the library.",
+    "reason": "Chatbots and live chat are not available.",
     "alternativeComponents": [
       "whatsapp-button",
       "faq-accordion",
@@ -145,7 +145,7 @@
       "launch countdown",
       "time until the event"
     ],
-    "reason": "No countdown component in the library.",
+    "reason": "A countdown timer is not a ready-made part.",
     "alternativeComponents": [
       "events-list",
       "announcement-bar"
@@ -164,7 +164,7 @@
       "walkthrough in 3D",
       "VR tour"
     ],
-    "reason": "No 360 or 3D viewer in the library.",
+    "reason": "A 360 or 3D viewer is not available.",
     "alternativeComponents": [
       "video-section",
       "gallery-carousel",
@@ -232,12 +232,20 @@
       "user submitted photos",
       "rate and review form"
     ],
-    "reason": "Reviews and posts shown on the site are supplied by the owner; visitors cannot publish content.",
+    "reason": "Visitors cannot publish anything straight onto your site, so every review passes through you first.",
+    "ask": {
+      "text": "Visitors can't post reviews straight onto your site. How should reviews work?",
+      "options": [
+        {"id": "inbox", "label": "Customers send me a review through a form, and I choose which ones to show", "recommended": true,
+         "add": ["contact-form", "testimonials"]},
+        {"id": "owner", "label": "Only reviews I add myself", "add": ["testimonials"]}
+      ]
+    },
     "alternativeComponents": [
       "testimonials",
       "contact-form"
     ],
-    "alternativeText": "Owner-curated testimonials, with a contact form for feedback."
+    "alternativeText": "Customers send you a review and you choose which ones to show."
   },
   {
     "capability_id": "social-network",
@@ -278,7 +286,7 @@
       "order status page",
       "out of stock indicator"
     ],
-    "reason": "No order management or stock data in the library.",
+    "reason": "Order tracking and stock counts are not available.",
     "alternativeComponents": [
       "order-request-form",
       "whatsapp-button"
@@ -296,26 +304,24 @@
       "translate the site",
       "bilingual website"
     ],
-    "reason": "No language switcher in the current library. Confirm before relying on this.",
+    "reason": "A language switcher is not available.",
     "alternativeComponents": [],
     "alternativeText": "A single-language site, or separate pages written in each language."
   },
   {
-    "capability_id": "multiple-branches-locator",
+    "capability_id": "nearest-branch-finder",
     "group": "feature",
     "tier": "partial",
     "phrases": [
-      "store locator",
-      "multiple branches",
-      "several outlets",
-      "find the nearest branch"
+      "find the nearest branch",
+      "nearest outlet to the visitor",
+      "store locator with search"
     ],
-    "reason": "location-map shows one address and map. Several branches would need one block per branch. Confirm how the component handles this.",
+    "reason": "Finding the branch nearest to a visitor's address is not something we can build.",
     "alternativeComponents": [
-      "location-map",
-      "contact-info-block"
+      "location-map"
     ],
-    "alternativeText": "One location block per branch."
+    "alternativeText": "Every branch is listed on its own card with a directions button."
   },
   {
     "capability_id": "email-marketing-automation",
@@ -585,7 +591,7 @@
       "Microsoft Clarity",
       "track visitors"
     ],
-    "reason": "No tracking or analytics components in the current library. Confirm before relying on this.",
+    "reason": "Visitor tracking and analytics are not available.",
     "alternativeComponents": [],
     "alternativeText": "Not available now; could be added later as a site-wide script option."
   },

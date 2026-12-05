@@ -28,6 +28,9 @@ class IntakeItem(BaseModel):
         default=None, description="Only when a second FEATURE LIST id is equally likely. Otherwise null.")
     candidate_capability_id: Optional[str] = Field(
         default=None, description="The matching id from the UNSUPPORTED LIST, or null.")
+    covered_by: Optional[str] = Field(
+        default=None, description="Only when one of the EXISTING FIELDS already does what this item asks (such as "
+                                  "hiding an item that is not available): that field's id. Otherwise null.")
     is_core: bool = Field(default=False, description="True only if this item is the main purpose of the whole site.")
     retracted: bool = Field(default=False, description="True if the user takes this item back later in the request.")
 

@@ -9,7 +9,7 @@ import json
 import re
 
 PROMPT_VERSIONS = {
-    "intake": "v6.8",
+    "intake": "v6.9",
     "answer": "v6.2",
     "edit": "v6.1",
     "review": "v6.2",
@@ -65,6 +65,8 @@ Rules:
 - retracted is true when the user later takes the item back ("actually no payments").
 - Layout parts such as a top menu, header or footer are always included; do not list them unless the user asked.
 - Business details (phone number, prices, opening times, photos) are content: kind "content".
+- covered_by: set it only when the item asks for what one of the EXISTING FIELDS already does (the owner switches it
+  in Site data); then leave candidate_capability_id null. Otherwise null.
 - facts: besides items, list each fact the user states about the business, with a key from the FACT KEYS list, the
   value, and the exact words that show it. "Takeaway" or "collect" means pick up: fulfilment pickup; delivery and
   takeaway together is both. Only what the request says: never guess a number or a name. Otherwise leave facts empty.
@@ -93,8 +95,10 @@ Rules:
   them out."""
 
 
-def intake_user(request_text: str, feature_list: str, unsupported_list: str, fact_keys: str = "") -> str:
+def intake_user(request_text: str, feature_list: str, unsupported_list: str, fact_keys: str = "",
+                existing_fields: str = "") -> str:
     keys = f"FACT KEYS (key: allowed value):\n{fact_keys}\n\n" if fact_keys else ""
+    keys += f"EXISTING FIELDS (id: what it does):\n{existing_fields}\n\n" if existing_fields else ""
     return (
         f"FEATURE LIST (id: name, example phrases):\n{feature_list}\n\n"
         f"UNSUPPORTED LIST (id: example phrases):\n{unsupported_list}\n\n"

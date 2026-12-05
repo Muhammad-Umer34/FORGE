@@ -1910,6 +1910,45 @@
         "required": false
       },
       {
+        "name": "branches",
+        "type": "BranchItem[]",
+        "kind": "list",
+        "item_type": "BranchItem",
+        "required": false,
+        "item_fields": [
+          {
+            "name": "name",
+            "kind": "fact",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "address",
+            "kind": "fact",
+            "type": "string",
+            "required": true
+          },
+          {
+            "name": "cityStateZip",
+            "kind": "fact",
+            "type": "string",
+            "required": false
+          },
+          {
+            "name": "phone",
+            "kind": "fact",
+            "type": "string",
+            "required": false
+          },
+          {
+            "name": "hours",
+            "kind": "fact",
+            "type": "string",
+            "required": false
+          }
+        ]
+      },
+      {
         "name": "className",
         "type": "string",
         "kind": "code",

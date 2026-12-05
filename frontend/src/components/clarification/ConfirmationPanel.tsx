@@ -183,6 +183,19 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
           </p>
         </Section>
 
+        {(screen.covered_notice?.length ?? 0) > 0 && (
+          <Section title="Already covered">
+            <ul className="space-y-3">
+              {screen.covered_notice?.map((item) => (
+                <li key={item.asked} className="rounded-lg bg-surface-sunk px-4 py-3">
+                  <p className="text-[15px] font-medium text-ink">&ldquo;{item.asked}&rdquo;</p>
+                  <p className="mt-1 text-[14px] text-ink-muted">{item.how}</p>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+
         {screen.limits_notice.length > 0 && (
           <Section title="Not included">
             <ul className="space-y-3">

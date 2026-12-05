@@ -296,6 +296,26 @@ def hold_areas(plan, areas: list[str]) -> set[str]:
     return {f"{target.name}.area"}
 
 
+def switch_fields() -> dict[str, dict]:
+    """The yes/no fields of the owner's lists, by "table.field" (Day 3): turning one off hides the row from the site.
+    Each is {"recipe", "entity_label", "label"}."""
+    out = {}
+    for recipe in load().values():
+        for e in recipe["entities"]:
+            if e["role"] == "catalogue":
+                for f in e["fields"]:
+                    if f["type"] == "boolean":
+                        out[f"{e['name']}.{f['name']}"] = {"recipe": recipe["id"], "entity_label": e["label"],
+                                                          "label": f.get("label", f["name"])}
+    return out
+
+
+def switch_help() -> str:
+    """The EXISTING FIELDS list for the intake prompt."""
+    return "\n".join(f'- {k}: "{v["label"]}" on each row of "{v["entity_label"]}"; off hides the row from the site'
+                     for k, v in switch_fields().items())
+
+
 def hold_radius(plan, radius_km: str | None) -> None:
     """Day 2: the owner said how far they deliver. The form that takes a delivery address says so on the address field.
     Distances are not checked (the owner decides each order)."""

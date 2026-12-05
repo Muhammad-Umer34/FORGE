@@ -6,6 +6,15 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Clarification quality, Day 3: nothing silently dropped (D-290)
+- Branches: `LocationMap` takes `branches` (name, address, city, phone, hours): two or more give one card each with a directions link (no embedded map); one or none keeps the single address and map. The business details form asks for the list (optional). Two or more branches said for sure make the Location map a stated feature (`implied_by` on the feature in the catalogue); `multiple-branches-locator` is replaced by `nearest-branch-finder` (only "find the nearest branch" is unsupported).
+- A request an existing field already does: the model may set `covered_by` ("listings.visible"); code accepts it only if it is a yes/no field of a data recipe that serves a feature on the site. The request becomes "covered", is said in plain words on the summary ("Already covered"), and plan check 31 needs the field in the plan. Fixes the wrong "admin panel" match for hiding an unavailable item.
+- Review form: the "user-generated-content" wish is now one question with two plain choices (customers send me a review through a form and I choose which to show (recommended); only reviews I add myself). Both keep the testimonials; the first also keeps the contact form (reviews arrive as messages in Site data). Same default under "You decide" and when questions run out (with an assumption note).
+- Suggestions: `needs_fact` (social links need an Instagram or WhatsApp fact) and `implied_by`; a suggestion made from a fact says so in its reason.
+- Notes in owner words: reasons of 9 capabilities no longer name the library or ask to "confirm"; a test fails on component ids or developer notes in owner-facing text. The model sees up to 8 phrases per capability (was 4).
+- Checked: `tests/test_profile_day3.py` 18 passed; `npx tsc --noEmit` and eslint clean on the changed frontend files; frontend compile and typecheck tests 154 passed. Whole suite: 991 passed, 8 skipped, 1 failed (test_project_requests plan-screen route: its fake graph hands back a dict; it fails the same with my changes stashed, and it passed in the Day 2 run, so it depends on test order), the 2 internet-only tests left out.
+- Left: Testimonials reading approved reviews from a Site data table (a reviews recipe whose visible switch starts off, and a second kind of site list); reasons for suggestions made only from the business type still say "often useful for a <business>".
+
 ## 2026-12-06 · Clarification quality, Day 2: the profile answers questions (D-289)
 - A fact the owner stated for sure now settles a recipe switch (`"fact"` on the switch in `data_patterns.json`: fulfilment, notice_hours, item_options, menu_categories). `profile.locked_choices` feeds `data_gap` (not asked again) and `draft_brief` (locked as the owner's answer; a real answer still wins).
 - A half-sure fact: the question is still asked, with the owner's words as the recommended option (`profile.switch_hint`).

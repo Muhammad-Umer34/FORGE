@@ -27,7 +27,7 @@ export interface QuestionData {
   number: number;
   max_questions: number;
   reask: boolean; // the last answer did not answer this question
-  kind: "A" | "B" | "C" | "D" | "E" | "F" | "G";
+  kind: "A" | "B" | "C" | "D" | "E" | "F" | "G" | "R";
   slot: string;
   text: string;
   options: QuestionOption[];
@@ -76,6 +76,7 @@ export interface ConfirmationData {
   extras: { id: string; name: string; reason: string }[];
   themes: ThemeCard[];
   theme_selected: string;
+  covered_notice?: { asked: string; how: string }[];
   limits_notice: { asked: string; reason: string; alternative: string }[];
   assumptions: string[];
   please_check: string[];
