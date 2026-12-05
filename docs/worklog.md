@@ -6,6 +6,12 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-05 · Customising a library component, Day 3 (D-286)
+- Whole suite before Day 3: 952 passed, 8 skipped, 0 failed.
+- Paid run of the 8-request set (`tests/_live_trials.py all`): 7 right first time, the 8th (testimonial stars) after one retry; $0.1276 in total; all eight patched components built together. Diffs and results in the report; results file `tests/_live_results.json`.
+- Fixed on the way: the icon check swapped real alias icons (CheckCircle2, HelpCircle) for Sparkles, in customised copies and custom parts (problem 51).
+- Planner-level run (`tests/_live_planner.py`, approved 2026-12-05): a restaurant brief with a sale countdown went through the real planner; it marked `home.call-to-action` (cta-banner) with 2 extra props; the patch took 2 calls ($0.0417; first was too big); build OK. The planner's own cost was not captured. The recorded countdown patch was rendered in a headless browser on the dark band layout (`tests/_render_countdown.py`, `tests/_shot.py`): readable, ticking.
+
 ## 2026-12-05 · Customising a library component, Day 2 (D-285)
 - Planner: `customise` in the site-design schema, prompt bullet, plan checks (length, count, names).
 - Gateway: task `frontend_variant` (Sonnet 5.5) and `call_text`; `agents/frontend_generator/variant_writer.py` writes patch blocks, up to 3 tries with the refusal reason fed back.

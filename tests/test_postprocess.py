@@ -45,3 +45,10 @@ def test_clickable_divs_are_reported_but_buttons_and_roles_are_not():
             '<div role="checkbox" aria-checked={on} onClick={() => toggle(name)}>ok</div>\n')
     issues = check_clickables(code)
     assert len(issues) == 1 and issues[0].startswith("line 1") and "<div>" in issues[0]
+
+
+@needs_lucide
+def test_old_lucide_names_that_still_work_are_not_swapped():                                       # D-286
+    from agents.frontend_generator.postprocess import fix_icons
+    code = 'import { CheckCircle2, HelpCircle } from "lucide-react"\nconst a = <CheckCircle2 /> \n'
+    assert fix_icons(code) == (code, [])

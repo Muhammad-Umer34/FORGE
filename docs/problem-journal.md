@@ -29,6 +29,13 @@ Each entry:
 
 ---
 
+## 51. A customised component had its icons swapped
+**Symptom** In the live trials a patched banner, FAQ and footer showed a different icon (Sparkles) where the library had CheckCircle2, HelpCircle and others, and the writer was blamed (D-285 prompt line did not stop it).
+**Cause** Not the model: the code check that finds made-up icon names read only `declare const` names from lucide's type file, and real older names (CheckCircle2, HelpCircle) are exported only as aliases, so it called them unknown and replaced them. It hit custom parts the same way.
+**Tried** Reading the model's diffs first (the swap was not in its blocks), then the bytes of the check; a first fix had a backspace character in its regex from my own escaping, found by disassembling the function.
+**Fix** `lucide_icons()` also reads the `X as Y` names of the export list; test `test_old_lucide_names_that_still_work_are_not_swapped`.
+**Checked** 35 tests in postprocess, variant writer, gate and custom writer. The live trials were not repeated (no new paid call).
+
 ## 50. Nobody wrote the patch
 **Symptom** Day 1 could apply and check a patch, but no planner asked for one and no model wrote one.
 **Cause** The model-facing schema had no customise field, the gateway had no patch task, and the gate's fix rounds still asked for whole files.

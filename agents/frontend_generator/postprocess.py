@@ -28,7 +28,9 @@ _HUE = r"(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo
 @lru_cache(maxsize=1)
 def lucide_icons() -> frozenset[str]:
     dts = TEMPLATE / "node_modules" / "lucide-react" / "dist" / "lucide-react.d.ts"
-    return frozenset(re.findall(r"declare const (\w+): LucideIcon", dts.read_text(encoding="utf-8")))
+    text = dts.read_text(encoding="utf-8")
+    exported = (m for line in re.findall(r"^export \{([^\n]*)", text, re.M) for m in re.findall(r" as (\w+)", line))
+    return frozenset(re.findall(r"declare const (\w+): LucideIcon", text)) | frozenset(exported)   # old names too (CheckCircle2)
 
 
 def _names(what: str) -> list[tuple[str, str]]:

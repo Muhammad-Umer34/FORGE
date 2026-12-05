@@ -85,6 +85,7 @@ each row (every try, wrong turns, how it was checked) is in `problem-journal.md`
 
 | # | Date | Issue | Found by | Cause | Fix | Decision |
 |---|---|---|---|---|---|---|
+| 69 | 2026-12-05 | A customised component (and custom parts) had library icons swapped for Sparkles | Day 3 live trials | The icon check treated real alias names (CheckCircle2, HelpCircle) as made up | The check also reads aliases from the package's export list | D-286 |
 | 68 | 2026-12-05 | Nothing asked for or wrote a patch for a customised component (Day 1 only applied one) | Muhammad | No planner field, no patch task, fix rounds asked for whole files | Day 2: planner `customise` field and checks, Sonnet `frontend_variant` task (patch blocks only), patch-style fix rounds, offline tests with recorded answers; live trials pending | D-285 |
 | 67 | 2026-12-05 | A small change to a library component (a size picker) was ignored or became a whole custom part | Muhammad | Components could only be chosen as they are, shown fresh (showcase) or written from nothing (custom part) | Day 1 of customisation: a per-site copy of the library file, a patch applier with exact-match and size guards, compiler keeps live rows and cart; model step is Day 2 | D-284 |
 | 66 | 2026-12-05 | Visitors could not add items to an order while browsing the menu | Muhammad | The order page was a form with one row per item | Cart: Add and steppers on menu cards, side panel or bottom bar, order form with the cart lines | D-283 |
