@@ -6,8 +6,8 @@ Share the studio running on this laptop with someone else, such as a supervisor,
     python scripts/share.py
 
 Start FORGE's backend (8000) and studio (3000) first. This starts two free Cloudflare quick tunnels (no account):
-one for the studio and one for the live preview (fixed at port 3100 while sharing), and writes .forge_share.json
-so FORGE shows the preview's public address in the studio. Press Ctrl+C to stop sharing; the file is removed and
+one for the studio. Each live preview then gets its own tunnel when it starts (D-276), so several people can
+watch different sites at once; .forge_share.json tells FORGE to do that. Press Ctrl+C to stop sharing; the file is removed and
 previews go back to private local ports.
 
 Needs cloudflared:  winget install --id Cloudflare.cloudflared
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARE_FILE = ROOT / ".forge_share.json"
-STUDIO_PORT, PREVIEW_PORT = 3000, 3100
+STUDIO_PORT = 3000
 _URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 
 
@@ -56,20 +56,18 @@ if __name__ == "__main__":
         raise SystemExit("cloudflared is not installed. Install it with:\n  winget install --id Cloudflare.cloudflared\n"
                          "then open a new terminal and run this again.")
     studio, studio_url = tunnel(STUDIO_PORT)
-    preview, preview_url = tunnel(PREVIEW_PORT)
-    SHARE_FILE.write_text(json.dumps({"preview_url": preview_url, "preview_port": PREVIEW_PORT}), encoding="utf-8")
+    SHARE_FILE.write_text(json.dumps({"preview_tunnels": True}), encoding="utf-8")
     print(f"\nShare this link:  {studio_url}\n")
-    print(f"(The live preview is served at {preview_url}; the studio shows it by itself.)")
-    print("Open a project again (or start a build) so its preview moves to the shared port.")
+    print("(Each live preview gets its own public address; the studio shows it by itself.)")
+    print("Open a project again (or start a build) so its preview gets one.")
     print("Keep this window open. Press Ctrl+C to stop sharing.\n")
     try:
-        while studio.poll() is None and preview.poll() is None:
+        while studio.poll() is None:
             time.sleep(1)
-        print("A tunnel stopped; sharing ended.", file=sys.stderr)
+        print("The studio tunnel stopped; sharing ended.", file=sys.stderr)
     except KeyboardInterrupt:
         pass
     finally:
         SHARE_FILE.unlink(missing_ok=True)
-        for p in (studio, preview):
-            p.terminate()
+        studio.terminate()
         print("Sharing stopped. Previews are private again.")

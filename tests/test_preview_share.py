@@ -1,26 +1,79 @@
-"""Sharing the studio through a tunnel (D-256): while scripts/share.py runs, previews use its fixed port and the
-studio shows the public address; FORGE's own live check keeps the local one; without the file nothing changes."""
+"""Previews and sharing (D-256, D-276): several previews run at once, one per request, each on its own port; while
+scripts/share.py runs each preview gets its own public address; without the file nothing is public."""
 import json
 import subprocess
+
+import pytest
 
 from agents import preview
 
 
-def _preview(port):
-    return preview.Preview("req_share", preview.bw.ROOT, port, subprocess.Popen.__new__(subprocess.Popen))
+def _preview(port, request_id="req_share"):
+    return preview.Preview(request_id, preview.bw.ROOT, port, subprocess.Popen.__new__(subprocess.Popen))
 
 
 def test_without_sharing_previews_stay_private(tmp_path, monkeypatch):
     monkeypatch.setattr(preview, "SHARE_FILE", tmp_path / "none.json")
     assert preview.sharing() == {}
-    assert _preview(54321).url == "http://localhost:54321" and preview._free_port() != 3100
+    live = _preview(54321)
+    assert live.url == "http://localhost:54321" and preview._free_port() != 3100
 
 
-def test_while_sharing_the_preview_has_a_fixed_port_and_a_public_address(tmp_path, monkeypatch):
+def test_while_sharing_each_preview_has_its_own_free_port_and_its_own_address(tmp_path, monkeypatch):
     share = tmp_path / ".forge_share.json"
-    share.write_text(json.dumps({"preview_url": "https://abc.trycloudflare.com", "preview_port": 3100}))
+    share.write_text(json.dumps({"preview_tunnels": True}))
     monkeypatch.setattr(preview, "SHARE_FILE", share)
-    assert preview._free_port() == 3100
-    live = _preview(3100)
-    assert live.url == "https://abc.trycloudflare.com" and live.local_url == "http://localhost:3100"
-    assert _preview(54321).url == "http://localhost:54321"        # an older preview keeps its own address
+    assert preview.sharing()["preview_tunnels"] and preview._free_port() != 3100     # no shared fixed port any more
+    a, b = _preview(54321, "req_a"), _preview(54322, "req_b")
+    a.public_url, b.public_url = "https://a.trycloudflare.com", "https://b.trycloudflare.com"
+    assert a.url != b.url and a.local_url == "http://localhost:54321"
+    assert _preview(54323).url == "http://localhost:54323"                           # no tunnel (yet): private
+
+
+class _Proc:
+    """A stand-in for `next dev`: prints Ready and keeps running until killed."""
+    def __init__(self, *a, **k):
+        self.stdout, self.alive = iter(["Ready in 1s"]), True
+
+    def poll(self):
+        return None if self.alive else 0
+
+
+@pytest.fixture
+def fake_server(tmp_path, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(preview.bw, "prepare", lambda files, build_id: tmp_path / build_id)
+    monkeypatch.setattr(preview.bw, "_tool", lambda folder, name: name)
+    monkeypatch.setattr(preview.bw, "build_env", lambda: {})
+    monkeypatch.setattr(preview.bw, "cleanup", lambda folder: None)
+    monkeypatch.setattr(preview.bw, "_kill_tree", lambda proc: (setattr(proc, "alive", False), stopped.append(proc)))
+    monkeypatch.setattr(preview, "site_env", lambda request_id: {})
+    monkeypatch.setattr(preview, "SHARE_FILE", tmp_path / "none.json")
+    monkeypatch.setattr(preview.subprocess, "Popen", _Proc)
+    monkeypatch.setattr(preview.time, "sleep", lambda s: None)
+    preview._running.clear()
+    yield stopped
+    preview._running.clear()
+
+
+def test_a_second_request_does_not_stop_the_first(fake_server):
+    mine = preview.start("req_tot", {})
+    friend = preview.start("req_bakery", {})
+    assert preview.get("req_tot") is mine and preview.get("req_bakery") is friend
+    assert mine.port != friend.port and mine.proc.alive and fake_server == []
+
+
+def test_starting_the_same_request_again_replaces_only_its_own_preview(fake_server):
+    first, other = preview.start("req_tot", {}), preview.start("req_bakery", {})
+    again = preview.start("req_tot", {})
+    assert preview.get("req_tot") is again and again is not first
+    assert fake_server == [first.proc] and preview.get("req_bakery") is other
+
+
+def test_past_the_cap_the_preview_used_longest_ago_stops(fake_server):
+    for n in range(preview.MAX_PREVIEWS):
+        preview.start(f"req_{n}", {})
+    preview.get("req_0")                                  # req_0 was just used, so req_1 is now the oldest
+    newest = preview.start("req_new", {})
+    assert preview.get("req_1") is None and preview.get("req_0") and preview.get("req_new") is newest
+    assert len(preview._running) == preview.MAX_PREVIEWS
