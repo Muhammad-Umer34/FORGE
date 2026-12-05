@@ -26,13 +26,13 @@ DEFAULT_FONT = "Inter"
 DEFAULT_RADIUS = "0.625rem"
 IMAGE_FIELDS = {"src", "url", "imageUrl", "image", "heroImageUrl", "backgroundImageUrl", "ogImageUrl", "photo"}
 PERSON_FIELDS = {"avatarUrl"}
+CART_MENU = "menu-catalog-grid"       # the one menu component that has the cart's Add button and stepper
 LEFT_OUT = {"logoUrl", "className", "canonicalUrl", "children", "shareUrl"}
 FALLBACK_PART = "cta-banner"          # what a custom part shows until the custom-part writer exists (D-240)
 LIST_LENGTH = 3
 _PRICE = re.compile(r"price|cost|fee|amount|total")
 TIME_SLOTS = ["10:00", "11:30", "14:00", "16:30"]
 DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-SOCIAL = {"instagram": "https://instagram.com/", "facebook": "https://facebook.com/"}
 ICONS = ["Sparkles", "Star", "Heart", "Clock", "ShieldCheck", "Award"]
 # List items read as obvious placeholders, never real-looking facts (D-225): a noun from the list's name and a plain
 # sample per field name. The owner's details replace them later.
@@ -115,8 +115,9 @@ def owner_schedule(rows: list[dict]) -> list[dict]:
         if not r or r.get("closed"):
             out.append({"day": day, "dayIndex": i, "isClosed": True})
         else:
+            late = r["closes"] < r["opens"]                    # closes after midnight, on the next day (D-278)
             out.append({"day": day, "dayIndex": i, "isClosed": False, "openTime": r["opens"], "closeTime": r["closes"],
-                        "displayHours": f"{ampm(r['opens'])} - {ampm(r['closes'])}"})
+                        "displayHours": f"{ampm(r['opens'])} - {ampm(r['closes'])}" + (" (next day)" if late else "")})
     return out
 
 
@@ -141,6 +142,7 @@ class Site:
         self.samples_left = not (self.owner and done == total)      # the banner stays until every required detail
         self.business = self.sample.get("business_name") or f"Your {(business_type or 'business').title()}"
         self.texts = {(t.section_id, t.prop): t.text for t in plan.texts if t.text}
+        self.cart = self._cart()
         self.specs = {s.spec_id: s for s in plan.custom_specs}
         self.pages = {p.page_id: p for p in plan.pages}
         self.sections = {c.section_id: c for c in plan.components}
@@ -255,7 +257,7 @@ class Site:
         if ntype == "BlogPostAuthor":
             return {"name": "Sample Author", "title": "Writer", "avatarUrl": self.photos.person()}
         if ntype in ("SocialLinks", "SocialHandlesMap"):
-            return dict(self.owner.get(key) or SOCIAL)
+            return dict(self.owner.get(key) or {})        # only the networks the owner gave (D-277)
         if ntype == "DaySchedule[]":
             if isinstance(self.owner.get(key), list):
                 return owner_schedule(self.owner[key])
@@ -359,6 +361,8 @@ class Site:
                 out[name] = value
         if section.component_id == "footer":
             out["variant"] = self.plan.direction.footer_variant
+            if isinstance(self.owner.get("social_handles"), dict) and self.owner["social_handles"]:
+                out["socials"] = dict(self.owner["social_handles"])      # no icons for networks nobody gave (D-277)
         if section.component_id in ("navbar", "footer", "seo-head", "location-map"):
             out.setdefault("brandName" if section.component_id != "location-map" else "businessName", self.business)
         return out
@@ -372,12 +376,28 @@ class Site:
                                       "primaryCtaText": "Get in touch", "primaryCtaLink": self.target or "/",
                                       "variant": "panel"}
 
+    def _cart(self) -> dict | None:
+        """The order cart (D-283): a site with an order form AND a menu list in Site data lets visitors add items
+        while they browse. {"key": its localStorage key, "order": the order page, "menu": the menu page}."""
+        def page_of(section_id: str) -> str | None:
+            return next((p.route for p in self.plan.pages if section_id in p.section_ids), None)
+        order = next((sid for sid, spec in self.forms.items() if spec.get("items")), None)
+        menu = next((c.section_id for c in self.plan.components
+                     if c.section_id in self.lists and c.component_id == CART_MENU), None)
+        if not (order and menu and page_of(order) and page_of(menu)):
+            return None
+        slug = re.sub(r"[^a-z0-9]+", "-", self.business.lower()).strip("-")
+        return {"key": f"forge-cart-{slug}", "order": page_of(order), "menu": page_of(menu), "menu_section": menu}
+
     def render(self, section: PlannedComponent) -> tuple[str, str]:
         """(component name, JSX line) for one section. A model-written part (custom part or showcase section) gets
         the same props the compiler builds for it; without one, a custom part shows its fallback (D-228, D-230)."""
         part = self.written.get(section.section_id)
         if section.section_id in self.forms:          # a form on a recipe table: the code-built form (D-248)
-            return "DataForm", f"<DataForm {{...{_js({'spec': self.forms[section.section_id]})}}} />"
+            spec = self.forms[section.section_id]
+            if self.cart and spec.get("items"):
+                spec = {**spec, "cart": {"key": self.cart["key"], "menuHref": self.cart["menu"]}}
+            return "DataForm", f"<DataForm {{...{_js({'spec': spec})}}} />"
         if part:
             name, props = part["export_name"], self.props(section)
             self.modules[name] = part["module"]
@@ -395,6 +415,8 @@ class Site:
         from agents.backend_generator.site_lists import column_map, list_input
         table, columns = self.lists[section.section_id], column_map(self.plan, section.section_id)
         rows, listed = f"rows_{table}", list_input(self.plan, section.section_id)
+        if self.cart and section.section_id == self.cart["menu_section"]:
+            props["cartKey"] = self.cart["key"]
         extra = f" {listed}={{asItems({rows}, {_js(columns)}, {_js(props.pop(listed, []))})}}"
         if "category" in columns and "categories" in props:
             extra += f" categories={{asCategories({rows}, {_js(columns['category'][0])}, {_js(props.pop('categories'))})}}"
@@ -466,13 +488,17 @@ def _layout(site: Site) -> str:
         meta["openGraph"] = {"title": home_title, "description": meta["description"], "siteName": site.business,
                              "images": [{"url": share, "width": 1200, "height": 630}]}
     dark = ' className="dark"' if theme.get("default_mode") == "dark" else ""
+    cart_import = cart_panel = ""
+    if site.cart:                                        # the visitor's running order (D-283)
+        cart_import = '\nimport { CartPanel } from "@/components/CartPanel"'
+        cart_panel = f'\n        <CartPanel cartKey={{{_js(site.cart["key"])}}} orderHref={{{_js(site.cart["order"])}}} />'
     attrs = (f'data-density="{d.density}" data-corners="{d.corners}" data-type="{d.type_scale}" '
              f'data-surfaces="{d.surfaces}" data-rhythm="{d.rhythm}" data-images="{d.images}" '
              f'data-headings="{d.headings}"')
     indent = lambda jsx: "\n".join("        " + line for line in jsx.splitlines())
     return f'''import type {{ Metadata }} from "next"
 import "./globals.css"
-{_imports([n for n, _ in rendered_top + rendered_rest], site.modules)}
+{_imports([n for n, _ in rendered_top + rendered_rest], site.modules)}{cart_import}
 
 // Written by FORGE's frontend agent (D-240) from the approved plan: theme, design direction and site-wide parts.
 export const metadata: Metadata = {_js(meta)}
@@ -488,7 +514,7 @@ export default function RootLayout({{ children }}: Readonly<{{ children: React.R
       <body className="min-h-screen antialiased" {attrs}>
 {banner}{chr(10).join(indent(jsx) for _, jsx in rendered_top)}
         <main>{{children}}</main>
-{chr(10).join(indent(jsx) for _, jsx in rendered_rest)}
+{chr(10).join(indent(jsx) for _, jsx in rendered_rest)}{cart_panel}
       </body>
     </html>
   )

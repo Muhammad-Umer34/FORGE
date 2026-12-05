@@ -218,3 +218,10 @@ def test_the_per_site_rate_limit_counts_in_memory():
     refused = routes._limited(s, "write", 3)
     assert refused.status_code == 429
     assert routes._limited(Storage("other", "s", "r", {}), "write", 3) is None      # per site
+
+
+def test_an_order_from_an_empty_cart_is_refused(site):                      # D-283: the cart sends the same `items`
+    s = site["storage"]
+    order = {"customer_name": "Sana", "phone": "0300 7654321", "fulfilment": "Pickup", "needed_at": _slot(4, 12)}
+    with pytest.raises(SiteDataError, match="between 1 and 50 items"):
+        site_data.submit(s, "orders", {**order, "items": []})
