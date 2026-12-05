@@ -21,7 +21,7 @@ from agents.clarification.schemas import (
 )
 from agents import reference_style, theming
 from agents.gateway import (
-    SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, ModelCallError, call_structured,
+    SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, ModelCallError, call_structured, usage_of,
 )
 from agents.state import (
     BriefCheck, ClarificationState, ClarifiedBrief, FailureInfo, GraphState, Limits,
@@ -64,6 +64,11 @@ def _call(state: GraphState, c: ClarificationState, schema, system: str, user: s
         return result, _summary(usage)
     finally:
         c.calls_used += max(usage.calls, 1)
+
+
+def _spent(error: BaseException) -> UsageSummary:
+    """What a failed call spent before it raised: billed all the same, so it counts toward the run total (D-273)."""
+    return _summary(usage_of(error))
 
 
 def _summary(u: CallUsage) -> UsageSummary:
@@ -143,7 +148,7 @@ def intake(state: GraphState) -> dict:
         out, usage = _call(state, c, IntakeOutput, prompts.INTAKE_SYSTEM,
                            prompts.intake_user(text, cat.feature_summary(), cat.unsupported_summary()))
     except InvalidOutputError as error:
-        return {"clarification": _fail(c, "intake", "understanding", str(error))}
+        return {"clarification": _fail(c, "intake", "understanding", str(error)), "usage": _spent(error)}
 
     if out.message_kind != "website_request":    # N3: greeting, question about FORGE, off-topic, unclear
         return {"clarification": _reply(c, out.message_kind, text, out.prohibited_category), "usage": usage}
@@ -262,7 +267,7 @@ def interpret_answer(state: GraphState) -> dict:
             out, usage = _call(state, c, AnswerInterpretation, prompts.ANSWER_SYSTEM,
                                prompts.answer_user(q.text, options, clean, cat.feature_summary()))
         except InvalidOutputError as error:   # other ModelCallErrors pause the run (persistence plan)
-            return {"clarification": _fail(c, "interpret_answer", "system", str(error))}
+            return {"clarification": _fail(c, "interpret_answer", "system", str(error)), "usage": _spent(error)}
         update["usage"] = usage
         if out.understood:
             allowed = [o for o in out.option_ids if o in {opt.option_id for opt in q.options}]
@@ -315,8 +320,8 @@ def check_brief(state: GraphState) -> dict:
             review_notes += [f'We added "{stated[i]}". Remove it with Edit if you did not want it.'
                              for i in out.invented_feature_ids if i in stated]
             review_notes += [f'We may not have covered: "{m}". Use Edit to add it.' for m in out.missed_requests]
-        except ModelCallError:
-            pass
+        except ModelCallError as error:
+            update["usage"] = _spent(error)
 
     c.check = BriefCheck(passed=not issues, issues=issues or review_notes, reviewed_by_model=reviewed,
                          repaired=c.repairs_used > 0)
@@ -405,7 +410,7 @@ def apply_confirmation(state: GraphState) -> dict:
             out, usage = _call(state, c, EditInterpretation, prompts.EDIT_SYSTEM,
                                prompts.edit_user(current, text, cat.feature_summary()))
         except InvalidOutputError as error:
-            return {"clarification": _fail(c, "apply_confirmation", "system", str(error))}
+            return {"clarification": _fail(c, "apply_confirmation", "system", str(error)), "usage": _spent(error)}
         update["usage"] = usage
         if out.understood:
             brief_ids = {f.id for f in state["brief"].features}
@@ -452,7 +457,8 @@ def generate_tests(state: GraphState) -> dict:
             out, usage = _call(state, c, GeneratedTests, prompts.TESTS_SYSTEM,
                                prompts.tests_user(view, issues))
         except InvalidOutputError as error:
-            return {"clarification": _fail(c, "generate_tests", "system", str(error)), "usage": total}
+            return {"clarification": _fail(c, "generate_tests", "system", str(error)),
+                    "usage": sum_usage(total, _spent(error))}
         total = sum_usage(total, usage)
         tests, issues = acceptance.validate_tests(out.tests, brief)
         if not issues:

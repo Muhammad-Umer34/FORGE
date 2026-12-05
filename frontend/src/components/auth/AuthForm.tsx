@@ -52,6 +52,7 @@ export function AuthForm({ mode }: AuthFormProps) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +74,7 @@ export function AuthForm({ mode }: AuthFormProps) {
     setError(null);
     try {
       if (mode === "login") await login(email.trim(), password);
-      else await register(email.trim(), password, name.trim());
+      else await register(email.trim(), password, name.trim(), inviteCode.trim());
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");
       setBusy(false);
@@ -160,6 +161,13 @@ export function AuthForm({ mode }: AuthFormProps) {
               </p>
             )}
           </div>
+
+          {mode === "register" && (
+            <label className="block text-[14px] font-medium text-ink">
+              Invite code (if you were given one)
+              <input className={fieldClass} value={inviteCode} onChange={(e) => setInviteCode(e.target.value)} autoComplete="off" maxLength={100} />
+            </label>
+          )}
 
           {error && (
             <p role="alert" className="rounded-lg bg-alert-soft px-3.5 py-2.5 text-[14px] text-alert">

@@ -16,7 +16,7 @@ interface AuthValue {
   user: User | null;
   signedOutByUser: boolean; // true after "Sign out"; false when the session ran out
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, displayName: string) => Promise<void>;
+  register: (email: string, password: string, displayName: string, inviteCode?: string) => Promise<void>;
   logout: () => Promise<void>;
   reloadSession: () => Promise<void>; // after the email is verified: a new access token says so
   signupNotice: string | null; // from sign-up, e.g. the email could not be sent (D-194)
@@ -73,8 +73,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       signedOutByUser,
       login: async (email, password) => signedIn((await authApi.login(email, password)).user),
-      register: async (email, password, displayName) => {
-        const session = await authApi.register(email, password, displayName);
+      register: async (email, password, displayName, inviteCode) => {
+        const session = await authApi.register(email, password, displayName, inviteCode);
         setSignupNotice(session.notice ?? null);
         signedIn(session.user);
       },

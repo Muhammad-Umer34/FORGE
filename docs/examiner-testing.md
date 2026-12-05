@@ -236,3 +236,63 @@ Claude on Supabase. Times: first question 45 s, each answer ~10 s, plan ~90 s, b
 | H17 | Low | Order form | The item list fills in after ~3 s (empty until then); "Items in an order" heading; the 2-day error says "book" for an order | Small confusions on the customer's side |
 | H18 | Medium (found in the re-test) | Plan screen | "\"Needed on\" must be at least 1 day ahead (your answer)" although the owner wrote "2 days advance"; the first run got 2 days. The rule is locked, so the owner cannot correct it | The model reads the notice inconsistently and labels its own choice as the owner's answer |
 
+## Cost tracking: how to check it (D-272, D-273)
+
+After migration 0012 and with `LLM_PROVIDER=openrouter` in `.env`:
+
+1. Start a request in the studio, answer one question, then press Cancel. In Supabase, `select * from run_costs
+   where request_id = '<id>'` shows the run as `cancelled` with its calls, tokens and cost.
+2. Send "hello" as a new request. It is answered and not kept as a request, but `llm_calls` has its row and
+   `run_costs` shows it as `removed`.
+3. Finish a full run. `GET /api/projects/<id>/costs` shows the project total, the cost of finished runs apart from
+   cancelled or failed ones, and each run with its models (GPT-6 Luna for questions, Sonnet 5.5 for the plan).
+4. Compare one row's `provider_call_id` and `cost_usd` with the same call on OpenRouter's activity page.
+5. Another user calling `/api/projects/<id>/costs` for this project gets 404.
+6. `python scripts/openrouter_prices.py` says the price table matches OpenRouter.
+
+## Two people at once, and social icons (D-276, D-277)
+
+After restarting the backend and `python scripts/share.py`:
+
+1. Sign in as two users in two browsers. Each builds a different site (for example a restaurant and a bakery). Each studio
+   shows its own site, and neither preview stops when the other starts. Each preview has its own public address.
+2. Start a fourth user's preview: the one used longest ago stops, and reopening that studio starts it again.
+3. Build a site and give no social links in the business details form: the page has no "Follow Us" block and the footer has no icons.
+4. Add only an Instagram link in the form and apply: the footer and the bar show Instagram only.
+
+## Opening hours (D-278)
+
+1. In the business details form, type 17:00 to 02:00, press "Every day", apply. No error; each day says "closes the next day".
+2. Open the site's hours section: it shows "5:00 PM - 2:00 AM (next day)". At 1 am it says Open Now (the evening before counts).
+3. Type 09:00 to 09:00 and press "Mon to Fri": the buttons are disabled; typing it by hand per day gives "must differ".
+4. Tick Closed for Sunday, change only Saturday's times: the other days keep their hours.
+
+## Where is my menu? (D-279)
+
+1. Build a restaurant (or salon) site, open "Your business details": above the form a card "Your menu" (or "Your services") shows how many items are saved.
+2. Fill the name and price in the quick add and press Add: the item appears under the card and the count goes up by one; Site data shows the same item.
+3. Leave the name empty and press Add: a plain message, nothing is added. "Open Site data" opens that page.
+4. The sentence at the bottom names the real lists (for example "Your services, stylists and working hours are managed on Site data").
+
+## Brand colour, font and theme card (D-280, D-281)
+
+1. Upload a logo whose colour is dark enough (for example a brick red) and choose its colour: one main card "From your logo" shows the swatch with its hex, the font and why, the corners and light or dark. The other two suggestions are greyed and not clickable.
+2. Press "Use our suggestions instead": they become clickable; picking one and confirming builds that theme. Using another logo or a website again selects the new main card.
+3. In the built site the buttons use exactly that hex (a very light colour is darkened a little, never changed in kind).
+4. Use a website whose font is a Google font (for example Playfair Display): the site loads that font by name; for a paid font the card says the closest free font is used.
+5. Build after uploading a logo: the navbar and footer already show it, before any details are applied.
+
+## A new site starts empty (D-282)
+
+1. Build a salon or restaurant site and open Site data: every list says "Nothing here yet. Add your first ..." with no "Sample ..." rows.
+2. Open the booking form on the site: the service and staff pickers say "Nothing yet" with a note that the owner adds them on the Site data page.
+3. Add a service and a stylist in Site data: the pickers fill; free times appear (default hours are used until hours are added).
+4. A menu or price list page still shows its sample text until the first item is added, then shows only the owner's items.
+
+## Cart-style ordering (D-283)
+
+1. Build a restaurant site with a menu and an order page, and add two menu items in Site data. Open the menu: each card has "Add"; pressing it turns the button into - 1 +.
+2. A side panel "Your order" appears on a wide screen (a bar "2 items · Rs. ..." on a phone). Change quantities there; the total changes. An item without a price shows no total.
+3. Press "Review order": the order page lists the same lines, with + and - and a link "Add more from the menu". Fill your details and send: the owner sees the order and its items in Site data.
+4. Reload the page: the cart is still there. Send the order: the cart empties. An empty cart cannot be sent ("Your order is empty").
+5. Another site on the same computer has its own cart.

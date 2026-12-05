@@ -5,12 +5,13 @@
 // times come from the site's own data routes; the server checks everything again and answers in plain words.
 
 import React, { useEffect, useId, useRef, useState } from "react"
-import { CheckCircle2, Loader2, Plus, Trash2 } from "lucide-react"
+import { CheckCircle2, Loader2, Minus, Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
+import { money, useCart } from "@/lib/cart"
 
 export interface DataFormField {
   name: string
@@ -33,6 +34,8 @@ export interface DataFormSpec {
   fields: DataFormField[]
   consent?: boolean
   items?: { table: string; label?: string; fields: DataFormField[] }
+  /** An order with a menu (D-283): the items come from the visitor's cart, kept in the browser under `key`. */
+  cart?: { key: string; menuHref?: string }
   times?: { field: string; picks: string[] }
   texts?: Record<string, string>
 }
@@ -50,32 +53,39 @@ const INPUT_TYPES: Record<string, string> = {
   date: "date", time: "time", datetime: "datetime-local",
 }
 
-function useList(table: string | undefined): Row[] {
+/** The list's rows, and whether they have been read (a new site's lists start empty). */
+function useList(table: string | undefined): [Row[], boolean] {
   const [rows, setRows] = useState<Row[]>([])
+  const [loaded, setLoaded] = useState(false)
   useEffect(() => {
     if (!table) return
     let live = true
     fetch(`/api/data/${table}`)
       .then((r) => r.json())
-      .then((body) => { if (live && Array.isArray(body?.rows)) setRows(body.rows as Row[]) })
+      .then((body) => { if (live && Array.isArray(body?.rows)) { setRows(body.rows as Row[]); setLoaded(true) } })
       .catch(() => {})
     return () => { live = false }
   }, [table])
-  return rows
+  return [rows, loaded]
 }
+
+const NOTHING_YET = "Nothing to choose from yet. The site owner adds these on the Site data page."
 
 function ListSelect({ field, id, value, invalid, describedBy, onChange }: {
   field: DataFormField; id: string; value: string; invalid: boolean; describedBy?: string; onChange: (v: string) => void
 }) {
-  const rows = useList(field.list?.table)
+  const [rows, loaded] = useList(field.list?.table)
   const labelKey = field.list?.label ?? "name"
   return (
+    <>
     <select id={id} value={value} required={field.required} aria-invalid={invalid} aria-describedby={describedBy}
             onChange={(e) => onChange(e.target.value)}
             className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive">
-      <option value="">{rows.length ? "Choose…" : "Loading…"}</option>
+      <option value="">{rows.length ? "Choose…" : loaded ? "Nothing yet" : "Loading…"}</option>
       {rows.map((r) => <option key={r.id} value={r.id}>{String(r[labelKey] ?? r.id)}</option>)}
     </select>
+    {loaded && !rows.length && <p role="status" className="mt-1 text-xs text-muted-foreground">{NOTHING_YET}</p>}
+    </>
   )
 }
 
@@ -221,7 +231,10 @@ export function DataForm({ spec, className }: DataFormProps) {
   const [busy, setBusy] = useState(false)
   const texts = spec.texts ?? {}
   const itemRef = spec.items?.fields.find((f) => f.kind === "reference")
-  const itemList = useList(itemRef?.list?.table)
+  const [itemList, itemsLoaded] = useList(itemRef?.list?.table)
+  const cart = useCart(spec.cart?.key)
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+  const nameKey = itemRef?.list?.label ?? "name"
 
   // Arrived from a menu's "Order" button (?item=<name>): that item is chosen in the first row (H2, D-265).
   useEffect(() => {
@@ -256,7 +269,21 @@ export function DataForm({ spec, className }: DataFormProps) {
       return
     }
     const body: Record<string, unknown> = clean(values, spec.fields)
-    if (spec.items) body.items = items.map((i) => clean(i, spec.items!.fields)).filter((i) => Object.keys(i).length)
+    if (spec.cart && itemRef) {                       // the cart's lines are the order's items (a menu row's id, or its name)
+      if (!cart.lines.length) {
+        setMessage({ ok: false, text: "Your order is empty. Please add something from the menu first." })
+        return
+      }
+      const lines = cart.lines.map((l) => ({
+        line: l, row: itemList.find((r) => r.id === l.id) ?? itemList.find((r) => String(r[nameKey] ?? "").trim().toLowerCase() === l.name.trim().toLowerCase()),
+      }))
+      const gone = lines.find((x) => !x.row && !UUID.test(x.line.id))
+      if (gone) {
+        setMessage({ ok: false, text: `'${gone.line.name}' is not on the menu yet. Please remove it from your order.` })
+        return
+      }
+      body.items = lines.map((x) => ({ [itemRef.name]: x.row?.id ?? x.line.id, quantity: x.line.quantity }))
+    } else if (spec.items) body.items = items.map((i) => clean(i, spec.items!.fields)).filter((i) => Object.keys(i).length)
     if (spec.consent) body.consent = consent
     setBusy(true)
     try {
@@ -268,6 +295,7 @@ export function DataForm({ spec, className }: DataFormProps) {
         setMessage({ ok: true, text: answer.message || texts.successMessage || "Thank you, we've received it." })
         setValues(start)
         setItems(spec.items ? [{}] : [])
+        if (spec.cart) cart.clear()
         setConsent(false)
       } else {
         if (answer.field) setErrors({ [answer.field]: answer.message })
@@ -321,7 +349,34 @@ export function DataForm({ spec, className }: DataFormProps) {
             </div>
           )}
 
-          {spec.items && (
+          {spec.items && spec.cart && (
+            <fieldset className="space-y-3 sm:col-span-2">
+              <legend className="text-sm font-medium text-foreground">Your order</legend>
+              {cart.lines.length === 0 ? (
+                <p role="status" className="text-sm text-muted-foreground">
+                  Your order is empty. {spec.cart.menuHref && <a href={spec.cart.menuHref} className="font-medium text-primary underline-offset-2 hover:underline">Choose items from the menu</a>}
+                </p>
+              ) : (
+                <>
+                  <ul className="divide-y divide-border rounded-md border border-border">
+                    {cart.lines.map((l) => (
+                      <li key={l.id} className="flex items-center justify-between gap-3 p-3 text-sm">
+                        <span className="min-w-0 flex-1 truncate text-foreground">{l.name}{l.price && <span className="ml-2 text-muted-foreground">{l.price}</span>}</span>
+                        <span className="flex items-center gap-1">
+                          <Button type="button" size="icon" variant="outline" className="h-7 w-7" aria-label={`One less ${l.name}`} onClick={() => cart.setQuantity(l.id, l.quantity - 1)}><Minus className="h-3.5 w-3.5" /></Button>
+                          <span className="w-6 text-center" aria-live="polite">{l.quantity}</span>
+                          <Button type="button" size="icon" variant="outline" className="h-7 w-7" aria-label={`One more ${l.name}`} onClick={() => cart.setQuantity(l.id, l.quantity + 1)}><Plus className="h-3.5 w-3.5" /></Button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {cart.total !== undefined && <p className="flex justify-between text-sm font-semibold"><span>Total</span><span>{money(cart.total)}</span></p>}
+                  {spec.cart.menuHref && <a href={spec.cart.menuHref} className="text-sm font-medium text-primary underline-offset-2 hover:underline">Add more from the menu</a>}
+                </>
+              )}
+            </fieldset>
+          )}
+          {spec.items && !spec.cart && (
             <fieldset className="space-y-3 sm:col-span-2">
               <legend className="text-sm font-medium text-foreground">{spec.items.label || "Items"}</legend>
               {items.map((item, n) => (
@@ -332,12 +387,15 @@ export function DataForm({ spec, className }: DataFormProps) {
                       <div key={f.name} className="min-w-[8rem] flex-1 space-y-1">
                         <Label htmlFor={id}>{f.label}</Label>
                         {f.kind === "reference" ? (
-                          <select id={id} value={String(item[f.name] ?? "")} required={f.required}
-                                  onChange={(e) => setItems((all) => all.map((x, i) => i === n ? { ...x, [f.name]: e.target.value } : x))}
-                                  className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                            <option value="">Choose…</option>
-                            {itemList.map((r) => <option key={r.id} value={r.id}>{String(r[f.list?.label ?? "name"] ?? r.id)}</option>)}
-                          </select>
+                          <>
+                            <select id={id} value={String(item[f.name] ?? "")} required={f.required}
+                                    onChange={(e) => setItems((all) => all.map((x, i) => i === n ? { ...x, [f.name]: e.target.value } : x))}
+                                    className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                              <option value="">{itemList.length || !itemsLoaded ? "Choose…" : "Nothing yet"}</option>
+                              {itemList.map((r) => <option key={r.id} value={r.id}>{String(r[f.list?.label ?? "name"] ?? r.id)}</option>)}
+                            </select>
+                            {itemsLoaded && !itemList.length && <p role="status" className="text-xs text-muted-foreground">{NOTHING_YET}</p>}
+                          </>
                         ) : (
                           <FieldInput field={f} id={id} value={item[f.name]} invalid={false}
                                       onChange={(v) => setItems((all) => all.map((x, i) => i === n ? { ...x, [f.name]: v } : x))} />

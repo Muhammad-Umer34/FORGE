@@ -204,10 +204,11 @@ def _hours(value: Any, problems: Problems, key: str) -> list | None:
         if row.get("closed"):
             out.append({"day": day, "closed": True})
         elif _TIME.match(str(row.get("opens", ""))) and _TIME.match(str(row.get("closes", ""))) \
-                and row["opens"] < row["closes"]:
+                and row["opens"] != row["closes"]:         # a closing time before the opening one = after midnight (D-278)
             out.append({"day": day, "opens": row["opens"], "closes": row["closes"]})
         else:
-            problems[key] = f"Please check the hours for {day}: opening before closing, like 09:00 to 18:00."
+            problems[key] = f"Please check the hours for {day}: the opening and closing times must differ, like 09:00 to 18:00 " \
+                                f"(or 17:00 to 02:00 to close after midnight)."
             return None
     return out
 

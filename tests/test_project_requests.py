@@ -296,3 +296,75 @@ def test_an_answer_from_an_old_tab_and_a_blank_request_are_refused_plainly():
                                  json={"question_id": "q_old", "kind": "you_decide"})
             assert stale.status_code == 409 and "already answered in another tab" in stale.json()["detail"]
     run(scenario())
+
+
+# ---------------------------------------------------------------- model call records through the API (D-273)
+class _OneReply:
+    """A model that answers every call with a valid reply that cost $0.002 (what OpenRouter reports)."""
+    def with_structured_output(self, schema, include_raw):
+        return self
+
+    def invoke(self, messages):
+        from types import SimpleNamespace
+        raw = SimpleNamespace(usage_metadata={"input_tokens": 3_000, "output_tokens": 400},
+                              response_metadata={"model_name": "openai/gpt-6-luna", "id": "gen-api",
+                                                 "token_usage": {"cost": 0.002}})
+        return {"raw": raw, "parsed": "ok", "parsing_error": None}
+
+
+@pytest.fixture
+def model_calls(monkeypatch):
+    from agents import gateway
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.setattr(gateway, "_llm", lambda model, task="planning": _OneReply())
+
+    def step(calls: int = 1):
+        """What a graph step does during the run: model calls from a worker thread."""
+        def work():
+            for _ in range(calls):
+                gateway.call_structured("clarification", object, "s", "u", budget_usd=1.0)
+        return asyncio.to_thread(work)
+    return step
+
+
+def test_each_runs_model_calls_are_saved_and_cost_survives_cancel_and_greetings(model_calls):
+    async def scenario():
+        async with harness() as h:
+            h.client._transport.app.state.call_sessionmaker = make_sessionmaker(h.engine)
+            uid, (pid,) = await h.user_with_projects()
+            stranger, _ = await h.user_with_projects()
+
+            h.graph.during_run = lambda: model_calls(2)
+            first = (await h.start(uid, pid)).json()["request_id"]
+            cancelled = await h.call("POST", uid, f"/api/projects/{pid}/requests/{first}/cancel")
+            assert cancelled.status_code == 200 and cancelled.json()["status"] == "cancelled"
+
+            h.graph.next_outcome, h.graph.during_run = "reply", lambda: model_calls(1)
+            greeting = (await h.start(uid, pid, "hello")).json()
+            assert greeting["status"] == "reply" and len(await h.rows(pid)) == 1   # the greeting is not kept...
+
+            costs = (await h.call("GET", uid, f"/api/projects/{pid}/costs")).json()   # ...but its cost is
+            assert costs["total"]["runs"] == 2 and costs["total"]["calls"] == 3
+            assert costs["total"]["cost_usd"] == pytest.approx(0.006)
+            assert costs["total"]["cancelled_or_failed_cost_usd"] == pytest.approx(0.004)
+            runs = {r["request_id"]: r for r in costs["runs"]}
+            assert runs[first]["request_status"] == "cancelled" and runs[first]["models"] == ["openai/gpt-6-luna"]
+            assert runs[greeting["request_id"]]["request_status"] == "removed"
+
+            assert (await h.call("GET", stranger, f"/api/projects/{pid}/costs")).status_code == 404
+            assert (await h.call("DELETE", uid, f"/api/projects/{pid}")).status_code == 204
+            after = (await h.call("GET", uid, f"/api/projects/{pid}/costs")).json()     # a deleted project keeps its cost
+            assert after["total"]["cost_usd"] == pytest.approx(0.006)
+            async with h.engine.begin() as conn:
+                await conn.execute(text("DELETE FROM llm_calls WHERE user_id = :u"), {"u": uid})
+    run(scenario())
+
+
+def test_a_new_project_has_no_costs_yet():
+    async def scenario():
+        async with harness() as h:
+            uid, (pid,) = await h.user_with_projects()
+            costs = (await h.call("GET", uid, f"/api/projects/{pid}/costs")).json()
+            assert costs["total"]["runs"] == 0 and costs["runs"] == []
+    run(scenario())

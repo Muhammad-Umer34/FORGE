@@ -2,6 +2,8 @@
 import json
 import re
 import sys
+
+import pytest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -128,3 +130,80 @@ def test_a_price_list_reads_the_owners_site_data_list():                  # H3, 
 def _page_file(plan, section_id: str) -> str:
     route = next(p.route for p in plan.pages if section_id in p.section_ids)
     return "app/page.tsx" if route == "/" else f"app{route}/page.tsx"
+
+
+def test_no_social_links_are_made_up_and_the_footer_draws_none_it_was_not_given():     # D-277 (friend test)
+    brief, plan, _ = _files()
+    files = compile_site(plan, brief.business_type, "req-1")
+    everything = "".join(c for p, c in files.items() if p.startswith("app/"))
+    assert "instagram.com/" not in everything and "facebook.com/" not in everything and '"socials"' not in everything
+    footer = Path(__file__).resolve().parents[1] / "components" / "Footer.tsx"
+    assert not re.search(r"github\.com|linkedin\.com|twitter\.com", footer.read_text(encoding="utf-8"), re.I)
+
+
+def test_only_the_networks_the_owner_gave_reach_the_site():                          # D-277
+    brief, plan, _ = _files()
+    mine = {"social_handles": {"instagram": "https://instagram.com/tot.food"}}
+    files = compile_site(plan, brief.business_type, "req-1", details=mine)
+    everything = "".join(c for p, c in files.items() if p.startswith("app/"))
+    assert "https://instagram.com/tot.food" in everything and "facebook.com" not in everything
+
+
+# ---------------------------------------------------------------- the order cart (D-283)
+def restaurant_plan():
+    """A menu in Site data and an order form on the orders recipe: the case that gets the cart."""
+    from test_planning import (CHOSEN, DataDesign, RecipeChoice, SiteDesign, _live_brief, _sections, built_plan, page)
+    brief = _live_brief("restaurant", [("menu-catalog", "must"), ("order-request", "must")], ["home", "menu", "order"],
+                        ["menu-catalog", "order-request"])
+    site = SiteDesign(direction=CHOSEN, pages=[page("home", "/", "Home"), page("menu", "/menu", "Menu"),
+                                               page("order", "/order", "Order")],
+                      sections=_sections(("menu", "menu-catalog", "menu-catalog-grid"),
+                                         ("order", "order-request", "order-request-form")))
+    data = DataDesign(recipes=[RecipeChoice(pattern="orders", feature_ids=["order-request", "menu-catalog"])], routes=[])
+    return built_plan(brief, site, data)[1]
+
+
+def test_a_menu_and_an_order_form_get_the_cart():
+    plan = restaurant_plan()
+    files = compile_site(plan, "restaurant", "req_x")
+    assert '<CartPanel cartKey={"forge-cart-your-restaurant"} orderHref={"/order"} />' in files["app/layout.tsx"]
+    assert '"cartKey": "forge-cart-your-restaurant"' in files["app/menu/page.tsx"]
+    order = files["app/order/page.tsx"]
+    assert '"cart": {' in order and '"menuHref": "/menu"' in order and '"table": "order_items"' in order   # same rows as before
+    assert "lib/forms.json" not in files or '"cart"' not in files["lib/forms.json"]       # the stored spec is unchanged
+
+
+def test_each_site_has_its_own_cart_key():
+    from agents.frontend_generator.compiler import Site
+    plan = restaurant_plan()
+    mine = Site(plan, "restaurant", "r1", details={"business_name": "TOT Cafe"}).cart["key"]
+    other = Site(plan, "restaurant", "r2", details={"business_name": "Bakery Two"}).cart["key"]
+    assert mine == "forge-cart-tot-cafe" and other == "forge-cart-bakery-two" and mine != other
+
+
+def test_no_cart_without_both_an_order_form_and_a_menu_list():
+    from agents.frontend_generator.compiler import Site
+    from test_backend_agent import bakery_plan, salon_plan
+    for plan in (bakery_plan(), salon_plan()):                  # an order form with no list / a price list with no order
+        files = compile_site(plan, "bakery", "req_x")
+        assert Site(plan, "bakery", "req_x").cart is None and "CartPanel" not in files["app/layout.tsx"]
+        assert not any('"cart"' in text or "cartKey" in text for text in files.values())
+
+
+def test_the_cart_arithmetic_handles_empty_carts_and_unpriced_items(tmp_path):
+    """lib/cart.ts's pure helpers, run by Node (types stripped): no total for an empty cart or an item without a price."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    script = tmp_path / "t.mts"
+    script.write_text('''import { priceOf, totalOf, money } from "%s"
+const a = { id: "1", name: "Burger", price: "Rs. 1,250", quantity: 2 }
+const b = { id: "2", name: "Water", quantity: 1 }
+console.log(JSON.stringify([priceOf("Rs. 1,250"), priceOf("$18.50"), priceOf(""), priceOf(undefined),
+  totalOf([]), totalOf([a]), totalOf([a, b]), money(2500)]))''' % (Path(__file__).parent.parent / "site_template" / "lib" / "cart.ts").as_uri())
+    run = subprocess.run([node, "--experimental-strip-types", "--no-warnings", str(script)], capture_output=True, text=True,
+                         cwd=Path(__file__).parent.parent / "site_template")
+    assert run.returncode == 0, run.stderr[-500:]
+    assert json.loads(run.stdout.strip().splitlines()[-1]) == [1250, 18.5, None, None, None, 2500, None, "Rs. 2,500"]

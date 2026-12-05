@@ -7,6 +7,8 @@ the site appear page by page. Uses webpack, as in the WebContainers spike (Turbo
 in dev). Every file is made by code (no model-written code yet), and the server listens on 127.0.0.1 only.
 """
 import json
+import re
+import shutil
 import socket
 import subprocess
 import threading
@@ -19,13 +21,17 @@ from pathlib import Path
 from agents import build_worker as bw
 
 READY_TIMEOUT_SECONDS = 120        # PLACEHOLDER: first start of next dev took about 10-20 s locally
-# shortcut: one preview at a time (starting one stops the last); a pool with idle time-outs for several users later.
+# Several previews run at once, one per request, each on its own port (and its own public address while sharing).
+# Past MAX_PREVIEWS the one used longest ago is stopped; its owner's studio starts it again when it is opened (D-276).
+MAX_PREVIEWS = 3
+TUNNEL_TIMEOUT_SECONDS = 25        # waiting for cloudflared to print the preview's public address
+_TUNNEL_URL = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 _running: dict[str, "Preview"] = {}
 _lock = threading.Lock()
 
-# Sharing (D-256): scripts/share.py tunnels the studio and the preview to public addresses and writes this file;
-# while it exists the preview uses its fixed port and the studio shows its public address. Read on every use, so
-# starting or stopping sharing needs no restart. The file holds addresses only, never keys.
+# Sharing (D-256, D-276): scripts/share.py tunnels the studio to a public address and writes this file with
+# {"preview_tunnels": true}; while it exists every preview gets its own tunnel and the studio shows that preview's own
+# public address. Read on every use, so starting or stopping sharing needs no restart. It holds no keys.
 SHARE_FILE = bw.ROOT / ".forge_share.json"
 
 
@@ -47,6 +53,9 @@ class Preview:
     port: int
     proc: subprocess.Popen
     log: deque = field(default_factory=lambda: deque(maxlen=60))
+    tunnel: subprocess.Popen | None = None      # this preview's own tunnel while sharing
+    public_url: str | None = None
+    used: float = field(default_factory=time.monotonic)      # last start or use, for the oldest-first stop
 
     @property
     def local_url(self) -> str:
@@ -55,9 +64,8 @@ class Preview:
 
     @property
     def url(self) -> str:
-        """Where the owner's browser reaches it: the public address while sharing (D-256)."""
-        public = sharing().get("preview_url")
-        return public if public and self.port == sharing().get("preview_port") else self.local_url
+        """Where the owner's browser reaches it: its own public address while sharing (D-256), else the local one."""
+        return self.public_url or self.local_url
 
     def write(self, files: dict[str, str | bytes]) -> None:
         """Write files into the running site; the dev server picks them up and updates the open page. Bytes are
@@ -72,11 +80,33 @@ class Preview:
 
 
 def _free_port() -> int:
-    if port := sharing().get("preview_port"):           # sharing: the port the tunnel points at
-        return int(port)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def _open_tunnel(port: int) -> tuple[subprocess.Popen | None, str | None]:
+    """A quick Cloudflare tunnel to this preview alone and its public address; (None, None) when cloudflared is
+    missing or gives no address in time (the preview then stays on its local address)."""
+    exe = shutil.which("cloudflared")
+    if not exe:
+        return None, None
+    proc = subprocess.Popen([exe, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{port}"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    found: list[str] = []
+
+    def read():                                    # keep draining: a full pipe would stop cloudflared
+        for line in proc.stdout:
+            if not found and (m := _TUNNEL_URL.search(line)):
+                found.append(m.group(0))
+    threading.Thread(target=read, daemon=True).start()
+    deadline = time.monotonic() + TUNNEL_TIMEOUT_SECONDS
+    while not found and proc.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.1)
+    if not found:
+        bw._kill_tree(proc)
+        return None, None
+    return proc, found[0]
 
 
 def _drain(preview: Preview, ready: threading.Event) -> None:
@@ -110,8 +140,15 @@ def site_env(request_id: str) -> dict[str, str]:
 
 
 def start(request_id: str, files: dict[str, str]) -> Preview:
-    """A running preview of these files. Stops any other preview first."""
-    stop_all()
+    """A running preview of these files. Replaces this request's own earlier preview and, when MAX_PREVIEWS are
+    already running, stops the one used longest ago. Other requests' previews keep running (D-276)."""
+    with _lock:
+        out = [p for p in [_running.pop(request_id, None)] if p]
+        others = sorted(_running.values(), key=lambda p: p.used)
+        for old in others[:max(0, len(others) - (MAX_PREVIEWS - 1))]:
+            out.append(_running.pop(old.request_id))
+    for old in out:
+        _stop(old)
     try:
         # a fresh folder per start: another process (the demo script) may still hold an older preview's folder
         folder = bw.prepare(files, build_id=f"preview-{request_id[-12:]}-{uuid.uuid4().hex[:6]}")
@@ -126,6 +163,8 @@ def start(request_id: str, files: dict[str, str]) -> Preview:
     if not ready.wait(READY_TIMEOUT_SECONDS) or proc.poll() is not None:
         _stop(preview)
         raise PreviewError("the preview server did not start: " + " | ".join(list(preview.log)[-5:]))
+    if sharing().get("preview_tunnels"):
+        preview.tunnel, preview.public_url = _open_tunnel(port)
     with _lock:
         _running[request_id] = preview
     return preview
@@ -133,10 +172,15 @@ def start(request_id: str, files: dict[str, str]) -> Preview:
 
 def get(request_id: str) -> Preview | None:
     with _lock:
-        return _running.get(request_id)
+        live = _running.get(request_id)
+        if live:
+            live.used = time.monotonic()
+        return live
 
 
 def _stop(preview: Preview) -> None:
+    if preview.tunnel and preview.tunnel.poll() is None:
+        bw._kill_tree(preview.tunnel)
     if preview.proc.poll() is None:
         bw._kill_tree(preview.proc)
     time.sleep(0.5)                          # Windows releases the folder's files a moment after the process ends

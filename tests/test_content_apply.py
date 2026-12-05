@@ -61,6 +61,12 @@ def test_opening_hours_become_the_week_the_hours_component_reads():
     assert next(d for d in week if d["day"] == "Tuesday")["isClosed"] is True        # not given: closed, not invented
 
 
+def test_a_restaurant_open_from_5pm_to_2am_is_shown_as_closing_the_next_day():       # D-278 (friend test)
+    week = owner_schedule([{"day": "Friday", "opens": "17:00", "closes": "02:00"}])
+    friday = next(d for d in week if d["day"] == "Friday")
+    assert friday["displayHours"] == "5:00 PM - 2:00 AM (next day)" and friday["closeTime"] == "02:00"
+
+
 def test_putting_details_in_calls_no_model(monkeypatch):
     def no_model(*args, **kwargs):
         raise AssertionError("the owner's details must never reach a model")
@@ -149,3 +155,11 @@ def test_the_sample_banner_in_the_layout_follows_the_required_details():
     # services are kept in Site data (D-268): the name is the only required detail
     assert "Sample content:" not in compile_site(plan, "hair salon", "req_x", details={"business_name": "G"})["app/layout.tsx"]
     assert "Sample content:" not in compile_site(plan, "hair salon", "req_x", details=full)["app/layout.tsx"]
+
+
+def test_a_kept_logo_is_in_the_first_build_before_any_other_detail():     # D-281
+    plan = salon_plan()
+    url = "https://example.supabase.co/storage/v1/object/public/site-images/p/logo-1600.webp"
+    built = compile_site(plan, "hair salon", "req_x", details={"logo": url})
+    assert url in _all_text(built) and "Sample content:" in built["app/layout.tsx"]    # the rest is still a sample
+    assert url not in _all_text(compile_site(plan, "hair salon", "req_x"))

@@ -6,8 +6,9 @@ import React, { useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { Plus, Sparkles, ShoppingBag, Check } from "lucide-react"
+import { Plus, Minus, Sparkles, ShoppingBag, Check } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { useCart } from "@/lib/cart"
 
 export interface CatalogItem {
   id?: string
@@ -29,6 +30,8 @@ export interface MenuCatalogGridProps {
   onItemOrder?: (item: CatalogItem) => void
   /** The order page: "Order" opens it with the item chosen (?item=<name>). */
   orderHref?: string
+  /** Order cart (D-283): "Add" puts the item in the visitor's cart, with a quantity stepper once it is there. */
+  cartKey?: string
   className?: string
 }
 
@@ -96,8 +99,10 @@ export function MenuCatalogGrid({
   ],
   onItemOrder,
   orderHref,
+  cartKey,
   className,
 }: MenuCatalogGridProps) {
+  const cart = useCart(cartKey)
   const [activeCategory, setActiveCategory] = useState("All")
   const [orderedItems, setOrderedItems] = useState<Record<string, boolean>>({})
 
@@ -108,6 +113,7 @@ export function MenuCatalogGrid({
 
   const handleOrder = (item: CatalogItem) => {
     const key = item.id || item.name
+    if (cartKey) return cart.add(item)
     setOrderedItems((prev) => ({ ...prev, [key]: true }))
     setTimeout(() => {
       setOrderedItems((prev) => ({ ...prev, [key]: false }))
@@ -224,6 +230,19 @@ export function MenuCatalogGrid({
                       ))}
                     </div>
 
+                    {cartKey && cart.lines.find((l) => l.id === key) ? (
+                      <div className="flex items-center gap-2" role="group" aria-label={`${item.name} quantity`}>
+                        <Button size="icon" variant="outline" className="h-8 w-8" aria-label={`One less ${item.name}`}
+                                onClick={() => cart.setQuantity(key, (cart.lines.find((l) => l.id === key)?.quantity ?? 1) - 1)}>
+                          <Minus className="h-3.5 w-3.5" />
+                        </Button>
+                        <span className="w-6 text-center text-sm font-medium" aria-live="polite">{cart.lines.find((l) => l.id === key)?.quantity}</span>
+                        <Button size="icon" variant="outline" className="h-8 w-8" aria-label={`One more ${item.name}`}
+                                onClick={() => cart.add(item)}>
+                          <Plus className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    ) : (
                     <Button
                       size="sm"
                       variant={isAdded ? "secondary" : "outline"}
@@ -241,10 +260,11 @@ export function MenuCatalogGrid({
                       ) : (
                         <>
                           <Plus className="h-3.5 w-3.5" />
-                          Order
+                          {cartKey ? "Add" : "Order"}
                         </>
                       )}
                     </Button>
+                    )}
                   </div>
                 </div>
               </Card>

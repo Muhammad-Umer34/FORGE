@@ -54,6 +54,17 @@ export interface ThemeCard {
   radius: string;
   default_mode: "light" | "dark"; // the user asked for a dark site
   notes: string[]; // e.g. a paid font replaced by the closest free one
+  /** Only on the theme built from the user's own logo, screenshot or website (agents/theming.py _extracted). */
+  extracted: {
+    title: string;
+    colours: { label: string; hex: string }[];
+    colour_note: string | null;
+    fonts: { heading: string; body: string };
+    font_exact: boolean;
+    font_reason: string;
+    corners: string;
+    mode: string;
+  } | null;
   swatch: Record<"light" | "dark", Record<"background" | "card" | "foreground" | "muted" | "primary" | "primary-foreground" | "accent", string>>;
 }
 

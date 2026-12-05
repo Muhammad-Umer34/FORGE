@@ -15,6 +15,7 @@ from backend.core.config import settings
 from backend.core.deps import get_current_user_id, get_verified_user_id
 from backend.db.session import get_session
 from backend.models.projects import CreateProject, ProjectOut
+from backend.services import call_records
 from backend.services import projects as service
 from backend.services import requests as request_service
 
@@ -47,6 +48,17 @@ async def create_project(body: CreateProject, user_id: uuid.UUID = Depends(get_v
     except service.ProjectBusy:
         raise _problem(status.HTTP_503_SERVICE_UNAVAILABLE, "busy",
                        "Another change to your projects is still running. Please try again.", {"Retry-After": "1"})
+
+
+@router.get("/{project_id}/costs")
+async def project_costs(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_current_user_id),
+                        session: AsyncSession = Depends(get_session)):
+    """What the project's model calls cost: the total, and each run with its status, tokens and models (D-273).
+    Cancelled and failed runs are included; their calls were billed too."""
+    costs = await call_records.project_costs(session, user_id, project_id)
+    if costs is None:
+        raise _problem(status.HTTP_404_NOT_FOUND, "project_not_found", "Project not found.")
+    return costs
 
 
 @router.delete("/{project_id}", status_code=status.HTTP_204_NO_CONTENT)

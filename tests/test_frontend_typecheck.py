@@ -41,3 +41,11 @@ def test_every_component_type_checks_with_compiled_props():
     result = build_worker.build(files, build_id="test-every-component")
     typecheck = result.steps[0]
     assert typecheck.ok, "\n".join(f"{i.file}:{i.line} {i.message}" for i in typecheck.issues[:40]) or typecheck.output
+
+
+def test_a_restaurant_with_the_order_cart_type_checks():                       # D-283
+    from test_frontend_compiler import restaurant_plan
+    files = compile_site(restaurant_plan(), "restaurant", "typecheck-cart")
+    assert "CartPanel" in files["app/layout.tsx"]
+    typecheck = build_worker.build(files, build_id="test-order-cart").steps[0]
+    assert typecheck.ok, "\n".join(f"{i.file}:{i.line} {i.message}" for i in typecheck.issues[:40]) or typecheck.output

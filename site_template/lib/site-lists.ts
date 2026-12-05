@@ -23,15 +23,15 @@ function shown(value: unknown, type: string): string {
   return String(value)
 }
 
-/** The component's items from the rows; its samples when there are no rows to read. */
+/** The component's items from the rows; its samples when there are no rows yet (a new site's lists start empty). */
 export function asItems<T>(rows: Row[] | null, map: ColumnMap, samples: T[]): T[] {
-  if (!rows) return samples
+  if (!rows?.length) return samples
   return rows.map((row) =>
     Object.fromEntries(Object.entries(map).map(([input, [column, type]]) => [input, shown(row[column], type)])) as T)
 }
 
 /** "All" and the categories the rows use, in the order they first appear. */
 export function asCategories(rows: Row[] | null, column: string, samples: string[]): string[] {
-  if (!rows) return samples
+  if (!rows?.length) return samples
   return ["All", ...Array.from(new Set(rows.map((r) => shown(r[column], "text")).filter(Boolean)))]
 }

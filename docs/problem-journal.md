@@ -29,6 +29,182 @@ Each entry:
 
 ---
 
+## 48. The order page was a plain form
+**Symptom** Visitors wanted to keep adding items while scrolling the menu; the site gave a form with a dropdown row per item.
+
+**Steps**
+1. The order form's items come from the orders recipe (`order_items`: item, quantity), so the server needs no change.
+2. The menu and the form are separate components on separate pages, so the cart has to live in the browser and be shared by both.
+3. The menu shows the page's own sample text when its table is empty (D-282), and those samples have no real ids, so the form matches cart lines to menu rows by name.
+
+**Fix** D-283.
+
+**Checked** `test_frontend_compiler.py` (wiring, key per site, no cart without both parts, cart arithmetic with no price), `test_frontend_typecheck.py` (a restaurant with the cart type checks), `test_site_data.py` (empty order refused). **Status** Fixed; look at it in a browser on the PC.
+
+---
+
+## 47. Sample rows in every table
+**Symptom** Each new site's tables held made-up rows the owner had to delete.
+
+**Steps**
+1. `seed.py` writes sample rows; the database gate, the backend gate and the live integration check all use them (a booking needs a service and a staff member to point at), so they cannot simply be skipped.
+2. The rows were never removed after the build.
+
+**Fix** D-282: keep them for the build's checks, then delete them (`_drop_samples`); give forms and pages clear behaviour with empty lists.
+
+**Checked** `test_owner_data.py` (the lists are empty after the build step); other related tests run on the PC. **Status** Fixed for new sites.
+
+---
+
+## 46. The brand colour, font and logo did not reach the built site
+**Symptom** Friend test (TOT): primary #904a41 although the logo colour was given; the site's font absent; all three theme cards still clickable; logo missing from the navbar until details were applied.
+
+**Steps**
+1. The source theme used Material's "fidelity" scheme, which tones the seed, so the final primary was not the colour given.
+2. Fonts came only from 25 fixed pairs; the website's real font was never named.
+3. The picker showed three equal cards, and a pick kept from an older screen could outlive a new source.
+4. The kept logo is stored apart from the build, so the first build never read it.
+
+**Fix** D-280 and D-281.
+
+**Checked** `test_theming.py` (exact colour kept when contrast allows, minimal change when not, font by name, fallback), `test_content_apply.py` (logo in the first build). **Status** Fixed; the card is still to be looked at on the PC.
+
+---
+
+## 45. The owner could not find where to enter the menu
+**Symptom** A restaurant owner (friend test) looked through the business details form and found no place for menu items.
+
+**Steps**
+1. The menu is a list of things for sale; since D-268 it is kept in Site data and the form stops asking for it.
+2. The form said only "Services, staff and opening times your site stores are managed on the Site data page", which names nothing the owner looks for.
+
+**Fix** D-279: a "Your menu" card (real list name) with the number of saved items, a button to Site data and a quick add through the same endpoint.
+
+**Checked** `test_business_details_api.py`: the answer lists the table with its count, another user gets 404, a quick add raises the count. **Status** Fixed.
+
+---
+
+## 44. Opening hours: 5 pm to 2 am refused, and seven rows to fill
+**Symptom** The details form refused a restaurant open 5 pm to 2 am; entering each day alone was slow (screenshot from the friend test).
+
+**Steps**
+1. `form_handler._hours` required `opens < closes` as text, so 17:00 to 02:00 failed.
+2. The same one-day idea was in the hours block's Open Now badge (`currentMinutes >= open && < close`).
+3. Booking hours are a different thing: a table in Site data checked by a generated database rule that needs the booking to end the same day. Changing it means new generated rules, so it was left alone (KI-48).
+
+**Fix** D-278: a later closing time means the next day; the block and its badge understand it; one hours pair with day-group buttons in the form.
+
+**Checked** Tests for the check and the displayed hours; run on the PC: see the worklog. **Status** Fixed once the tests pass.
+
+---
+
+## 43. The built restaurant site showed social icons nobody gave
+**Symptom** TOT showed a "Follow Us Online" block with Instagram and Facebook, and GitHub, X and LinkedIn icons in the footer.
+
+**Steps**
+1. The built `app/contact/page.tsx` held `instagram.com/` and `facebook.com/`: the compiler's `SOCIAL` sample was used when the owner gave none.
+2. The footer icons were not props at all: `components/Footer.tsx` had three fixed links written in the component.
+
+**Fix** D-277: no sample links; the footer and the bar draw only the networks the owner gave.
+
+**Checked** Two compiler tests (none given, one given); run on the PC: see the worklog. **Status** Fixed once the tests pass.
+
+---
+
+## 42. One friend's preview showed in Muhammad's studio
+**Symptom** Muhammad's TOT studio showed a friend's bakery site.
+
+**Steps**
+1. `preview.start` begins with `stop_all()`, so one preview exists for the whole server.
+2. While sharing, every preview used the fixed port 3100 behind one tunnel, so an open studio showed whichever site held the port.
+3. A preview reads site data with the key of the request that started it, so a wrong preview could read the wrong data. Saved projects and Site data are per project and owner; nothing there mixed.
+
+**Fix** D-276: one preview per request on its own port and its own tunnel; at most 3 (oldest stopped, restarted when its owner opens the studio).
+
+**Checked** Three tests with a fake dev server. **Status** Fixed once the tests pass; the live app has not been restarted.
+
+---
+
+## 41. Planning failed for every friend: the schema was too big for Claude
+**Symptom** The studio showed Paused, Continue, and went back to Paused (Plan step). The backend log said `OpenAIInvalidRequestError: Error code: 400 - Provider returned error`, with no reason.
+
+**Steps**
+1. `llm_calls` showed every `design_site` call failing with cost 0, Sonnet 5.5 and then Opus 5.5, while clarification (GPT-6 Luna) worked. The key was fine ($4.998 left) and a plain Sonnet call worked.
+2. A small schema worked; the real `SiteDesign` did not. The error body (inside the exception, not in the log) said: The compiled grammar is too large.
+3. Forced tool call: refused (tool_choice type tool not supported). Non-strict json_schema: same grammar error. JSON mode with the schema in the prompt: returned a valid SiteDesign.
+
+**Fix** D-275 (JSON mode + schema in the prompt for Claude on OpenRouter; corrective retry as before).
+
+**Checked** `call_structured('planning', SiteDesign, ...)` returns a SiteDesign; 51 gateway tests pass. Not yet checked: a full build by a friend.
+
+**Status** Fixed; the provider's error text is still not in the log (the log shows only 'Provider returned error').
+
+---
+
+## 40. Sharing FORGE with friends needed a gate, a cost cap and a link that works
+**Symptom** Muhammad wanted friends to try FORGE from his PC and report flaws, with an OpenRouter key that has a $5
+cap that does not reset.
+
+**Steps**
+1. **Read the request path.** The browser calls the studio (3000); Next.js forwards `/api` to the backend on
+   127.0.0.1:8000. One public address is enough, with no CORS. The browser only gets `NEXT_PUBLIC_BACKEND_URL`; model
+   keys, the Supabase service key, JWT secrets and the mail password stay in the backend `.env`, which git ignores.
+2. **Read the limits.** 20 builds per user per day and 300 per day for the app: at 15 to 30 cents a build, one person
+   could spend the whole key. Anyone with the link could create an account.
+3. **Tools.** `cloudflared` was not installed (`winget install Cloudflare.cloudflared`; a new PATH is needed in the
+   running shell). `scripts/share.py` (D-256) then gave the studio address.
+4. **Verification emails** use `FRONTEND_URL`, which was `localhost:3000`: friends could not have verified. Set to the
+   tunnel address once it was up, and the backend restarted.
+5. **A wrong turn.** Stopping the backend by process id left its auto-reload parent and worker alive, both still
+   holding port 8000 beside the new server (two listeners). Both old processes were stopped by id; one remained.
+6. **First real build failed (500).** The spend-cap query ran on the request's session and started its transaction, so
+   `start_request`'s `session.begin()` raised "A transaction is already begun". The per-user count had already been
+   taken, so Muhammad's next try said "limit reached (867 minutes)". Fix: the cap query uses its own connection (as
+   `limits.take` does). `LIMIT_EXEMPT_USER_IDS` (owner account) skips only the per-user limit.
+
+**Fix** D-274: invite code at sign-up, 1 build per user per day, 12 per day, 15 sign-ups per day, a $3.50 spend cap
+from `llm_calls`, `FRONTEND_URL` at the tunnel; `docs/friends-note.md` for the testers.
+
+**Checked** The public address opens the sign-up page; a wrong invite code gets 403; the total-cost query returns 0.0
+from the database. Not yet checked: a full build by a friend through the tunnel, and the cap refusing at the limit.
+
+**Status** Fixed for a short test; open limits in KI-46.
+
+---
+
+## 39. Cost was not kept for each model call, and was lost on Cancel
+**Symptom** Muhammad asked for the cost, model, provider and tokens of every run, finished or cancelled, in the
+database. Only one total per run existed, inside the run's saved LangGraph state.
+
+**Steps**
+1. **Look first.** The gateway counted tokens and priced them from `PRICES`; the total went into `UsageSummary`.
+   Three gaps: Cancel deletes the saved state (and the total with it); a greeting's request row and state are
+   deleted; when a call raised, the tokens it already spent were thrown away. The "LLM calls table" that
+   `UsageSummary` and the gateway header promised (D-133) was never built.
+2. **Provider.** The Claude and Vertex keys stopped working, so OpenRouter came back (removed in D-258). A read-only
+   check of the key: 436 models, a $5 cap, Sonnet and Opus answered test calls. OpenRouter returns the real charge
+   with every reply, read through LangChain's `response_metadata["token_usage"]["cost"]` (checked with a fake HTTP
+   transport before relying on it). Models per task: Luna for clarification, Sonnet for the rest (D-272).
+3. **One record per attempt.** `_invoke_once` builds a `CallRecord` and, in `finally`, adds it to the call's usage
+   and hands it to the run's recorder, so retries, fallbacks and failures are all kept.
+   - A test caught a real bug: the parallel custom-part calls ran in a thread pool that did not carry the run's
+     context, so their records would have had no recorder. First fix copied the context inside the worker thread,
+     which copies the wrong (empty) context; the test still failed. The context is now copied in the caller.
+4. **Database.** Migration 0012: `llm_calls` with no foreign keys (cost must outlive a cancel or a deleted
+   project) and three views. Tested up and down on a local PostgreSQL 16; the constraint names first came out
+   doubled (`ck_llm_calls_ck_llm_calls_...`) because of the naming convention, fixed.
+5. **Wiring.** One place runs every graph step (`routes/requests._run`): it looks up the request's project and owner,
+   wraps the run in `gateway.recording()`, and waits for the writes before answering. A test with LangGraph's
+   `astream` confirmed the sync steps (worker threads) see the recorder.
+
+**Result** A cancelled run and a forgotten greeting keep their rows; `GET /api/projects/{id}/costs` shows the total
+and each run; a deleted project's cost stays for its owner; a broken database never stops a run.
+
+**Status** Built and tested in the cloud copy (2026-12-05). Waiting: copy to `D:\FYP\FORGE-1`, migration 0012 on
+Supabase (approved), and the first real OpenRouter run.
+
+---
+
 ## 38. Every site showed sample content (the business details form)
 **Symptom** Sites were built with "Your Salon", stock photos, "Sample service name 1" and a dummy phone number. The
 plan already listed the details each site needs, but `agents/content_merge/` was an empty stub.

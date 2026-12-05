@@ -10,8 +10,8 @@ async function signIn(path: string, body: object): Promise<TokenResponse> {
   return result;
 }
 
-export function register(email: string, password: string, displayName: string): Promise<TokenResponse> {
-  return signIn("/api/auth/register", { email, password, display_name: displayName });
+export function register(email: string, password: string, displayName: string, inviteCode = ""): Promise<TokenResponse> {
+  return signIn("/api/auth/register", { email, password, display_name: displayName, invite_code: inviteCode });
 }
 
 export function login(email: string, password: string): Promise<TokenResponse> {

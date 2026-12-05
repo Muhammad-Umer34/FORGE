@@ -3,24 +3,34 @@
 Minimal LLM gateway (decisions D-128, D-138). Every model call made by an agent goes through
 call_structured(), so agents contain no provider code. The gateway:
   * picks the model for a task from the environment (the single FORGE-1/.env),
-  * sends every call to one provider, chosen by one line, LLM_PROVIDER (D-184, D-258): Vertex AI (Gemini on
-    Google Cloud credits), the Google AI Studio API, or Claude (the Anthropic API, official SDK); each provider
-    has its own models, so switching never mixes them,
+  * sends every call to one provider, chosen by one line, LLM_PROVIDER (D-184, D-258, D-272): OpenRouter (many
+    makers' models with one key; Sonnet 5.5 and GPT-6 Luna by default), Vertex AI (Gemini on Google Cloud credits),
+    the Google AI Studio API, or Claude (the Anthropic API, official SDK); each provider has its own models, so
+    switching never mixes them,
   * asks for structured output that matches a Pydantic schema,
   * retries an invalid output once, sending the parse error back to the model,
   * retries transient provider errors (HTTP 429/5xx, timeouts) with backoff, then tries
     the fallback model once (D-121, D-140),
-  * returns the usage of the call (tokens, latency, estimated cost) for the run's usage totals,
+  * returns the usage of the call (tokens, latency, cost) for the run's usage totals; on OpenRouter the cost is the
+    real charge it reports with every reply, elsewhere an estimate from PRICES,
   * refuses a call once the run has spent its budget (D-216).
 
-The per-call LLM_CALL database record is written later by the API layer (D-133).
+Every attempt (retries and fallbacks included, failed ones too) becomes a CallRecord, handed to the recorder that the
+API layer sets for the run with `recording()`; the API layer writes it to the database (D-133, D-273). Without a
+recorder (scripts, tests) nothing is written and everything else works the same.
 """
+import contextvars
+import json
+import logging
 import os
 import re
 import threading
 import time
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypeVar
 
@@ -31,6 +41,7 @@ from pydantic import BaseModel
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 T = TypeVar("T", bound=BaseModel)
+logger = logging.getLogger(__name__)
 
 # task -> environment variable holding its model id
 _TASK_MODEL_ENV = {
@@ -61,11 +72,20 @@ PRICES = {
     "claude-sonnet-5-5": (2.00, 10.00),
     "claude-haiku-5-5": (0.10, 0.50),
     "claude-fable-5-2": (8.00, 40.00),
+    # OpenRouter (openrouter.ai/api/v1/models, read 2026-12-05), D-272. Only a fallback there: each reply carries
+    # its real charge. scripts/openrouter_prices.py shows any price that has changed since.
+    "anthropic/claude-sonnet-5.5": (2.00, 10.00),
+    "anthropic/claude-opus-5.5": (4.00, 20.00),
+    "anthropic/claude-haiku-5.5": (0.10, 0.50),
+    "openai/gpt-6-luna": (0.10, 0.50),           # prompts over 272K tokens cost more; FORGE's are far below
 }
 # cache read and 5-minute cache write, as a share of the input price (Anthropic prompt-caching docs, 2026-11-27)
 CACHE_READ_SHARE = {"claude-opus-5-5": 0.05, "claude-sonnet-5-5": 0.05, "claude-haiku-5-5": 0.10,
-                    "claude-fable-5-2": 0.025}
-CACHE_WRITE_SHARE = 1.25
+                    "claude-fable-5-2": 0.025,
+                    # OpenRouter's cache-read prices as shares of input (Sonnet $0.10, Opus $0.20, Luna and Haiku $0.01)
+                    "anthropic/claude-sonnet-5.5": 0.05, "anthropic/claude-opus-5.5": 0.05,
+                    "anthropic/claude-haiku-5.5": 0.10, "openai/gpt-6-luna": 0.10}
+CACHE_WRITE_SHARE = 1.25           # also OpenRouter's cache-write price for all four models above
 _UNKNOWN_PRICE = max(PRICES.values(), key=lambda p: p[1])     # an unlisted model is priced like the dearest one
 
 
@@ -91,6 +111,87 @@ class BudgetExceededError(InvalidOutputError):
     (not paused), because continuing it would only hit the same limit again (D-216)."""
 
 
+# ---------------------------------------------------------------- one record per attempt (D-273)
+AGENT_OF_TASK = {"clarification": "clarification", "planning": "planning", "planning_fix": "planning",
+                 "frontend_custom": "frontend", "frontend_fix": "frontend"}
+
+
+@dataclass
+class CallRecord:
+    """One attempt sent to a provider (or refused by the spending cap before it was sent). No prompt or reply text.
+    status: ok | invalid_output (the reply did not match the schema or file format) | error | refused |
+    budget_blocked. cost_source: provider (the charge OpenRouter reported) | estimate (PRICES)."""
+    task: str
+    provider: str
+    model: str
+    agent: str = ""
+    step: str | None = None
+    attempt: int = 1
+    is_fallback: bool = False
+    model_used: str | None = None
+    input_tokens: int | None = None          # None: the provider gave no count
+    output_tokens: int | None = None
+    cached_tokens: int = 0
+    cache_write_tokens: int = 0
+    reasoning_tokens: int = 0
+    cost_usd: float = 0.0
+    cost_source: str = "estimate"
+    price_in: float | None = None            # USD per 1M tokens used for an estimate, kept so old rows stay right
+    price_out: float | None = None
+    price_cache_read: float | None = None
+    status: str = "ok"
+    error: str | None = None
+    provider_call_id: str | None = None
+    latency_ms: int = 0
+    started_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    finished_at: datetime | None = None
+
+
+_recorder: contextvars.ContextVar[Callable[[CallRecord], None] | None] = contextvars.ContextVar(
+    "forge_call_recorder", default=None)
+
+
+@contextmanager
+def recording(recorder: Callable[[CallRecord], None]) -> Iterator[None]:
+    """Hand every CallRecord made inside this block (in this thread, the graph's step threads and parallel calls) to
+    `recorder`. The API layer wraps each run step in it; the recorder knows the request, project and owner."""
+    token = _recorder.set(recorder)
+    try:
+        yield
+    finally:
+        _recorder.reset(token)
+
+
+def _emit(record: CallRecord) -> None:
+    recorder = _recorder.get()
+    if recorder is None:
+        return
+    try:
+        recorder(record)
+    except Exception:                    # a record that cannot be saved must never stop the run
+        logger.exception("Could not record a model call (%s, %s)", record.task, record.model)
+
+
+def _current_step() -> str | None:
+    """The LangGraph step making the call, e.g. "design_site"; None outside a graph."""
+    try:
+        from langgraph.config import get_config
+        return (get_config().get("metadata") or {}).get("langgraph_node")
+    except Exception:
+        return None
+
+
+def _new_record(model: str, task: str, attempt: int = 1, is_fallback: bool = False) -> CallRecord:
+    price_in, price_out = PRICES.get(model, _UNKNOWN_PRICE)
+    return CallRecord(task=task, provider=provider(), model=model, agent=AGENT_OF_TASK.get(task, task),
+                      step=_current_step(), attempt=attempt, is_fallback=is_fallback, price_in=price_in,
+                      price_out=price_out, price_cache_read=price_in * CACHE_READ_SHARE.get(model, 1.0))
+
+
+def _short(error: object) -> str:
+    return f"{type(error).__name__}: {error}"[:500] if isinstance(error, BaseException) else str(error)[:500]
+
+
 @dataclass
 class CallUsage:
     calls: int = 0
@@ -100,6 +201,24 @@ class CallUsage:
     latency_ms: int = 0
     cost_usd: float = 0.0
     models: list[str] = field(default_factory=list)
+
+    def add(self, record: CallRecord) -> None:
+        if record.status == "budget_blocked":
+            return
+        self.calls += 1
+        self.latency_ms += record.latency_ms
+        self.models.append(record.model)
+        if record.input_tokens is None:
+            self.unknown_token_calls += 1
+        else:
+            self.prompt_tokens += record.input_tokens
+            self.completion_tokens += record.output_tokens or 0
+        self.cost_usd += record.cost_usd
+
+
+def usage_of(error: BaseException) -> CallUsage:
+    """What a failed call_structured / call_files spent before it raised (D-273): the tokens are billed anyway."""
+    return getattr(error, "usage", None) or CallUsage()
 
 
 def cost_of(model: str, prompt_tokens: int, completion_tokens: int, cache_read: int = 0, cache_write: int = 0) -> float:
@@ -122,7 +241,27 @@ CLAUDE_FALLBACK_MODEL = "claude-opus-5-5"
 CLAUDE_TIMEOUT_SECONDS = 120          # a high-effort code call can pass Gemini's 60 s
 
 
+# OpenRouter per task (D-272, Muhammad 2026-12-05): Sonnet 5.5 where much reasoning is needed, GPT-6 Luna where a
+# small model is enough. (model, fallback model, reasoning effort). Overridable in .env: OPENROUTER_<TASK>_MODEL,
+# OPENROUTER_<TASK>_FALLBACK, OPENROUTER_<TASK>_EFFORT.
+OPENROUTER_TASKS = {
+    "clarification": ("openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "low"),   # short extraction (D-218)
+    "planning": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
+    "planning_fix": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
+    "frontend_custom": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "high"),
+    "frontend_fix": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
+}
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+OPENROUTER_TIMEOUT_SECONDS = 120
+
+
+def _openrouter_task(task: str) -> tuple[str, str, str]:
+    return OPENROUTER_TASKS.get(task, OPENROUTER_TASKS["planning"])
+
+
 def model_for(task: str) -> str:
+    if provider() == "openrouter":
+        return os.getenv(f"OPENROUTER_{task.upper()}_MODEL") or _openrouter_task(task)[0]
     if provider() == "claude":
         return os.getenv(f"CLAUDE_{task.upper()}_MODEL") or CLAUDE_TASKS.get(task, CLAUDE_TASKS["planning"])[0]
     own = os.getenv(_TASK_MODEL_ENV.get(task, ""), "")
@@ -130,16 +269,18 @@ def model_for(task: str) -> str:
 
 
 def effort_for(task: str) -> str:
-    """Claude only: how hard the model thinks (low | medium | high | xhigh | max)."""
+    """Claude and OpenRouter: how hard the model thinks (low | medium | high | xhigh | max)."""
+    if provider() == "openrouter":
+        return os.getenv(f"OPENROUTER_{task.upper()}_EFFORT") or _openrouter_task(task)[2]
     return os.getenv(f"CLAUDE_{task.upper()}_EFFORT") or CLAUDE_TASKS.get(task, CLAUDE_TASKS["planning"])[1]
 
 
 def provider() -> str:
-    """'vertex', 'studio' or 'claude' (D-258). LLM_PROVIDER decides; if it is not set, Vertex AI is used whenever
+    """'openrouter', 'vertex', 'studio' or 'claude' (D-258, D-272). LLM_PROVIDER decides; if it is not set, Vertex AI is used whenever
     VERTEX_API_KEY exists. Primary and fallback model always use the same provider, so all spending
     lands on one bill (D-184)."""
     chosen = os.getenv("LLM_PROVIDER", "").strip().lower()
-    if chosen in ("vertex", "studio", "claude"):
+    if chosen in ("openrouter", "vertex", "studio", "claude"):
         return chosen
     return "vertex" if os.getenv("VERTEX_API_KEY") else "studio"
 
@@ -152,10 +293,13 @@ _SDK_KEY_VARIABLES = ("GOOGLE_API_KEY", "GEMINI_API_KEY")
 _CLIENT_LOCK = threading.Lock()
 
 
-_KEY_VARIABLE = {"vertex": "VERTEX_API_KEY", "studio": "STUDIO_API_KEY", "claude": "CLAUDE_API_KEY"}
+_KEY_VARIABLE = {"vertex": "VERTEX_API_KEY", "studio": "STUDIO_API_KEY", "claude": "CLAUDE_API_KEY",
+                 "openrouter": "OPENROUTER_API_KEY"}
 
 
 def api_key() -> str:
+    if provider() == "openrouter":       # either spelling works in .env
+        return os.getenv("OPENROUTER_API_KEY") or os.getenv("OPEN_ROUTER_API_KEY", "")
     return os.getenv(_KEY_VARIABLE[provider()], "")
 
 
@@ -168,7 +312,9 @@ def _check_vertex_environment() -> None:
         )
 
 
-def _fallback_model() -> str | None:
+def _fallback_model(task: str) -> str | None:
+    if provider() == "openrouter":       # each task has its own: Luna falls back to Sonnet, Sonnet to Opus
+        return os.getenv(f"OPENROUTER_{task.upper()}_FALLBACK") or _openrouter_task(task)[1]
     if provider() == "claude":
         return os.getenv("CLAUDE_FALLBACK_MODEL") or CLAUDE_FALLBACK_MODEL
     return os.getenv("FALLBACK_MODEL") or None
@@ -187,13 +333,32 @@ def _is_transient(error: Exception) -> bool:
     return any(s in text for s in ("UNAVAILABLE", "RESOURCE_EXHAUSTED", "DEADLINE_EXCEEDED", " 503", " 429"))
 
 
-def _llm(model: str):
+def _llm(model: str, task: str = "planning"):
+    if provider() == "openrouter":
+        return _openrouter_client(model, task)
     # Vertex AI with an API key bound to the project ("express mode"): the key carries the project,
     # and project/location would require a service-account login instead of a key.
     with _CLIENT_LOCK:   # the Google SDK sets GOOGLE_API_KEY for a moment while it builds a Vertex client
         if provider() == "vertex":
             _check_vertex_environment()
         return _google_client(model)
+
+
+def _openrouter_client(model: str, task: str):
+    """OpenRouter speaks the OpenAI API, so the OpenAI LangChain client is used with OpenRouter's address (D-218,
+    D-272). No temperature: OpenRouter lists none for these models (Claude 5 refuses it, D-258)."""
+    from langchain_openai import ChatOpenAI   # imported here: only needed when OpenRouter is the provider
+
+    return ChatOpenAI(
+        model=model,
+        api_key=api_key(),
+        base_url=OPENROUTER_URL,
+        max_tokens=MAX_OUTPUT_TOKENS,
+        max_retries=0,          # retries are handled here
+        timeout=OPENROUTER_TIMEOUT_SECONDS,
+        extra_body={"reasoning": {"effort": effort_for(task)}},
+        http_socket_options=(),  # keep the system proxy settings (langchain-openai drops them otherwise)
+    )
 
 
 def _google_client(model: str):
@@ -211,31 +376,80 @@ def _google_client(model: str):
     )
 
 
-def _invoke_once(model: str, schema: type[T] | None, messages: list, usage: CallUsage, task: str = "planning") -> dict:
-    """One call. With a schema: structured output; without (file-output mode): the reply as plain text in "raw"."""
-    if provider() == "claude":
-        return _claude_once(model, schema, messages, usage, task)
+def _invoke_once(model: str, schema: type[T] | None, messages: list, usage: CallUsage, task: str = "planning",
+                 attempt: int = 1, is_fallback: bool = False) -> dict:
+    """One attempt. With a schema: structured output; without (file-output mode): the reply as plain text in "parsed".
+    Whatever happens, the attempt is added to `usage` and handed to the run's recorder."""
+    record = _new_record(model, task, attempt, is_fallback)
     started = time.perf_counter()
     try:
-        llm = _llm(model)
-        if schema:
-            result = llm.with_structured_output(schema, include_raw=True).invoke(messages)
-        else:
-            raw = llm.invoke(messages)
-            result = {"raw": raw, "parsed": raw.text}
+        once = _claude_once if provider() == "claude" else _langchain_once
+        result = once(model, schema, messages, task, record)
+        if schema is not None and result.get("parsed") is None:
+            record.status, record.error = "invalid_output", _short(result.get("parsing_error") or "no output")
+        elif schema is None:
+            try:
+                parse_files(result.get("parsed") or "")
+            except ValueError as error:
+                record.status, record.error = "invalid_output", _short(error)
+        return result
+    except Exception as error:
+        record.status = "refused" if isinstance(error, ModelRefusedError) else "error"
+        record.error = _short(error)
+        raise
     finally:
-        usage.calls += 1
-        usage.latency_ms += int((time.perf_counter() - started) * 1000)
-        usage.models.append(model)
-    meta = getattr(result.get("raw"), "usage_metadata", None) or {}
-    if meta:
-        tokens_in, tokens_out = int(meta.get("input_tokens") or 0), int(meta.get("output_tokens") or 0)
-        usage.prompt_tokens += tokens_in
-        usage.completion_tokens += tokens_out
-        usage.cost_usd += cost_of(model, tokens_in, tokens_out)
+        record.latency_ms = int((time.perf_counter() - started) * 1000)
+        record.finished_at = datetime.now(timezone.utc)
+        usage.add(record)
+        _emit(record)
+
+
+def _langchain_once(model: str, schema: type[T] | None, messages: list, task: str, record: CallRecord) -> dict:
+    """Gemini (Vertex, AI Studio) and OpenRouter, through LangChain."""
+    llm = _llm(model, task)
+    if schema and provider() == "openrouter" and model.startswith("anthropic/"):
+        # Claude refuses a forced tool choice and rejects a big strict schema ("compiled grammar is too large": the
+        # planning designs). So: JSON mode with the schema in the prompt, checked by Pydantic; a wrong answer gets
+        # the usual corrective retry in `_structured` (D-275).
+        rule = "Reply with ONE JSON object that validates against this JSON Schema, and nothing else: " + json.dumps(schema.model_json_schema())
+        first = messages[0]
+        has_system = isinstance(first, SystemMessage)
+        head = [SystemMessage(content=(first.content + " " + rule) if has_system else rule)]
+        rest = messages[1:] if has_system else messages
+        result = llm.with_structured_output(schema, include_raw=True, method="json_mode").invoke(head + rest)
+    elif schema:
+        result = llm.with_structured_output(schema, include_raw=True).invoke(messages)
     else:
-        usage.unknown_token_calls += 1
+        raw = llm.invoke(messages)
+        result = {"raw": raw, "parsed": raw.text}
+    raw = result.get("raw")
+    meta = getattr(raw, "usage_metadata", None) or {}
+    response = getattr(raw, "response_metadata", None) or {}
+    record.model_used = response.get("model_name")
+    record.provider_call_id = response.get("id")
+    if meta:
+        details = meta.get("input_token_details") or {}
+        record.input_tokens, record.output_tokens = int(meta.get("input_tokens") or 0), int(meta.get("output_tokens") or 0)
+        record.cached_tokens = int(details.get("cache_read") or 0)
+        record.cache_write_tokens = int(details.get("cache_creation") or 0)
+        record.reasoning_tokens = int((meta.get("output_token_details") or {}).get("reasoning") or 0)
+        record.cost_usd, record.cost_source = reply_cost(model, meta, response)
     return result
+
+
+def reply_cost(model: str, meta: dict, response_metadata: dict) -> tuple[float, str]:
+    """(cost, source). OpenRouter: the real charge it reports with the reply (`usage.cost`), source "provider".
+    Otherwise, and if that is missing, an estimate from PRICES; OpenAI-style input counts include the cached tokens,
+    so those are priced apart."""
+    if provider() == "openrouter":
+        charged = (response_metadata.get("token_usage") or {}).get("cost")
+        if isinstance(charged, (int, float)) and not isinstance(charged, bool):
+            return float(charged), "provider"
+        details = meta.get("input_token_details") or {}
+        read, write = int(details.get("cache_read") or 0), int(details.get("cache_creation") or 0)
+        uncached = max(int(meta.get("input_tokens") or 0) - read - write, 0)
+        return cost_of(model, uncached, int(meta.get("output_tokens") or 0), read, write), "estimate"
+    return cost_of(model, int(meta.get("input_tokens") or 0), int(meta.get("output_tokens") or 0)), "estimate"
 
 
 # ---------------------------------------------------------------- Claude (D-258)
@@ -311,39 +525,34 @@ def _claude_request(model: str, messages: list, task: str) -> dict:
     return request
 
 
-def _count_claude(model: str, reply, usage: CallUsage) -> None:
+def _count_claude(model: str, reply, record: CallRecord) -> None:
     u = reply.usage
     read, write = u.cache_read_input_tokens or 0, u.cache_creation_input_tokens or 0
-    usage.prompt_tokens += u.input_tokens + read + write
-    usage.completion_tokens += u.output_tokens                 # thinking included: it is billed as output
-    usage.cost_usd += cost_of(model, u.input_tokens, u.output_tokens, read, write)
+    record.input_tokens, record.output_tokens = u.input_tokens + read + write, u.output_tokens  # thinking is output
+    record.cached_tokens, record.cache_write_tokens = read, write
+    record.cost_usd = cost_of(model, u.input_tokens, u.output_tokens, read, write)
+    record.model_used, record.provider_call_id = getattr(reply, "model", None), getattr(reply, "id", None)
 
 
-def _claude_once(model: str, schema: type[T] | None, messages: list, usage: CallUsage, task: str) -> dict:
+def _claude_once(model: str, schema: type[T] | None, messages: list, task: str, record: CallRecord) -> dict:
     import anthropic
     request = _claude_request(model, messages, task)
-    started = time.perf_counter()
-    try:
-        if schema is None:
-            reply = _claude().messages.create(**request)
-        elif fits_strict(schema):
-            try:
-                reply = _claude().messages.parse(**request, output_format=schema)
-            except anthropic.BadRequestError as error:
-                if "complex" not in str(error).lower():
-                    raise
-                _too_complex.add(schema.__name__)              # e.g. the grammar is too large: use the checked way
-                return _claude_once(model, schema, messages, usage, task)
-        else:
-            request["system"] += f"\n\nAnswer only by calling the {ANSWER_TOOL} tool, with the whole answer."
-            reply = _claude().messages.create(**request, tool_choice={"type": "auto"}, tools=[{
-                "name": ANSWER_TOOL, "description": "Your whole answer, in the required structure.",
-                "input_schema": schema.model_json_schema()}])
-    finally:
-        usage.calls += 1
-        usage.latency_ms += int((time.perf_counter() - started) * 1000)
-        usage.models.append(model)
-    _count_claude(model, reply, usage)
+    if schema is None:
+        reply = _claude().messages.create(**request)
+    elif fits_strict(schema):
+        try:
+            reply = _claude().messages.parse(**request, output_format=schema)
+        except anthropic.BadRequestError as error:
+            if "complex" not in str(error).lower():
+                raise
+            _too_complex.add(schema.__name__)              # e.g. the grammar is too large: use the checked way
+            return _claude_once(model, schema, messages, task, record)
+    else:
+        request["system"] += f"\n\nAnswer only by calling the {ANSWER_TOOL} tool, with the whole answer."
+        reply = _claude().messages.create(**request, tool_choice={"type": "auto"}, tools=[{
+            "name": ANSWER_TOOL, "description": "Your whole answer, in the required structure.",
+            "input_schema": schema.model_json_schema()}])
+    _count_claude(model, reply, record)
     if reply.stop_reason == "refusal":
         category = getattr(getattr(reply, "stop_details", None), "category", None)
         raise ModelRefusedError(f"Claude declined the request ({category or 'no category'})")
@@ -373,16 +582,16 @@ def _invoke_with_retries(schema: type[T] | None, messages: list, task: str, usag
         if attempt:
             time.sleep(_BACKOFF_SECONDS[attempt - 1])
         try:
-            return _invoke_once(primary, schema, messages, usage, task)
+            return _invoke_once(primary, schema, messages, usage, task, attempt + 1)
         except Exception as error:  # provider SDKs raise many types; classified by _is_transient
             last_error = error
             if not _is_transient(error):
                 break  # bad request, auth or unknown model: retrying the same model will not help
 
-    fallback = _fallback_model()
+    fallback = _fallback_model(task)
     if fallback and fallback != primary:
         try:
-            return _invoke_once(fallback, schema, messages, usage, task)
+            return _invoke_once(fallback, schema, messages, usage, task, 1, is_fallback=True)
         except Exception as error:
             last_error = error
 
@@ -397,8 +606,24 @@ def call_structured(task: str, schema: type[T], system: str, user: str,
     what the run may still spend, is used up).
     """
     if budget_usd is not None and budget_usd <= 0:
-        raise BudgetExceededError(SPENDING_LIMIT)
+        raise _budget_blocked(task)
     usage = CallUsage()
+    try:
+        return _structured(task, schema, system, user, usage)
+    except ModelCallError as error:
+        error.usage = usage             # spent before it failed: still billed, still counted (D-273)
+        raise
+
+
+def _budget_blocked(task: str) -> BudgetExceededError:
+    """The call was not sent: the run's budget is used up. Recorded too, so a run's records show why it stopped."""
+    record = _new_record(model_for(task), task)
+    record.status, record.error, record.finished_at = "budget_blocked", SPENDING_LIMIT, record.started_at
+    _emit(record)
+    return BudgetExceededError(SPENDING_LIMIT)
+
+
+def _structured(task: str, schema: type[T], system: str, user: str, usage: CallUsage) -> tuple[T, CallUsage]:
     messages = [SystemMessage(content=system), HumanMessage(content=user)]
     result = _invoke_with_retries(schema, messages, task, usage)
 
@@ -439,8 +664,16 @@ def call_files(task: str, system: str, user: str, budget_usd: float | None = Non
     """Ask for whole files as `<file path="...">` blocks (code is written more reliably as plain text than inside
     JSON; Bolt and Lovable use the same pattern). One corrective retry when no valid block comes back."""
     if budget_usd is not None and budget_usd <= 0:
-        raise BudgetExceededError(SPENDING_LIMIT)
+        raise _budget_blocked(task)
     usage = CallUsage()
+    try:
+        return _files(task, system, user, usage)
+    except ModelCallError as error:
+        error.usage = usage
+        raise
+
+
+def _files(task: str, system: str, user: str, usage: CallUsage) -> tuple[dict[str, str], CallUsage]:
     messages = [SystemMessage(content=f"{system}\n\n{FILE_FORMAT}"), HumanMessage(content=user)]
     text = _invoke_with_retries(None, messages, task, usage)["parsed"]
     try:
@@ -455,11 +688,11 @@ def call_files(task: str, system: str, user: str, budget_usd: float | None = Non
 
 
 RESERVE_PER_CALL_USD = 0.05          # PLACEHOLDER: held back for each call still running (a custom part on Pro ~ $0.04)
-CLAUDE_RESERVE_PER_CALL_USD = 0.15   # a custom part on Sonnet 5.5 at high effort, estimated ~$0.13 (D-258)
+CLAUDE_RESERVE_PER_CALL_USD = 0.15   # a custom part on Sonnet 5.5 at high effort, estimated ~$0.13 (D-258); OpenRouter too
 
 
 def reserve_per_call() -> float:
-    return CLAUDE_RESERVE_PER_CALL_USD if provider() == "claude" else RESERVE_PER_CALL_USD
+    return CLAUDE_RESERVE_PER_CALL_USD if provider() in ("claude", "openrouter") else RESERVE_PER_CALL_USD
 MAX_PARALLEL_CALLS = 3               # D-228
 
 
@@ -473,17 +706,20 @@ def call_files_parallel(jobs: list[tuple[str, str, str]], budget_usd: float,
     def one(job):
         with lock:
             if left[0] - reserve < 0:
-                return BudgetExceededError(SPENDING_LIMIT), CallUsage()
+                return _budget_blocked(job[0]), CallUsage()
             left[0] -= reserve
         usage = CallUsage()
         try:
             files, usage = call_files(*job)
             return files, usage
         except Exception as error:      # one part failing must not stop the others (fallback section, D-230)
+            usage = usage_of(error)
             return error, usage
         finally:
             with lock:
                 left[0] += reserve - usage.cost_usd
 
+    # each job runs in a copy of this (the caller's) context, so the run's recorder and step reach the pool's threads
+    contexts = [contextvars.copy_context() for _ in jobs]
     with ThreadPoolExecutor(max_workers=max_parallel) as pool:
-        return list(pool.map(one, jobs))
+        return list(pool.map(lambda context, job: context.run(one, job), contexts, jobs))

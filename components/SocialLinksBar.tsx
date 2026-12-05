@@ -124,31 +124,25 @@ const PLATFORMS: Record<string, PlatformConfig> = {
   },
 }
 
+/** The networks that were really given (a handle or link each), with name, address and icon. Nothing is invented. */
+export function socialItems(handles?: SocialHandlesMap) {
+  return Object.entries(handles || {})
+    .filter(([platform, val]) => Boolean(val && val.trim().length > 0 && PLATFORMS[platform]))
+    .map(([platform, val]) => {
+      const cfg = PLATFORMS[platform]
+      return { key: platform, name: cfg.name, url: cfg.buildUrl(val!.trim()), icon: cfg.icon }
+    })
+}
+
 export function SocialLinksBar({
   badgeText = "Connect With Us",
   title = "Follow Our Journey Online",
   subtitle = "Stay updated on news, announcements, and behind-the-scenes content across our official channels.",
-  handles = {
-    instagram: "yourbrand",
-    facebook: "yourbrand",
-    x: "yourbrand",
-    linkedin: "yourbrand",
-    youtube: "yourbrand",
-  },
+  handles = {},
   layout = "pills",
   className,
 }: SocialLinksBarProps) {
-  const activeItems = Object.entries(handles || {})
-    .filter(([platform, val]) => Boolean(val && val.trim().length > 0 && PLATFORMS[platform]))
-    .map(([platform, val]) => {
-      const cfg = PLATFORMS[platform]
-      return {
-        key: platform,
-        name: cfg.name,
-        url: cfg.buildUrl(val!.trim()),
-        icon: cfg.icon,
-      }
-    })
+  const activeItems = socialItems(handles)
 
   if (activeItems.length === 0) {
     return null

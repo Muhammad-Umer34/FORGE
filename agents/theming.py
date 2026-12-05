@@ -213,6 +213,23 @@ def font_class(stack: str) -> str:
     return "sans"
 
 
+# Google Fonts with every weight 400-700, which the built site asks for. A website's own font is used by name when it
+# is one of these (no network call); any other falls back to the closest pair below.
+GOOGLE_FONTS = (
+    "Inter", "Roboto", "Open Sans", "Montserrat", "Poppins", "Raleway", "Nunito", "Nunito Sans", "Work Sans", "DM Sans",
+    "Manrope", "Rubik", "Karla", "Mulish", "Outfit", "Sora", "Plus Jakarta Sans", "Source Sans 3", "Playfair Display",
+    "Lora", "Merriweather", "Cormorant Garamond", "Libre Baskerville", "Crimson Pro", "EB Garamond", "Fraunces", "Bitter",
+    "Spectral", "Cabin", "Josefin Sans", "Quicksand", "Barlow", "Oswald", "Archivo", "Figtree", "Urbanist", "Lexend",
+    "Space Grotesk", "Bricolage Grotesque", "Noto Sans", "Noto Serif", "Roboto Slab", "Public Sans", "Red Hat Display",
+)
+
+
+def google_font(stack: str) -> str | None:
+    """The Google font a CSS font-family list starts with ('"Playfair Display", serif'), or None."""
+    name = re.sub(r"[\s-]+(variable|vf|var)$", "", first_font(stack).lower()).strip()
+    return next((f for f in GOOGLE_FONTS if f.lower() == name), None)
+
+
 def closest_font_pair(heading_stack: str, body_stack: str) -> tuple[str, bool]:
     """
     Our font pair that best matches another site's fonts: the exact heading font if we have it,
@@ -276,6 +293,9 @@ class ThemeParams:
     font_pair_id: str
     radius: str
     hue_family: str | None = None     # None when the seed is the user's own colour
+    exact_primary: bool = False       # the seed IS the primary colour (shade changed only for contrast)
+    heading_font: str | None = None   # a Google font from the user's website, used instead of the pair's
+    body_font: str | None = None
 
 
 def _tokens(params: ThemeParams, dark: bool) -> dict[str, str]:
@@ -285,7 +305,14 @@ def _tokens(params: ThemeParams, dark: bool) -> dict[str, str]:
     success = TonalPalette.from_hue_and_chroma(SUCCESS_HUE, SUCCESS_CHROMA)
     tokens["success"] = _hex(success.tone(80 if dark else 40))
     tokens["success-foreground"] = _hex(success.tone(20 if dark else 100))
+    if params.exact_primary:                 # the user's colour itself; enforce_contrast moves it only if it must
+        tokens["primary"] = tokens["ring"] = params.seed_hex
     return tokens
+
+
+def _on_colour(background: str) -> str:
+    """White or near-black text, whichever reads better on the colour (always at least 4.5:1)."""
+    return max(("#ffffff", "#1a1a1a"), key=lambda c: contrast_ratio(c, background))
 
 
 @lru_cache(maxsize=512)
@@ -294,12 +321,16 @@ def build_theme(params: ThemeParams) -> dict:
     pair = next(p for p in load_presets()["font_pairs"] if p["id"] == params.font_pair_id)
     light, dark = _tokens(params, dark=False), _tokens(params, dark=True)
     fixes = enforce_contrast(light) + enforce_contrast(dark)
+    if params.exact_primary:                 # the shade is final now: pick its text and ring from it
+        for t in (light, dark):
+            t["primary-foreground"], t["ring"] = _on_colour(t["primary"]), t["primary"]
     ratios = [contrast_ratio(t[fg], t[bg]) for t in (light, dark) for fg, bg, target in CONTRAST_PAIRS if target == TEXT_CONTRAST]
-    key = json.dumps(asdict(params), sort_keys=True)
+    key = json.dumps({k: v for k, v in asdict(params).items()          # themes made before the extras keep their id
+                      if v or k not in ("exact_primary", "heading_font", "body_font")}, sort_keys=True)
     return {
         "theme_id": "t-" + hashlib.sha256(key.encode()).hexdigest()[:10],
         "params": asdict(params),
-        "fonts": {"heading": pair["heading"], "body": pair["body"]},
+        "fonts": {"heading": params.heading_font or pair["heading"], "body": params.body_font or pair["body"]},
         "radius": params.radius,
         "tokens": {"light": light, "dark": dark},
         "contrast": {"standard": "WCAG 2.2 AA", "min_text_ratio": round(min(ratios), 2), "fixes": fixes},
@@ -382,11 +413,14 @@ def _source_theme(feel: str, hue_order: list[str], brand: str | None, logo_colou
     preset = load_presets()["personalities"][personality]
     font = ref.get("font_pair_id") or _font_pairs(personality)[2 % len(_font_pairs(personality))]
     radius = ref.get("radius") or preset["radius"]
+    fonts = {"heading_font": ref.get("heading_font"), "body_font": ref.get("body_font")}
     if seed:
-        params = ThemeParams(personality, seed, "fidelity", preset["contrast_level"], font, radius)
+        params = ThemeParams(personality, seed, "fidelity", preset["contrast_level"], font, radius, exact_primary=True,
+                             **fonts)
     else:     # a site with no clear brand colour: its fonts and corners with a colour that suits the business
         base = _params(personality, hue_order[0], None, 0)
-        params = ThemeParams(personality, base.seed_hex, base.variant, base.contrast_level, font, radius, hue_order[0])
+        params = ThemeParams(personality, base.seed_hex, base.variant, base.contrast_level, font, radius, hue_order[0],
+                             **fonts)
     dark = bool(ref.get("is_dark") or shot.get("is_dark") or prefers_dark)
     host = ref.get("host")
     if logo and host:
@@ -400,6 +434,35 @@ def _source_theme(feel: str, hue_order: list[str], brand: str | None, logo_colou
     else:
         meta = ("brand", f"Your colour {brand}", "Built from the colour you gave")
     return params, meta, dark
+
+
+def _extracted(theme: dict, logo: str | None, brand: str | None, screenshot: dict | None, ref: dict) -> dict:
+    """What was taken from the user's own material, as plain data for the one main card (D-281)."""
+    used = [name for name, on in (("logo", logo), ("screenshot", screenshot and not logo and not ref), ("website", ref))
+            if on]
+    title = "From your " + (" + ".join(used) if used else "colour")
+    params, light = theme["params"], theme["tokens"]["light"]
+    colours = [{"label": "Main colour", "hex": params["seed_hex"]}] if params["exact_primary"] else []
+    if colours and light["primary"] != params["seed_hex"]:
+        colours.append({"label": "Shade used for text on white", "hex": light["primary"]})
+    if ref.get("host") and not params["exact_primary"]:
+        reason = "No clear brand colour was found on the site, so a colour that suits your business is used."
+    else:
+        reason = None
+    if ref.get("heading_font"):
+        font_reason = f"Your website's font ({ref['heading_font']})"
+    elif ref.get("host"):
+        font_reason = f"{ref.get('heading_font_source') or 'The site font'} isn't a free font we can use; this is the closest free match"
+    else:
+        font_reason = "Chosen to suit your business"
+    try:
+        rem = float(str(theme["radius"]).removesuffix("rem"))
+    except ValueError:
+        rem = 0.5
+    return {"title": title, "colours": colours, "colour_note": reason, "fonts": theme["fonts"],
+            "font_exact": bool(ref.get("heading_font")), "font_reason": font_reason,
+            "corners": "Square" if rem <= 0.25 else "Slightly rounded" if rem <= 0.75 else "Rounded",
+            "mode": "Dark" if theme["default_mode"] == "dark" else "Light"}
 
 
 def candidates(business_type: str | None, personality: str | None = None, hue_family: str | None = None,
@@ -462,7 +525,8 @@ def candidates(business_type: str | None, personality: str | None = None, hue_fa
         dark = source_dark if (source and index == 2) else prefers_dark
         theme.update(kind=kind, label=label, reason=reason, selected=(index == 2) if source else (kind == "match"),
                      default_mode="dark" if dark else "light")
-        if source and index == 2 and reference:
-            theme["notes"] = list(reference.get("notes") or [])
+        if source and index == 2:
+            theme["extracted"] = _extracted(theme, normalise_hex(logo_colour), brand, screenshot, reference or {})
+            theme["notes"] = list((reference or {}).get("notes") or [])
         result.append(theme)
     return result

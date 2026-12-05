@@ -1,7 +1,7 @@
 // D:\FYP\FORGE-1\frontend\src\components\clarification\ThemePicker.tsx
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ThemeCard } from "@/types/request";
 
 /** Load each theme's Google Fonts once, so the preview shows the real typefaces. */
@@ -29,10 +29,12 @@ interface ThemePickerProps {
 
 export function ThemePicker({ themes, selected, onSelect, disabled }: ThemePickerProps) {
   useGoogleFonts(themes.flatMap((t) => [t.fonts.heading, t.fonts.body]));
+  // Once a logo, screenshot or website is used, its theme is the one main card; the suggestions wait behind a button.
+  const source = themes.find((t) => t.extracted);
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  const locked = !!source && openFor !== source.id;
 
-  return (
-    <div role="radiogroup" aria-label="Look and feel" className="grid gap-3 sm:grid-cols-3">
-      {themes.map((theme) => {
+  const card = (theme: ThemeCard, dimmed: boolean) => {
         const on = theme.id === selected;
         const s = theme.swatch[theme.default_mode];
         // Theme values are data from the API, so they are passed as CSS variables, not hardcoded classes.
@@ -55,11 +57,11 @@ export function ThemePicker({ themes, selected, onSelect, disabled }: ThemePicke
             role="radio"
             aria-checked={on}
             aria-label={`${theme.label}. ${theme.reason}. Fonts: ${theme.fonts.heading} and ${theme.fonts.body}.`}
-            disabled={disabled}
+            disabled={disabled || dimmed}
             onClick={() => onSelect(theme.id)}
             className={`group rounded-xl border p-2 text-left transition-all duration-200 active:scale-[0.99] ${
               on ? "border-ember ring-2 ring-ember/30" : "border-line hover:border-ink-faint"
-            }`}
+            } ${dimmed ? "opacity-40 grayscale" : ""}`}
           >
             <span
               aria-hidden="true"
@@ -94,7 +96,46 @@ export function ThemePicker({ themes, selected, onSelect, disabled }: ThemePicke
             </span>
           </button>
         );
-      })}
+  };
+
+  if (!source) {
+    return (
+      <div role="radiogroup" aria-label="Look and feel" className="grid gap-3 sm:grid-cols-3">
+        {themes.map((theme) => card(theme, false))}
+      </div>
+    );
+  }
+  const x = source.extracted!;
+  const others = themes.filter((t) => t.id !== source.id);
+  return (
+    <div role="radiogroup" aria-label="Look and feel" className="space-y-3">
+      <div className="max-w-md">{card(source, false)}</div>
+      <div className="rounded-lg border border-line bg-surface px-4 py-3 text-[13px] text-ink-muted">
+        <p className="font-medium text-ink">{x.title}</p>
+        <ul className="mt-2 flex flex-wrap gap-3" aria-label="Colours taken">
+          {x.colours.map((c) => (
+            <li key={c.hex} className="flex items-center gap-1.5">
+              <span aria-hidden="true" className="h-5 w-5 rounded border border-line" style={{ background: c.hex }} />
+              {c.label}: <span className="font-mono text-ink">{c.hex}</span>
+            </li>
+          ))}
+        </ul>
+        {x.colour_note && <p className="mt-1">{x.colour_note}</p>}
+        <p className="mt-2">
+          Font: <span className="text-ink">{x.fonts.heading === x.fonts.body ? x.fonts.heading : `${x.fonts.heading} + ${x.fonts.body}`}</span>
+          {x.font_exact ? " (exact)" : ""}. {x.font_reason}.
+        </p>
+        <p className="mt-1">Corners: {x.corners}. Mode: {x.mode}.</p>
+      </div>
+      <div className={`grid gap-3 sm:grid-cols-2 ${locked ? "pointer-events-none" : ""}`} aria-label="Our suggestions">
+        {others.map((theme) => card(theme, locked))}
+      </div>
+      {locked && (
+        <button type="button" disabled={disabled} onClick={() => setOpenFor(source.id)}
+                className="text-[13px] font-medium text-ember-strong underline-offset-2 hover:underline disabled:opacity-40">
+          Use our suggestions instead
+        </button>
+      )}
     </div>
   );
 }

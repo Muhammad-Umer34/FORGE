@@ -16,14 +16,14 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from agents.backend_generator.site_lists import owner_fields
+from agents.backend_generator.site_lists import owner_fields, site_lists
 from agents.content_merge import filled, form_view, merge_business_facts_into_artifacts, validate
 from agents.state import BuildPlan, ContentField
 from backend.core.config import settings
 from backend.core.deps import get_verified_user_id
 from backend.db.session import get_session
-from backend.db.tables import BusinessDetails, Project, SiteAsset
-from backend.services import images
+from backend.db.tables import BusinessDetails, Project, SiteAsset, SiteStorage
+from backend.services import images, site_data
 from backend.services.storage import StorageError
 
 STORAGE_DOWN = "Pictures cannot be saved right now. Please try again in a minute."
@@ -76,6 +76,34 @@ async def _context(session, project_id, user_id):
     return built[0], None
 
 
+QUICK_ADD = ("name", "title", "price", "category", "description")     # asked even when optional; photos stay in Site data
+
+
+async def _kept_in_site_data(session: AsyncSession, project_id: uuid.UUID, plan: dict) -> dict:
+    """What the site keeps on the Site data page (D-268): the lists of things for sale, with how many items each
+    holds now and the columns a quick add asks for, and the names of everything the owner keeps there."""
+    p = BuildPlan.model_validate(plan)
+    tables = {e.name: e for e in p.data_entities}
+    counts: dict[str, int] = {}
+    stored = await session.scalar(select(SiteStorage).where(SiteStorage.project_id == project_id))
+    if stored:
+        try:
+            summary = await asyncio.to_thread(site_data.owner_summary, site_data.Storage(
+                str(project_id), stored.schema_name, stored.role_name, stored.contract))
+            counts = {t["name"]: t["rows"] for t in summary}
+        except Exception:                                  # the count is a nicety: the form must still open
+            counts = {}
+    lists = [{"table": name, "label": tables[name].label or name.replace("_", " ").capitalize(),
+              "rows": counts.get(name),
+              "columns": [{"name": f.name, "label": f.label or f.name.replace("_", " ").capitalize(), "type": f.type,
+                           "required": f.required, "options": f.options}
+                          for f in tables[name].fields if f.type not in ("image", "reference")
+                          and (f.required or f.name in QUICK_ADD)]}
+             for name in dict.fromkeys(site_lists(p).values())]
+    names = [e.label or e.name.replace("_", " ").capitalize() for e in p.data_entities if e.role != "submission"]
+    return {"site_lists": lists, "site_data_names": names}
+
+
 @router.get("")
 async def get_details(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_verified_user_id),
                       session: AsyncSession = Depends(get_session)):
@@ -86,7 +114,8 @@ async def get_details(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_ve
     done, total = filled(fields, values)
     return {"ok": True, "groups": form_view(fields, plan.get("sample_content") or {}),
             "values": {f.key: values[f.key] for f in fields if f.key in values},
-            "images": await _images(session, project_id), "required_filled": done, "required_total": total}
+            "images": await _images(session, project_id), "required_filled": done, "required_total": total,
+            **await _kept_in_site_data(session, project_id, plan)}
 
 
 @router.put("")

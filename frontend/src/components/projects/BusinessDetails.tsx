@@ -13,8 +13,9 @@ import { ApiError } from "@/services/client";
 import { listProjects } from "@/services/projects";
 import {
   applyDetails, ApplyResult, deleteImage, DetailField, DetailImage, DetailsForm, getDetails, imageBlob, ItemField,
-  saveDetails, uploadImage, Values, Widget,
+  saveDetails, SiteList, uploadImage, Values, Widget,
 } from "@/services/businessDetails";
+import { addRow } from "@/services/siteData";
 
 const INPUT: Partial<Record<Widget, string>> = {
   email: "email", phone: "tel", url: "url", number: "number", money: "text", date: "date", time: "time",
@@ -150,38 +151,78 @@ function Social({ networks, value, onChange }: { networks: string[]; value: unkn
   );
 }
 
+const DAY_SETS: { label: string; days: string[] }[] = [
+  { label: "Every day", days: DAYS },
+  { label: "Mon to Fri", days: DAYS.slice(0, 5) },
+  { label: "Sat and Sun", days: DAYS.slice(5) },
+];
+
+/** Opening hours (D-278): type the hours once, press a button to set them for a group of days, then change a single
+ *  day if it differs. A closing time earlier than the opening time means "after midnight" (5 pm to 2 am). */
 function Hours({ value, onChange }: { value: unknown; onChange: (v: unknown) => void }) {
   const rows = new Map((Array.isArray(value) ? (value as HourRow[]) : []).map((r) => [r.day, r]));
+  const [fill, setFill] = useState({ opens: "09:00", closes: "18:00" });
+  const emit = (next: Map<string, HourRow>) => onChange(DAYS.filter((d) => next.has(d)).map((d) => next.get(d)));
   const set = (day: string, change: Partial<HourRow> | null) => {
     const next = new Map(rows);
     if (change === null) next.delete(day);
     else next.set(day, { ...(next.get(day) ?? { day }), ...change });
-    onChange(DAYS.filter((d) => next.has(d)).map((d) => next.get(d)));
+    emit(next);
   };
+  const apply = (days: string[]) => {
+    const next = new Map(rows);
+    days.forEach((d) => next.set(d, { day: d, opens: fill.opens, closes: fill.closes }));
+    emit(next);
+  };
+  const late = (r?: HourRow) => !!r && !r.closed && !!r.opens && !!r.closes && r.closes < r.opens;
+  const fillLate = fill.closes < fill.opens;
   return (
-    <div className="space-y-2">
-      {DAYS.map((day) => {
-        const r = rows.get(day);
-        return (
-          <div key={day} className="flex flex-wrap items-center gap-3 text-[14px]">
-            <span className="w-24 text-ink">{day}</span>
-            <label className="flex items-center gap-1.5 text-[13px] text-ink-muted">
-              <input type="checkbox" className="accent-ember" checked={!!r?.closed}
-                     onChange={(e) => set(day, e.target.checked ? { closed: true, opens: undefined, closes: undefined } : null)} />
-              Closed
-            </label>
-            {!r?.closed && (
-              <>
-                <input type="time" aria-label={`${day} opens`} className={`${box} w-32`} value={r?.opens ?? ""}
-                       onChange={(e) => set(day, { opens: e.target.value, closed: undefined })} />
-                <span className="text-ink-faint">to</span>
-                <input type="time" aria-label={`${day} closes`} className={`${box} w-32`} value={r?.closes ?? ""}
-                       onChange={(e) => set(day, { closes: e.target.value, closed: undefined })} />
-              </>
-            )}
-          </div>
-        );
-      })}
+    <div className="space-y-4">
+      <div className="rounded-lg bg-surface px-4 py-3">
+        <p className="text-[13px] font-medium text-ink">Set the same hours for several days</p>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-[14px]">
+          <input type="time" aria-label="Opens" className={`${box} w-32`} value={fill.opens}
+                 onChange={(e) => setFill({ ...fill, opens: e.target.value })} />
+          <span className="text-ink-faint">to</span>
+          <input type="time" aria-label="Closes" className={`${box} w-32`} value={fill.closes}
+                 onChange={(e) => setFill({ ...fill, closes: e.target.value })} />
+        </div>
+        {fillLate && <p className="mt-1.5 text-[12px] text-ink-muted">Closes after midnight, on the next day.</p>}
+        <div className="mt-2 flex flex-wrap gap-2">
+          {DAY_SETS.map((d) => (
+            <button key={d.label} type="button" disabled={!fill.opens || !fill.closes || fill.opens === fill.closes}
+                    onClick={() => apply(d.days)}
+                    className="rounded-md border border-line px-3 py-1.5 text-[13px] text-ink transition-colors duration-200 hover:border-ink-faint hover:bg-paper disabled:opacity-40">
+              {d.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="space-y-2">
+        {DAYS.map((day) => {
+          const r = rows.get(day);
+          return (
+            <div key={day} className="flex flex-wrap items-center gap-3 text-[14px]">
+              <span className="w-24 text-ink">{day}</span>
+              <label className="flex items-center gap-1.5 text-[13px] text-ink-muted">
+                <input type="checkbox" className="accent-ember" checked={!!r?.closed}
+                       onChange={(e) => set(day, e.target.checked ? { closed: true, opens: undefined, closes: undefined } : null)} />
+                Closed
+              </label>
+              {!r?.closed && (
+                <>
+                  <input type="time" aria-label={`${day} opens`} className={`${box} w-32`} value={r?.opens ?? ""}
+                         onChange={(e) => set(day, { opens: e.target.value, closed: undefined })} />
+                  <span className="text-ink-faint">to</span>
+                  <input type="time" aria-label={`${day} closes`} className={`${box} w-32`} value={r?.closes ?? ""}
+                         onChange={(e) => set(day, { closes: e.target.value, closed: undefined })} />
+                  {late(r) && <span className="text-[12px] text-ink-muted">closes the next day</span>}
+                </>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -272,6 +313,76 @@ function ListField({ field, value, onChange, projectId, onError }: {
         {adding && <span role="status" className="text-[12px] text-ink-muted">{adding}</span>}
       </div>
     </div>
+  );
+}
+
+// "Your menu" (friend test): lists of things for sale live on the Site data page; this card says so, and adds one
+// item at a time through the same endpoint that page uses, so its checks apply. Photos stay on Site data.
+function SiteListCard({ projectId, list }: { projectId: string; list: SiteList }) {
+  const name = list.label.toLowerCase();
+  const [draft, setDraft] = useState<Record<string, string>>({});
+  const [count, setCount] = useState<number | null>(list.rows);
+  const [added, setAdded] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const first = list.columns.find((c) => c.name === "name" || c.name === "title")?.name ?? list.columns[0]?.name;
+
+  async function add(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const body: Record<string, unknown> = {};
+    for (const c of list.columns) if (draft[c.name]?.trim()) body[c.name] = draft[c.name].trim();
+    try {
+      await addRow(projectId, list.table, body);
+      setAdded((a) => [String(body[first ?? ""] ?? "New item"), ...a]);
+      setCount((n) => (n ?? 0) + 1);
+      setDraft({});
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "That did not work. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby={`list-${list.table}`} className="rounded-lg border border-line bg-surface px-5 py-5">
+      <h2 id={`list-${list.table}`} className="font-display text-[1.3rem] text-ink">Your {name}</h2>
+      <p className="mt-1 text-[14px] text-ink-muted">
+        {count === null ? `Your ${name} is kept on the Site data page.`
+          : `${count} ${count === 1 ? "item" : "items"} saved now. They are kept on the Site data page, where you can also change them and add photos.`}
+      </p>
+      <Link href={`/projects/${projectId}/data`}
+            className="mt-3 inline-block text-[14px] font-medium text-ember-strong underline-offset-2 hover:underline">
+        Open Site data
+      </Link>
+      <form onSubmit={add} className="mt-4 grid gap-3 sm:grid-cols-2">
+        {list.columns.map((c) => (
+          <label key={c.name} className={`block text-[13px] text-ink-muted ${c.type === "long_text" ? "sm:col-span-2" : ""}`}>
+            {c.label}{c.required ? " *" : ""}
+            {c.type === "choice" ? (
+              <select className={box} value={draft[c.name] ?? ""} onChange={(e) => setDraft({ ...draft, [c.name]: e.target.value })}>
+                <option value="">Choose…</option>
+                {c.options.map((o) => <option key={o}>{o}</option>)}
+              </select>
+            ) : (
+              <input className={box} type={["money", "number", "duration"].includes(c.type) ? "number" : "text"}
+                     step="any" min={["money", "number", "duration"].includes(c.type) ? 0 : undefined}
+                     value={draft[c.name] ?? ""} onChange={(e) => setDraft({ ...draft, [c.name]: e.target.value })} />
+            )}
+          </label>
+        ))}
+        <div className="sm:col-span-2">
+          <button type="submit" disabled={busy} className={quiet}>{busy ? "Adding…" : `Add to ${name}`}</button>
+        </div>
+      </form>
+      {error && <p role="alert" className="mt-3 rounded-lg bg-alert-soft px-4 py-2 text-[14px] text-alert">{error}</p>}
+      {added.length > 0 && (
+        <ul aria-label="Just added" className="mt-3 list-disc pl-5 text-[14px] text-ink-muted">
+          {added.map((n, i) => <li key={i}>{n}</li>)}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -383,6 +494,10 @@ export function BusinessDetails({ params }: { params: Promise<{ projectId: strin
               {form.required_filled} of {form.required_total} required details added
             </p>
 
+            <div className="mt-8 space-y-6">
+              {form.site_lists.map((l) => <SiteListCard key={l.table} projectId={projectId} list={l} />)}
+            </div>
+
             <form className="mt-8 space-y-10" onSubmit={(e) => { e.preventDefault(); onApply(); }}>
               {form.groups.map((g) => (
                 <section key={g.id} aria-labelledby={`group-${g.id}`}>
@@ -390,12 +505,14 @@ export function BusinessDetails({ params }: { params: Promise<{ projectId: strin
                   <div className="mt-4 space-y-6">{g.fields.map(field)}</div>
                 </section>
               ))}
-              <p className="rounded-lg bg-surface px-4 py-3 text-[14px] text-ink-muted">
-                Services, staff and opening times your site stores are managed on the{" "}
-                <Link href={`/projects/${projectId}/data`} className="font-medium text-ember-strong underline-offset-2 hover:underline">
-                  Site data
-                </Link>{" "}page.
-              </p>
+              {form.site_data_names.length > 0 && (
+                <p className="rounded-lg bg-surface px-4 py-3 text-[14px] text-ink-muted">
+                  Your {form.site_data_names.map((n) => n.toLowerCase()).join(", ")} are managed on the{" "}
+                  <Link href={`/projects/${projectId}/data`} className="font-medium text-ember-strong underline-offset-2 hover:underline">
+                    Site data
+                  </Link>{" "}page.
+                </p>
+              )}
 
               {message && !message.field && (
                 <p role={message.ok ? "status" : "alert"}

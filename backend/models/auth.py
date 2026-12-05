@@ -11,6 +11,7 @@ class RegisterBody(BaseModel):
     # NIST SP 800-63B: at least 8 characters, long passphrases allowed, no composition rules
     password: str = Field(min_length=8, max_length=128)
     display_name: str = Field(min_length=1, max_length=80)
+    invite_code: str = Field(default="", max_length=100)
 
     @field_validator("display_name")
     @classmethod

@@ -16,7 +16,7 @@ from typing import Callable
 from agents import build_worker
 from agents.frontend_generator.custom_writer import Part, accept, system_prompt
 from agents.frontend_generator.postprocess import postprocess
-from agents.gateway import BudgetExceededError, CallUsage, call_files
+from agents.gateway import BudgetExceededError, CallUsage, call_files, usage_of
 
 TASK = "frontend_fix"
 MAX_ROUNDS = 4                                    # D-230 (raised from 2 by the team, 2026-11-14)
@@ -109,6 +109,7 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
             drop(sid, "the spending limit was reached")
             return None
         except Exception as error:                     # a broken reply counts as a round that did not help
+            res.usage.append(usage_of(error))          # still billed (D-273)
             progress(f"The fix for {part.name} could not be used ({type(error).__name__})")
             return None
         res.usage.append(usage)

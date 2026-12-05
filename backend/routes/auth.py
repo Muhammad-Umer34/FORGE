@@ -4,6 +4,7 @@ Sign-in API (D-176 - D-178): register, login, refresh, logout, me; email verific
 reset (D-185, D-186). All rules live in backend/services/auth.py and email_flows.py; this file maps
 results to HTTP, sets or clears the refresh cookie, and queues emails to send after the answer.
 """
+import hmac
 import uuid
 from datetime import datetime, timezone
 
@@ -71,6 +72,8 @@ async def register(body: RegisterBody, request: Request, response: Response, bac
                           ("signup:all", settings.LIMIT_SIGNUPS_PER_DAY, limits.DAY))
     except limits.RateLimited as error:
         raise _limited(error, "Too many accounts were created from this network.")
+    if settings.INVITE_CODE and not hmac.compare_digest(body.invite_code.strip().encode(), settings.INVITE_CODE.encode()):
+        raise _problem(status.HTTP_403_FORBIDDEN, "invite_required", "That invite code is not right. Ask the person who shared FORGE with you.")
     try:
         result = await service.register(session, body.email, body.password, body.display_name,
                                         request.headers.get("user-agent"))
