@@ -28,8 +28,18 @@ class IntakeItem(BaseModel):
         default=None, description="Only when a second FEATURE LIST id is equally likely. Otherwise null.")
     candidate_capability_id: Optional[str] = Field(
         default=None, description="The matching id from the UNSUPPORTED LIST, or null.")
+    covered_by: Optional[str] = Field(
+        default=None, description="Only when one of the EXISTING FIELDS already does what this item asks (such as "
+                                  "hiding an item that is not available): that field's id. Otherwise null.")
     is_core: bool = Field(default=False, description="True only if this item is the main purpose of the whole site.")
     retracted: bool = Field(default=False, description="True if the user takes this item back later in the request.")
+
+
+class IntakeFact(BaseModel):
+    key: str = Field(description="One key from the FACT KEYS list.")
+    value: str = Field(description="The value: an allowed option for that key, a plain number, or short text.")
+    evidence: str = Field(description="The exact words copied from the request that show this fact.")
+    certain: bool = Field(default=True, description="False if the request only hints at it.")
 
 
 class IntakeOutput(BaseModel):
@@ -73,6 +83,10 @@ class IntakeOutput(BaseModel):
         default_factory=list,
         description="Only if the user names the places they deliver to or serve (e.g. \"DHA\", \"Gulberg\"): each "
                     "place in a few words. Otherwise empty.")
+    facts: list[IntakeFact] = Field(
+        default_factory=list,
+        description="Facts about the business the user stated, using only keys from the FACT KEYS list, each with "
+                    "the exact evidence words. Only what the request says. Otherwise empty.")
 
 
 class AnswerInterpretation(BaseModel):
@@ -83,6 +97,7 @@ class AnswerInterpretation(BaseModel):
     goal: Optional[str] = Field(default=None, description="For a purpose question: one short sentence, or null.")
     is_business: Optional[bool] = None
     new_items: list[IntakeItem] = Field(default_factory=list, description="Extra things the user asked for in this answer.")
+    facts: list[IntakeFact] = Field(default_factory=list, description="Facts about the business the answer states, as in the first reading.")
 
 
 class EditInterpretation(BaseModel):

@@ -161,6 +161,11 @@ def _data_model(plan: BuildPlan, brief: ClarifiedBrief, limits: Limits) -> list[
     statuses, size, and the owner's answers. Record types from before D-242 (no recipe) keep checks 8-12 only."""
     v2 = [e for e in plan.data_entities if e.pattern]
     out = [f"29: {p}" for p in plan.data_problems]                             # recipe choices code could not use
+    # 31. a request that an existing field covers has that field in the plan (Day 3)
+    for x in brief.covered:
+        field = x.field.partition(".")[2]
+        if not any(f.name == field for e in plan.data_entities if e.role == "catalogue" for f in e.fields):
+            out.append(f"31: '{x.asked}' is covered by '{x.field}', but the plan has no such field; use the recipe that has it")
     if not v2:
         return out
     out += data_patterns.problems_in(plan.data_entities)                       # 20-23, 26

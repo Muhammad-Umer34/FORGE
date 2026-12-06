@@ -183,6 +183,35 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
           </p>
         </Section>
 
+        {(screen.heard?.length ?? 0) > 0 && (
+          <Section title="What we heard from you">
+            <ul className="space-y-2">
+              {screen.heard?.map((line) => (
+                <li key={`${line.asked}-${line.status}`} className="rounded-lg bg-surface-sunk px-4 py-3">
+                  <p className="text-[15px] text-ink">
+                    <span className="font-medium">{line.status}: </span>
+                    &ldquo;{line.asked}&rdquo;
+                  </p>
+                  {line.detail && <p className="mt-1 text-[14px] text-ink-muted">{line.detail}</p>}
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+
+        {(screen.covered_notice?.length ?? 0) > 0 && (
+          <Section title="Already covered">
+            <ul className="space-y-3">
+              {screen.covered_notice?.map((item) => (
+                <li key={item.asked} className="rounded-lg bg-surface-sunk px-4 py-3">
+                  <p className="text-[15px] font-medium text-ink">&ldquo;{item.asked}&rdquo;</p>
+                  <p className="mt-1 text-[14px] text-ink-muted">{item.how}</p>
+                </li>
+              ))}
+            </ul>
+          </Section>
+        )}
+
         {screen.limits_notice.length > 0 && (
           <Section title="Not included">
             <ul className="space-y-3">
@@ -203,7 +232,7 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
         )}
 
         {screen.assumptions.length > 0 && (
-          <Section title="We assumed">
+          <Section title="Choices we made for you">
             <ul className="space-y-1.5 text-[14px] text-ink">
               {screen.assumptions.map((a) => (
                 <li key={a}>{a}</li>

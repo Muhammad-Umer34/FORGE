@@ -443,3 +443,78 @@ def test_just_show_information_stands_alone():
     assert validate_answer(q, both) == '"Just show information" cannot be chosen with other options'
     assert validate_answer(q, both.model_copy(update={"option_ids": ["none"]})) is None
     assert validate_answer(q, both.model_copy(update={"option_ids": ["booking", "contact-form"]})) is None
+
+
+# ---------------------------------------------------------------- the owner test set (quality plan, Day 5)
+import re as _re
+import sys as _sys
+from pathlib import Path as _Path
+
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[1] / "scripts"))
+import clarification_metrics as metrics  # noqa: E402
+from agents.clarification.schemas import IntakeFact  # noqa: E402
+
+OWNER_REQUESTS = metrics.load_requests()
+
+
+def recorded_intake(request: dict) -> IntakeOutput:
+    """The correct reading of one owner request, as the model should have returned it (scripts/owner_requests.json)."""
+    spec = request["intake"]
+    return IntakeOutput(
+        message_kind="website_request", detected_language=spec.get("language", "en"), romanized=spec.get("romanized", False),
+        purpose_known=True, is_business=True, business_type=spec["business_type"], goal=spec["goal"],
+        service_areas=spec.get("service_areas", []),
+        items=[IntakeItem(text=i["text"], kind="feature", evidence=i["evidence"], candidate_feature_id=i.get("feature"),
+                          alternative_feature_id=i.get("alternative"), candidate_capability_id=i.get("capability"),
+                          covered_by=i.get("covered_by")) for i in spec["items"]],
+        facts=[IntakeFact(key=f["key"], value=f["value"], evidence=f["evidence"]) for f in spec["facts"]],
+    )
+
+
+def generated_tests_for_every_feature(user: str) -> GeneratedTests:
+    ids = list(dict.fromkeys(_re.findall(r'"id": "([a-z0-9-]+)"', user)))
+    return GeneratedTests(tests=[
+        GeneratedTest(requirement_ref=i, kind=kind, ears="WHEN a visitor uses it THE SYSTEM SHALL work", given="g",
+                      when="w", then="t", check="element_present", description=f"{i} {kind}", expected_result="ok")
+        for i in ids for kind in ("happy_path", "negative")])
+
+
+def run_owner_request(graph, monkeypatch, request: dict):
+    monkeypatch.setattr(nodes, "call_structured", fake_model({
+        IntakeOutput: recorded_intake(request), GeneratedTests: generated_tests_for_every_feature, BriefReview: BriefReview()}))
+    result, config = start(graph, request["text"])
+    asked, screen = metrics.drive(graph, config, result)
+    return metrics.measure(request, asked, screen), asked, screen
+
+
+@pytest.mark.parametrize("request_id", [r["id"] for r in OWNER_REQUESTS])
+def test_each_owner_request_ends_as_expected(graph, monkeypatch, request_id):
+    request = next(r for r in OWNER_REQUESTS if r["id"] == request_id)
+    report, _, _ = run_owner_request(graph, monkeypatch, request)
+    assert report["reached_summary"], report
+    assert report["redundant"] == [], report                     # no question the owner's words already answer
+    assert report["missing_lines"] == [] and report["missing_features"] == [] and report["not_asked"] == [], report
+    assert report["missing_suggestions"] == [], report
+    assert report["internal_notes"] == [], report                # nothing meant for developers is shown
+
+
+def test_the_whole_set_scores_zero_redundant_questions_and_every_request_accounted_for(graph, monkeypatch):
+    reports = [run_owner_request(graph, monkeypatch, r)[0] for r in OWNER_REQUESTS]
+    assert len(reports) >= 12 and all(metrics.clean(r) for r in reports), [r for r in reports if not metrics.clean(r)]
+    wanted = sum(len(r["expect"]["lines"]) for r in OWNER_REQUESTS)
+    found = sum(int(r["accounted"].split("/")[0]) for r in reports)
+    assert found == wanted                                       # 100% of the requests accounted for
+    assert sum(len(r["redundant"]) for r in reports) == 0
+
+
+def test_an_unlisted_internal_note_is_caught_by_the_measure():
+    texts = ["Confirm how the component handles this.", "Fine words.", "see location-map", "turn off listings.visible"]
+    assert metrics.internal_notes(texts) == [texts[0], texts[2], texts[3]]
+
+
+def test_a_choice_is_shown_in_the_owners_chosen_words(graph, monkeypatch):
+    report, _, screen = run_owner_request(graph, monkeypatch, next(r for r in OWNER_REQUESTS if r["id"] == "R1"))
+    line = next(h for h in screen["heard"] if h["asked"] == "a form where customers add their reviews")
+    assert line["detail"].startswith("Customers send me a review through a form")
+    report, _, screen = run_owner_request(graph, monkeypatch, next(r for r in OWNER_REQUESTS if r["id"] == "R6"))
+    assert "How customers get their order" in [h["asked"] for h in screen["heard"]]       # an answer, not "Both"

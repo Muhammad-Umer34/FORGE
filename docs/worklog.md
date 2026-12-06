@@ -6,6 +6,48 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Clarification quality, Day 5: a test set that measures the owner's experience (D-292)
+- `scripts/owner_requests.json`: 12 owner messages (restaurant, cake shop, salon, dental clinic, maths tutor, caterer, a Roman Urdu bakery, gym, florist, photographer, a shop with same-kind lists, a clinic with team and FAQ). Each lists the recorded reading of the message, the lines "What we heard from you" must show with their mark, and the questions that must not be asked. Only R1 was in the plan; R2 (from the tests) and R3-R12 were written for this set.
+- `scripts/clarification_metrics.py` measures three numbers per request: redundant questions (want 0), requests accounted for (want all 53 expected lines), internal notes shown to the owner (want 0). `tests/test_clarification_flow.py` runs all 12 offline with recorded model answers: 12 requests, 53/53 lines, 0 redundant, 0 internal notes.
+- `scripts/run_clarification_eval.py` runs the same set with the real model. Run once on 2026-12-06 after the owner said so (OpenRouter as in .env; no Claude key is set): 12 requests, 50 s, redundant 1, accounted 48/53, internal notes 0, 7 of 12 clean. The live check accepts a line when its mark matches and half its words are present. The code does not record the cost for this graph ($0.000 shown).
+- The summary shows the owner's chosen words for a choice (the label of the picked option) and "How customers get their order" for an answered fulfilment fact.
+- The flaky plan-screen test is fixed in the test: the fake graph keeps every input and the test waits until the approval reached the run. 10 runs out of 10 passed.
+- Docs: H10 and H12 marked fixed, H18 root-fixed (the notice time is a fact the owner's words lock), KI-58, problem-journal 52.
+- Left: the live run; the review question always says "reviews", even when the wish was a forum or comments.
+
+## 2026-12-06 · Clarification quality, Day 4: an honest summary (D-291)
+- "What we heard from you": the confirmation screen lists one line per request and per shaping fact (branches, delivery radius, how orders reach customers, notice time), each marked Included, Your choice or Not possible, with what it became (`brief.heard`, `heard_lines`, `ConfirmationPanel.tsx`). The restaurant request gives 9 lines. A notice time the recipe cannot hold is said as Not possible, not lost.
+- Fewer generic questions: two features that show the same kind of list (same items, photos and prices) are not asked about; the first is used and noted under "Choices we made for you" (the old "We assumed" heading). When a choice is asked, the question quotes the owner's own words.
+- "We added X" is dropped when a request item or a stated fact is behind X.
+- Flaky `test_the_plan_screen_is_approved_or_changed_through_its_own_route`: not order-dependent. Alone it failed 1 run in 5: its fake graph records the last input per thread, and the first run's background task can finish after the approve call, so `inputs[rid]` is the first run's dict, not the resume command. A timing race in the test's fake. Not changed.
+- Checked: `tests/test_profile_day4.py` 8 passed; `npx tsc --noEmit` and eslint clean. Whole suite: 998 passed, 8 skipped, 2 failed: the plan-screen test above (race) and test_slots stated-defaults, which used the menu and product-grid pair that is now one kind; I changed it to team and faq and it passes. The 2 internet-only tests are left out.
+
+## 2026-12-06 · Clarification quality, Day 3: nothing silently dropped (D-290)
+- Branches: `LocationMap` takes `branches` (name, address, city, phone, hours): two or more give one card each with a directions link (no embedded map); one or none keeps the single address and map. The business details form asks for the list (optional). Two or more branches said for sure make the Location map a stated feature (`implied_by` on the feature in the catalogue); `multiple-branches-locator` is replaced by `nearest-branch-finder` (only "find the nearest branch" is unsupported).
+- A request an existing field already does: the model may set `covered_by` ("listings.visible"); code accepts it only if it is a yes/no field of a data recipe that serves a feature on the site. The request becomes "covered", is said in plain words on the summary ("Already covered"), and plan check 31 needs the field in the plan. Fixes the wrong "admin panel" match for hiding an unavailable item.
+- Review form: the "user-generated-content" wish is now one question with two plain choices (customers send me a review through a form and I choose which to show (recommended); only reviews I add myself). Both keep the testimonials; the first also keeps the contact form (reviews arrive as messages in Site data). Same default under "You decide" and when questions run out (with an assumption note).
+- Suggestions: `needs_fact` (social links need an Instagram or WhatsApp fact) and `implied_by`; a suggestion made from a fact says so in its reason.
+- Notes in owner words: reasons of 9 capabilities no longer name the library or ask to "confirm"; a test fails on component ids or developer notes in owner-facing text. The model sees up to 8 phrases per capability (was 4).
+- Checked: `tests/test_profile_day3.py` 18 passed; `npx tsc --noEmit` and eslint clean on the changed frontend files; frontend compile and typecheck tests 154 passed. Whole suite: 991 passed, 8 skipped, 1 failed (test_project_requests plan-screen route: its fake graph hands back a dict; it fails the same with my changes stashed, and it passed in the Day 2 run, so it depends on test order), the 2 internet-only tests left out.
+- Left: Testimonials reading approved reviews from a Site data table (a reviews recipe whose visible switch starts off, and a second kind of site list); reasons for suggestions made only from the business type still say "often useful for a <business>".
+
+## 2026-12-06 · Clarification quality, Day 2: the profile answers questions (D-289)
+- A fact the owner stated for sure now settles a recipe switch (`"fact"` on the switch in `data_patterns.json`: fulfilment, notice_hours, item_options, menu_categories). `profile.locked_choices` feeds `data_gap` (not asked again) and `draft_brief` (locked as the owner's answer; a real answer still wins).
+- A half-sure fact: the question is still asked, with the owner's words as the recommended option (`profile.switch_hint`).
+- Choosing an option adds an "answered" fact; a typed answer adds facts through `AnswerInterpretation.facts` (answer prompt v6.2), checked like intake facts (`profile.merge`: a later answer replaces an older single-value fact).
+- Delivery radius: in the brief text ("Delivers within 5 km of the business."), on the order form's address label, and as an assumption that says FORGE does not check distances. Not checked anywhere.
+- `check_brief` drops "We may not have covered" when every word is in the owner's words for a fact the plan uses (`profile.covered`).
+- Checked: `tests/test_profile_gate.py` 12 passed. Whole suite: 974 passed, 8 skipped (the 2 internet-only tests in test_integration_live.py left out, as they fail on a DNS lookup here).
+- Open: `to_data_choices` of the plan is `brief.data_choices` here (no function of that name); a notice time with no matching recipe option (3 days) is not locked (KI-56).
+
+## 2026-12-06 · Clarification quality, Day 1: the business profile (D-288)
+- Branch `clarification-requests-fixes` (from main d8f6e4a). Record only: nothing asks, plans or builds differently.
+- `BusinessFact` (key, value, owner_words, source, sure) and `profile` on ClarificationState, ClarifiedBrief and BuildPlan (default empty; old paused runs load). `msgpack_allowlist` picks the class up by itself.
+- Intake prompt v6.8 lists the fact keys (choice options read from the recipes); `IntakeOutput.facts`; new `agents/clarification/profile.py` keeps a fact only if its words are in the request and the value is allowed.
+- The brief and plan copy the profile; `brief_view_for_model` and the planner's brief view leave it out.
+- Checked: `tests/test_profile.py` 10 passed (restaurant R1, bakery case, made-up facts dropped); test_brief, test_slots, test_clarification_flow, test_persistence 54 passed, 5 skipped. Full suite: 962 passed, 8 skipped, 2 failed (both in test_integration_live.py, which needs the internet: DNS lookup fails here; they fail the same without my changes).
+- Open: the facts are not used yet (Day 2).
+
 ## 2026-12-05 · Customising a library component, Day 4 (D-287)
 - Plan screen: "Adjusted for you" fold listing each customised part and its change (`adjusted_parts` in the plan summary, `PlanReview.tsx`, type in `request.ts`; the frontend type check passes).
 - Business details form: a customised section's extra props are asked as optional fields (`content_schema.needs_of`); the compiler uses the owner's answer, else the plan's sample.

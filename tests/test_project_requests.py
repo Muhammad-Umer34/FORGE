@@ -36,6 +36,7 @@ class FakeGraph:
     def __init__(self):
         self.threads: dict[str, str] = {}   # thread id -> what the run produced
         self.inputs: dict[str, object] = {}
+        self.history: list[tuple[str, object]] = []   # every input, so a late first run cannot hide the approval
         self.calls: list[str] = []
         self.deleted: list[str] = []
         self.next_outcome = "question"
@@ -46,6 +47,7 @@ class FakeGraph:
         thread = config["configurable"]["thread_id"]
         self.calls.append(f"invoke:{thread}")
         self.inputs[thread] = graph_input
+        self.history.append((thread, graph_input))
         if self.during_run:
             await self.during_run()
         self.threads[thread] = self.next_outcome
@@ -260,7 +262,13 @@ def test_the_plan_screen_is_approved_or_changed_through_its_own_route():
                                  json={"question_id": "q1", "kind": "you_decide"})).status_code == 409
             assert (await h.start(uid, pid, "Another website")).status_code == 409   # one website per project
             response = await h.call("POST", uid, plan, json={"decision": "approve"})
-            assert response.status_code == 200 and h.graph.inputs[rid].resume == {"decision": "approve", "change_text": None, "edit": None}
+            assert response.status_code == 200
+            approval = {"decision": "approve", "change_text": None, "edit": None}
+            for _ in range(100):                 # the approval is passed on by the background run (D-233)
+                if any(t == rid and getattr(i, "resume", None) == approval for t, i in h.graph.history):
+                    break
+                await asyncio.sleep(0.05)
+            assert any(t == rid and getattr(i, "resume", None) == approval for t, i in h.graph.history)
             PLAN["changes_left"] = 0
             try:
                 for _ in range(100):                 # approval starts the build in the background (D-233)

@@ -8,7 +8,8 @@ import re
 
 from agents.catalogue import Catalogue
 from agents.clarification.schemas import VISITOR_ACTION_FEATURES, IntakeItem
-from agents.state import ClarificationState, FeatureMatch, Limits, ProposedExtra, RequestedItem
+from agents.planning import data_patterns
+from agents.state import Assumption, ClarificationState, FeatureMatch, Limits, ProposedExtra, RequestedItem
 
 _WORD = re.compile(r"[\w']+", re.UNICODE)
 
@@ -43,6 +44,7 @@ def items_from_model(c: ClarificationState, raw: list[IntakeItem], source_text: 
             candidate_feature_id=it.candidate_feature_id,
             alternative_feature_id=it.alternative_feature_id,
             candidate_capability_id=it.candidate_capability_id,
+            covered_by=it.covered_by,
             is_core=it.is_core,
             retracted=it.retracted,
         ))
@@ -104,6 +106,7 @@ def remove_item_matches(c: ClarificationState, item_id: str) -> None:
 
 def ground_items(c: ClarificationState, cat: Catalogue) -> None:
     """Resolve every 'unresolved' item. Already resolved or answered items are left alone."""
+    on_site = {i.candidate_feature_id for i in c.requested_items if not i.retracted} | {m.feature_id for m in c.matches}
     for item in c.requested_items:
         if item.resolution != "unresolved":
             continue
@@ -113,8 +116,17 @@ def ground_items(c: ClarificationState, cat: Catalogue) -> None:
 
         if item.retracted:
             item.resolution = "dropped_by_user"
+        elif item.covered_by and covered_field(item.covered_by, on_site, c.business_type):
+            item.resolution, item.resolved_to = "covered", item.covered_by      # Day 3: the site already does it
         elif capability:
             item.resolution, item.resolved_to = "unsupported", capability
+        elif feature_id and alternative and alternative != feature_id and same_kind(feature_id, alternative, cat):
+            item.resolution, item.resolved_to = "feature", feature_id      # Day 4: no question when both mean the same
+            add_match(c, cat, feature_id, "user_stated", item)
+            c.assumptions.append(Assumption(
+                text=f'"{item.text}": {cat.features[feature_id].name}',
+                reason=f"{cat.features[alternative].name} would show the same kind of section.",
+                default_applied=feature_id))
         elif feature_id and alternative and alternative != feature_id:
             item.resolution = "ambiguous"            # becomes a question of kind C
         elif feature_id:
@@ -136,6 +148,38 @@ def ground_items(c: ClarificationState, cat: Catalogue) -> None:
             item.resolution = "custom"                # needs generated code (tier 2)
             if "custom_item" not in c.risk_flags:
                 c.risk_flags.append("custom_item")
+    add_implied(c, cat)
+
+
+def same_kind(a: str, b: str, cat: Catalogue) -> bool:
+    """Two features an owner could not tell apart: the same list of things (items, photos and prices) on the site.
+    Forms never count: they send different data."""
+    fa, fb = cat.features[a], cat.features[b]
+    return (a not in VISITOR_ACTION_FEATURES and b not in VISITOR_ACTION_FEATURES
+            and len(fa.content_needs) >= 3 and set(fa.content_needs) == set(fb.content_needs))
+
+
+def covered_field(field: str, feature_ids: set, business_type: str | None) -> bool:
+    """True when "table.field" is a yes/no field of a data recipe that serves a feature on the site. The model only
+    proposes the field; this decides (Day 3)."""
+    known = data_patterns.switch_fields().get(field or "")
+    return bool(known) and any(known["recipe"] in data_patterns.recipes_for(f, business_type)
+                               for f in feature_ids if f)
+
+
+def fact_value(c: ClarificationState, key: str) -> str | None:
+    """What the owner said for sure about one thing (Day 3), or None."""
+    fact = next((f for f in c.profile if f.key == key and f.sure), None)
+    return fact.value if fact else None
+
+
+def add_implied(c: ClarificationState, cat: Catalogue) -> None:
+    """A feature that a fact already needs is part of the site, not a suggestion: two branches need the location map."""
+    for feature in cat.features.values():
+        for key, at_least in feature.implied_by:
+            value = fact_value(c, key)
+            if value and value.isdigit() and int(value) >= at_least:
+                add_match(c, cat, feature.feature_id, "user_stated")
 
 
 def custom_items(c: ClarificationState) -> list[RequestedItem]:
@@ -229,9 +273,12 @@ def propose_extras(c: ClarificationState, cat: Catalogue, limits: Limits) -> Non
     candidates = sorted(
         (f for f in cat.features.values()
          if f.inclusion == "suggest" and f.feature_id not in on_site and f.site_role != "global"
-         and fits(f.business_types)),
+         and fits(f.business_types)
+         and (not f.needs_fact or any(fact_value(c, k) for k in f.needs_fact))),     # nothing to show: not suggested
         key=lambda f: -fits(f.business_types),
     )
     for f in candidates[:limits.max_extras_shown]:
-        reason = f"Often useful for a {c.business_type}" if fits(f.business_types) == 2 else "Useful for most small businesses"
+        given = next((x for k in f.needs_fact for x in c.profile if x.key == k and x.sure), None)
+        reason = (f'You mentioned "{given.owner_words}", so we can link it' if given
+                  else f"Often useful for a {c.business_type}" if fits(f.business_types) == 2 else "Useful for most small businesses")
         c.proposed_extras.append(ProposedExtra(feature_id=f.feature_id, name=f.name, reason=reason))

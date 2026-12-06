@@ -29,6 +29,12 @@ Each entry:
 
 ---
 
+## 52. A test that passed four times out of five
+**Symptom** `test_the_plan_screen_is_approved_or_changed_through_its_own_route` failed about once in five runs, alone or in the suite.
+**Cause** Not the order of tests: the fake graph kept only the last input per thread, and the first run's background task could finish after the approval was sent, so the approval was overwritten.
+**Fix** The fake graph keeps every input and the test waits until the approval reached the run before it checks. Not skipped or loosened.
+**Checked** 10 runs in a row, all passed.
+
 ## 51. A customised component had its icons swapped
 **Symptom** In the live trials a patched banner, FAQ and footer showed a different icon (Sparkles) where the library had CheckCircle2, HelpCircle and others, and the writer was blamed (D-285 prompt line did not stop it).
 **Cause** Not the model: the code check that finds made-up icon names read only `declare const` names from lucide's type file, and real older names (CheckCircle2, HelpCircle) are exported only as aliases, so it called them unknown and replaced them. It hit custom parts the same way.

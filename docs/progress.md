@@ -20,7 +20,8 @@ are kept as files in `docs/eval-runs/`.
 | # | Date | Code | Models (clarification / planning) | Runs | Correct | Valid plans | Coverage | Fix rounds | Cost per run | Time per run | What changed the numbers |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | 2026-11-13 | a6b8e06 (Phase 1) | Gemini 3.8 Flash / 2.5 Pro | 1 | 1/1 | 1/1 | 100% | 0 | $0.030 | 42 s | First live run of the runner (booking-01 only), to measure cost |
-| 2 | 2026-11-13 | a6b8e06 | Gemini 3.8 Flash / 2.5 Pro | 72 | 1.4% | – | – | – | – | – | **Not valid**: 71 runs stopped at the first call by a gateway bug (parallel Vertex clients, issue 9 below) |
+| 2 | 2026-11-13 | a6b8e06 | Gemini 3.8 Flash / 2.5 Pro | 73 | 2026-12-06 | The summary hid what became of the owner's requests; two near-identical choices were asked; "We added WhatsApp chat" after the owner asked for it | Restaurant request complaint (H10, H12) | The summary listed features, not requests | "What we heard from you", same-kind choices skipped, evidence-based review (Day 4) | D-291 |
+| 72 | 1.4% | – | – | – | – | – | **Not valid**: 71 runs stopped at the first call by a gateway bug (parallel Vertex clients, issue 9 below) |
 | 3 | 2026-11-13 | 6e82e0a (baseline) | Gemini 3.8 Flash / 2.5 Pro | 72 | **93.1%** | 92.4% | 92.0% | 0 | $0.027 | 47 s | **Baseline.** All 5 failures: the hero relevance rule (vague-02 ×3, scope-03, personal-03) |
 | 4 | 2026-11-13 | 6e82e0a | OpenRouter: GPT-6 Luna / MiMo v2.6 Pro | 72 | 93.1% | 92.4% | 89.9% | 0.28 | $0.009 | 134 s | Provider comparison (D-218). Same correct rate, weaker plans (dropped sections, bad data links), 2.8× slower, 3× cheaper. Gemini kept |
 | 5 | 2026-11-13 | 0e8a97f (Phase 2) | Gemini 3.8 Flash / 2.5 Pro | 72 | **100%** | **100%** | **97.8%** | 0 | $0.030 | 51 s | The hero relevance fix (D-223) turned the 5 failed runs into plans; coverage rose because those runs now count. Cost up: search titles and descriptions on every page (D-221). Only miss: forms-03 plans a contact form where lead capture was expected (3 of 3 runs) |
@@ -78,6 +79,18 @@ and each branch's time.
 |---|---|---|---|---|---|---|---|---|---|---|
 | I1 | 2026-11-25 | D-252 - D-254 (uncommitted) | 12 | 10 | 10 / 10 | 386 / 386 | 10 / 10 | 10 / 10 | 0.8 s / 1.9 s | First integration run. A first salon try failed check I3: the planner's GET route on contact messages (no free times, private rows); code now drops it (issue 42). Not planned (planning, before any build): d-car-rental (checks 3 and 13: no booking section), d-jobs (check 6: a custom job list with no route); both planned in D3, so model variation (issue 43). The data branch runs entirely within the frontend's time |
 
+### Clarification scoreboard (Clarification Agent, D-292)
+
+The owner test set (`scripts/owner_requests.json`, 12 messages) measured by `scripts/clarification_metrics.py`: redundant
+questions (the owner's words already answered them), requests accounted for (expected lines of "What we heard from you"
+on the screen with the right mark), internal notes shown to the owner. Offline = recorded model answers (proves the code);
+live = the real model (proves the whole), run with `scripts/run_clarification_eval.py` only when the owner agrees to the cost.
+
+| # | Date | Kind | Requests | Redundant questions | Requests accounted for | Internal notes shown |
+|---|---|---|---|---|---|---|
+| C1 | 2026-12-06 | Offline | 12 | 0 | 53 / 53 (100%) | 0 |
+| C2 | 2026-12-06 | Live (OpenRouter, as set in .env) | 12 | 1 (R11, an item question the recorded reading did not need) | 48 / 53 (91%; lines worded and marked as the model chose, 5 differ) | 0 |
+
 ## 2. Issues met and how they were fixed
 
 Newest first. **Found by**: how the issue showed up. Each fix links to its decision. The step-by-step path behind
@@ -85,6 +98,10 @@ each row (every try, wrong turns, how it was checked) is in `problem-journal.md`
 
 | # | Date | Issue | Found by | Cause | Fix | Decision |
 |---|---|---|---|---|---|---|
+| 72 | 2026-12-06 | The restaurant request's two branches, review form and hide-an-item wish were dropped or marked "Not included" | Restaurant request complaint | No place for branches; a wish already done by a field matched the admin panel; reviews had no choice | Branches list, covered-by field, two-choice review question (Day 3) | D-290 |
+| 73 | 2026-12-06 | A plan-screen test failed once in five runs | Full suite | The fake graph kept only the last input, so a late first run hid the approval | The fake graph keeps every input; the test waits for the approval | D-292 |
+| 71 | 2026-12-06 | "How do customers get their order?" was asked although the request said delivery and takeaway; "delivery within 5 KM" was reported as not covered | Restaurant request complaint | Questions and the review ignored what the owner said | The profile settles switches and notes (Day 2) | D-289 |
+| 70 | 2026-12-06 | The owner's own words (notice time, radius, branches, dishes) were lost after intake | Restaurant request complaint | Intake kept only features, areas and theme hints | Business profile with evidence, record only (Day 1) | D-288 |
 | 69 | 2026-12-05 | A customised component (and custom parts) had library icons swapped for Sparkles | Day 3 live trials | The icon check treated real alias names (CheckCircle2, HelpCircle) as made up | The check also reads aliases from the package's export list | D-286 |
 | 68 | 2026-12-05 | Nothing asked for or wrote a patch for a customised component (Day 1 only applied one) | Muhammad | No planner field, no patch task, fix rounds asked for whole files | Day 2: planner `customise` field and checks, Sonnet `frontend_variant` task (patch blocks only), patch-style fix rounds, offline tests with recorded answers; live trials pending | D-285 |
 | 67 | 2026-12-05 | A small change to a library component (a size picker) was ignored or became a whole custom part | Muhammad | Components could only be chosen as they are, shown fresh (showcase) or written from nothing (custom part) | Day 1 of customisation: a per-site copy of the library file, a patch applier with exact-match and size guards, compiler keeps live rows and cart; model step is Day 2 | D-284 |

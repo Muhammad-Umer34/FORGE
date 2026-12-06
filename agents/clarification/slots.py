@@ -7,10 +7,10 @@ missing, what blocks the build, which question comes next, and applies option an
 from dataclasses import dataclass, field
 
 from agents.catalogue import Catalogue
-from agents.clarification import grounding
+from agents.clarification import grounding, profile
 from agents.clarification.schemas import NO_VISITOR_ACTION, VISITOR_ACTION_FEATURES, UserAnswer
 from agents.planning import data_patterns
-from agents.state import Assumption, ClarificationState, Limits, OutOfScopeInfo, Question, QuestionOption, Slot
+from agents.state import Assumption, BusinessFact, ClarificationState, Limits, OutOfScopeInfo, Question, QuestionOption, Slot
 
 
 # "You decide" for visitor actions picks the baseline's usual way of being contacted.
@@ -66,6 +66,10 @@ def open_gaps(c: ClarificationState, cat: Catalogue, limits: Limits) -> list[Gap
     for item in c.requested_items:
         if item.resolution == "ambiguous":
             gaps.append(Gap("C", f"item:{item.item_id}", f"what you meant by '{item.text}'", item.item_id))
+    for item in c.requested_items:                       # Day 3: a wish we meet halfway is a choice, not "not included"
+        cap = cat.capabilities.get(item.resolved_to or "")
+        if item.resolution == "unsupported" and cap and cap.ask and not item.retracted:
+            gaps.append(Gap("R", f"item:{item.item_id}", f"how to handle '{item.text}'", item.item_id))
     if len(grounding.custom_items(c)) > limits.max_custom_features:
         gaps.append(Gap("E", "custom_limit", "which special features to keep"))
     return gaps
@@ -100,9 +104,11 @@ def build_question(gap: Gap, c: ClarificationState, cat: Catalogue, limits: Limi
 
     if gap.kind == "F":
         switch = gap.extra["switch"]
+        hinted, _ = profile.switch_hint(c, switch)          # the owner's own words beat the fixed recommendation
         return Question(**common, text=switch["question"], allow_you_decide=True,
                         options=[QuestionOption(option_id=o["value"], label=o["label"],
-                                                recommended=bool(o.get("recommended"))) for o in switch["options"]])
+                                                recommended=(o["value"] == hinted) if hinted else bool(o.get("recommended")))
+                                 for o in switch["options"]])
 
     if gap.kind == "G":
         return Question(**common, text="What kind of business is it? For example: bakery, hair salon, event decorators.",
@@ -124,9 +130,16 @@ def build_question(gap: Gap, c: ClarificationState, cat: Catalogue, limits: Limi
     item = next((i for i in c.requested_items if i.item_id == gap.item_id), None)
     if gap.kind == "C" and item:
         ids = [item.candidate_feature_id, item.alternative_feature_id]
-        return Question(**common, text=f'Which of these did you mean by "{item.text}"?',
+        said = " ".join((item.evidence or item.text).split())          # the owner's own words, not the model's summary
+        return Question(**common, text=f'You wrote "{said}". Which of these did you mean?',
                         options=[QuestionOption(option_id=f, label=cat.features[f].name) for f in ids],
                         allow_you_decide=True, allow_other_text=other)
+
+    if gap.kind == "R" and item:
+        ask = cat.capabilities[item.resolved_to].ask
+        return Question(**common, text=ask["text"], allow_you_decide=True,
+                        options=[QuestionOption(option_id=o["id"], label=o["label"], recommended=bool(o.get("recommended")))
+                                 for o in ask["options"]])
 
     if gap.kind == "D" and item:
         cap = cat.capabilities.get(item.resolved_to or "")
@@ -148,6 +161,7 @@ def data_gap(c: ClarificationState, limits: Limits) -> Gap | None:
     if sum(1 for q in c.questions if q.kind == "F") >= limits.max_data_questions:
         return None
     asked = {q.slot for q in c.questions}
+    settled, _ = profile.locked_choices(c)                   # what the owner already said is not asked again
     for fid in dict.fromkeys(m.feature_id for m in c.matches):
         recipes = data_patterns.recipes_for(fid, c.business_type)
         if not recipes:
@@ -155,7 +169,7 @@ def data_gap(c: ClarificationState, limits: Limits) -> Gap | None:
         recipe = data_patterns.load()[recipes[0]]
         for s in sorted((s for s in recipe["switches"] if s.get("ask")), key=lambda s: s.get("priority", 9)):
             key = f"data:{recipe['id']}.{s['id']}"
-            if key not in asked and f"{recipe['id']}.{s['id']}" not in c.data_choices:
+            if key not in asked and f"{recipe['id']}.{s['id']}" not in {**settled, **c.data_choices}:
                 return Gap("F", key, s["question"], extra={"recipe": recipe["id"], "switch": s})
     return None
 
@@ -240,11 +254,25 @@ def apply_option_answer(c: ClarificationState, q: Question, option_ids: list[str
                 alternatives=[cap.alternative_text] if cap and cap.alternative_text else [],
             )
 
+    elif q.kind == "R":                                  # the owner chose how the wish is met: its features join the site
+        item = next(i for i in c.requested_items if f"item:{i.item_id}" == q.slot)
+        option = next(o for o in cat.capabilities[item.resolved_to].ask["options"] if o["id"] == option_ids[0])
+        for fid in option["add"]:
+            grounding.add_match(c, cat, fid, source, item)
+        item.resolution, item.resolved_to = "feature", option["add"][0]
+        item.alternative_accepted = True
+
     elif q.kind == "G":                                  # the only option: not a business (typed answers: nodes)
         c.is_business = False
 
     elif q.kind == "F":                                  # "<recipe>.<switch>" -> the owner's answer, locked (D-244)
         c.data_choices[q.slot.removeprefix("data:")] = option_ids[0]
+        recipe_id, _, switch_id = q.slot.removeprefix("data:").partition(".")
+        switch = next((x for x in data_patterns.load().get(recipe_id, {}).get("switches", []) if x["id"] == switch_id), {})
+        label = next((o.label for o in q.options if o.option_id == option_ids[0]), "")
+        if switch.get("fact") and label:                     # the owner's answer joins the profile
+            profile.merge(c, [BusinessFact(key=switch["fact"], value=option_ids[0], owner_words=label[:80],
+                                           source="answered", sure=True)])
 
     elif q.slot == "custom_limit":
         for item in grounding.custom_items(c):
@@ -264,6 +292,8 @@ def _default_choice(gap: Gap, q: Question, c: ClarificationState, cat: Catalogue
         return [item.candidate_feature_id]
     if gap.kind == "D":
         return ["yes"]                                   # build the rest of the site without it
+    if gap.kind == "R":
+        return [next(o.option_id for o in q.options if o.recommended)]
     return [o.option_id for o in q.options][:q.max_selections or len(q.options)]   # custom_limit: keep the first
 
 
@@ -297,6 +327,13 @@ def apply_defaults(c: ClarificationState, cat: Catalogue, limits: Limits) -> lis
 def apply_you_decide(c: ClarificationState, q: Question, cat: Catalogue) -> None:
     """'You decide': pick the default and log it as an Assumption the user will see (source user_delegated)."""
     if q.kind == "F":                                    # nothing stored: the planner chooses (D-244)
+        return
+    if q.kind == "R":
+        choice = next(o.option_id for o in q.options if o.recommended)
+        apply_option_answer(c, q, [choice], cat, delegated=True)
+        c.assumptions.append(Assumption(
+            text=f"{next(o.label for o in q.options if o.option_id == choice)} (chosen for you)",
+            reason=f'You chose "You decide" for: {q.text}', default_applied=choice))
         return
     if q.kind == "B":
         choice = _DEFAULT_VISITOR_ACTION.get(grounding.choose_baseline(c, cat) or "", "contact-form")

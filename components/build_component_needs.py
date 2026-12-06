@@ -104,6 +104,7 @@ OVERRIDES: dict[tuple[str, str], dict] = {
     ("image-gallery", "items"): {"content_keys": ["photos"]},
     ("pricing-table", "plans"): {"content_keys": ["prices"]},
     ("testimonials", "items"): {"content_keys": ["photos"]},
+    ("location-map", "branches"): OPTIONAL,                      # two or more: one card each; else the single address
     ("team-grid", "members"): {"content_keys": ["photos"]},
     ("logo-cloud", "logos"): {"content_keys": ["logo"]},
     ("order-request-form", "items"): {"content_keys": ["items"]},

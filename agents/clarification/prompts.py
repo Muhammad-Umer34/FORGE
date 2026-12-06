@@ -9,8 +9,8 @@ import json
 import re
 
 PROMPT_VERSIONS = {
-    "intake": "v6.7",
-    "answer": "v6.1",
+    "intake": "v6.9",
+    "answer": "v6.2",
     "edit": "v6.1",
     "review": "v6.2",
     "tests": "v6.1",
@@ -65,6 +65,11 @@ Rules:
 - retracted is true when the user later takes the item back ("actually no payments").
 - Layout parts such as a top menu, header or footer are always included; do not list them unless the user asked.
 - Business details (phone number, prices, opening times, photos) are content: kind "content".
+- covered_by: set it only when the item asks for what one of the EXISTING FIELDS already does (the owner switches it
+  in Site data); then leave candidate_capability_id null. Otherwise null.
+- facts: besides items, list each fact the user states about the business, with a key from the FACT KEYS list, the
+  value, and the exact words that show it. "Takeaway" or "collect" means pick up: fulfilment pickup; delivery and
+  takeaway together is both. Only what the request says: never guess a number or a name. Otherwise leave facts empty.
 - The website itself and the business itself are not items ("a website for my shop" has no items).
 - A link to another website the user wants to look like ("like www.example.com") is not an item.
 - personality, hue_family and brand_colour describe the look ONLY when the user said something about it;
@@ -90,10 +95,14 @@ Rules:
   them out."""
 
 
-def intake_user(request_text: str, feature_list: str, unsupported_list: str) -> str:
+def intake_user(request_text: str, feature_list: str, unsupported_list: str, fact_keys: str = "",
+                existing_fields: str = "") -> str:
+    keys = f"FACT KEYS (key: allowed value):\n{fact_keys}\n\n" if fact_keys else ""
+    keys += f"EXISTING FIELDS (id: what it does):\n{existing_fields}\n\n" if existing_fields else ""
     return (
         f"FEATURE LIST (id: name, example phrases):\n{feature_list}\n\n"
         f"UNSUPPORTED LIST (id: example phrases):\n{unsupported_list}\n\n"
+        f"{keys}"
         f"<user_text>\n{request_text}\n</user_text>"
     )
 
@@ -102,15 +111,19 @@ ANSWER_SYSTEM = f"""You interpret one free-text answer that a FORGE user typed f
 Map the answer to the listed option ids when it means one or more of them. If it is a purpose
 question or a kind-of-business question, also give business_type (and goal) in your own short words. Put anything new the user asks
 for into new_items (use FEATURE LIST ids for candidate_feature_id, or null).
+Facts the answer states about the business (a key from the FACT KEYS list, the value, the exact words) go into facts;
+never guess, leave facts empty otherwise.
 Set understood to false if the answer does not answer the question.
 {_DATA_RULE}"""
 
 
-def answer_user(question_text: str, options: list[dict], answer_text: str, feature_list: str) -> str:
+def answer_user(question_text: str, options: list[dict], answer_text: str, feature_list: str, fact_keys: str = "") -> str:
+    keys = f"FACT KEYS (key: allowed value):\n{fact_keys}\n\n" if fact_keys else ""
     return (
         f"QUESTION: {question_text}\n"
         f"OPTIONS (id: label): {json.dumps(options, ensure_ascii=False)}\n\n"
         f"FEATURE LIST:\n{feature_list}\n\n"
+        f"{keys}"
         f"<user_text>\n{answer_text}\n</user_text>"
     )
 

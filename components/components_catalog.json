@@ -1164,6 +1164,7 @@
   },
   {
     "component_id": "location-map",
+    "impliedBy": [{"fact": "branches", "atLeast": 2}],
     "name": "Location & Interactive Map",
     "category": "Contact",
     "feature": "Location map",
@@ -1196,8 +1197,10 @@
     "userPhrases": [
       "show where our shop is",
       "a map with directions",
+      "all our branches with addresses",
       "our address",
-      "location batana"
+      "location batana",
+      "several outlets"
     ],
     "businessTypes": [
       "shop",
@@ -1614,6 +1617,7 @@
   },
   {
     "component_id": "social-links-bar",
+    "needsFact": ["instagram", "whatsapp"],
     "name": "Social Links Bar",
     "category": "Social Proof & Trust",
     "feature": "Social media links",

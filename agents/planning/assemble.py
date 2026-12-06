@@ -421,7 +421,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
     data = data or DataDesign()
     plan = BuildPlan(
         brief_version=brief.version, pages=pages, footer_links=site.footer_links, components=comps,
-        custom_specs=list(specs.values()), theme=dict(brief.theme or {}),
+        custom_specs=list(specs.values()), theme=dict(brief.theme or {}), profile=[f.model_copy() for f in brief.profile],
         content_schema=derive_content_schema(comps, specs), texts=_text_slots(comps, specs, old_texts or []),
         api_routes=data.routes, dashboard_views=data.dashboard_views,
         form_rules=[r.model_copy(deep=True) for r in data.form_rules],
@@ -451,6 +451,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
         route_fields(plan, held)
     if held := data_patterns.hold_areas(plan, brief.service_areas):          # only the owner's areas (D-269)
         route_fields(plan, held)
+    data_patterns.hold_radius(plan, next((f.value for f in brief.profile if f.key == "delivery_radius_km" and f.sure), None))   # Day 2
     entities = {e.name: e for e in plan.data_entities}
     routes = {r.route_id: r for r in plan.api_routes}
     slot_ids = {t.slot_id for t in plan.texts}
