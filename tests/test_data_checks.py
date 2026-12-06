@@ -88,3 +88,46 @@ def test_detail_matching_needs_every_word():
     assert dp.detail_covered("phone", entities)                       # appointments.phone
     assert not dp.detail_covered("pet's name", entities)              # client_name is not the pet's name
     assert not dp.detail_covered("car model", entities)
+
+
+def _reviews_plan():
+    entities, _ = dp.expand([{"pattern": "reviews"}])
+    return BuildPlan(data_entities=entities, data_recipes=[{"pattern": "reviews", "switches": {}}])
+
+
+def test_the_reviews_recipe_passes_every_data_check():
+    assert _data_model(_reviews_plan(), ClarifiedBrief(), Limits()) == []
+
+
+def test_check_32_refuses_contact_details_and_missing_fields_in_the_public_list():
+    plan = _reviews_plan()
+    reviews = plan.data_entities[0]
+    reviews.public_columns = ["name", "email", "nope"]
+    found = _data_model(plan, ClarifiedBrief(), Limits())
+    assert sorted(p.split(":")[0] for p in found) == ["32", "32"]
+    assert any("contact details" in p for p in found) and any("not a field" in p for p in found)
+
+
+def test_check_32_needs_the_public_status_to_be_a_choice_of_the_status_field():
+    plan = _reviews_plan()
+    plan.data_entities[0].public_status = "Published"
+    assert [p.split(":")[0] for p in _data_model(plan, ClarifiedBrief(), Limits())] == ["32"]
+
+
+def _brief_wanting_reviews():
+    from agents.state import BusinessFact
+    return ClarifiedBrief(profile=[BusinessFact(key="visitor_reviews", value="approve", owner_words="I approve each one",
+                                                source="answered", sure=True)])
+
+
+def test_check_33_the_owners_approved_reviews_need_the_reviews_record_type():
+    brief = _brief_wanting_reviews()
+    assert [p.split(":")[0] for p in _data_model(_plan(), brief, Limits())] == ["33"]       # a salon plan with no reviews
+    assert _data_model(_reviews_plan(), brief, Limits()) == []
+    assert _data_model(_plan(), ClarifiedBrief(), Limits()) == []                           # no wish, no check
+
+
+def test_call_2_runs_for_a_site_whose_owner_chose_reviews_even_with_no_form_yet():
+    from agents.planning import assemble
+    plan = BuildPlan()
+    assert assemble.needs_data(plan) is False and assemble.needs_data(plan, True) is True

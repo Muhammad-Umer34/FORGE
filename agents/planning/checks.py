@@ -59,8 +59,9 @@ def _structure(plan: BuildPlan, brief: ClarifiedBrief, retrieval: RetrievalResul
             out.append(f"4: '{c.component_id}' was not found for feature '{c.feature_id}'")
         elif c.component_id not in cat.components and c.component_id not in fixed.CODE_PART_NAMES:
             out.append(f"4: '{c.component_id}' is not a catalogue component")
-    if len(plan.custom_specs) > limits.max_custom_features:
-        out.append(f"4: {len(plan.custom_specs)} custom parts, at most {limits.max_custom_features}")
+    own = [s for s in plan.custom_specs if s.spec_id != "custom-review-form"]      # the review form is drawn by code
+    if len(own) > limits.max_custom_features:
+        out.append(f"4: {len(own)} custom parts, at most {limits.max_custom_features}")
     # 5. nothing from the "not included" list
     for s in plan.custom_specs:
         text = " ".join((s.name, s.purpose, *s.behaviour)).lower()
@@ -166,6 +167,10 @@ def _data_model(plan: BuildPlan, brief: ClarifiedBrief, limits: Limits) -> list[
         field = x.field.partition(".")[2]
         if not any(f.name == field for e in plan.data_entities if e.role == "catalogue" for f in e.fields):
             out.append(f"31: '{x.asked}' is covered by '{x.field}', but the plan has no such field; use the recipe that has it")
+    # 33. the owner chose reviews that wait for approval: the plan has the reviews record type
+    if data_patterns.wants_reviews(brief) and not any(e.pattern == "reviews" for e in plan.data_entities):
+        out.append("33: the owner chose visitor reviews that wait for approval, but the plan has no 'reviews' record type; "
+                   "use the reviews recipe")
     if not v2:
         return out
     out += data_patterns.problems_in(plan.data_entities)                       # 20-23, 26
@@ -183,6 +188,17 @@ def _data_model(plan: BuildPlan, brief: ClarifiedBrief, limits: Limits) -> list[
                 out.append(f"25: '{e.name}' stores visitor submissions but has no status choice field")
             elif not any(r.kind == "status_flow" and r.enabled for r in e.rules):
                 out.append(f"25: '{e.name}' has a status but no status_flow rule")
+        # 32. what the public may read back is a short allow-list of existing fields, never contact details
+        if e.public_status or e.public_columns:
+            names = {f.name: f for f in e.fields}
+            status = names.get("status")
+            if e.role != "submission" or not status or e.public_status not in status.options:
+                out.append(f"32: '{e.name}' is read by the public but its status has no '{e.public_status}' choice")
+            out += [f"32: '{e.name}.{c}' is shown to the public but is not a field of it" for c in e.public_columns
+                    if c not in names]
+            out += [f"32: '{e.name}.{c}' is shown to the public but holds contact details"
+                    for c in e.public_columns if c in names and names[c].type in ("email", "phone", "url")
+                    or c in names and any(w in c for w in ("email", "phone", "address", "mobile"))]
         # 27. size
         if len(e.fields) > limits.max_fields_per_entity:
             out.append(f"27: '{e.name}' has {len(e.fields)} fields, at most {limits.max_fields_per_entity}")

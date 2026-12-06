@@ -107,6 +107,9 @@ async def post_row(table: str, request: Request, x_forge_site_key: str | None = 
         return _refused(_NO_KEY)
     if busy := _limited(storage, "write", settings.LIMIT_SITE_WRITES_PER_10MIN):
         return busy
+    if (t := storage.table(table)) and t.get("public_status") and (
+            busy := _limited(storage, f"write:{table}", settings.LIMIT_SITE_REVIEWS_PER_10MIN)):
+        return busy                                  # reviews are public text: their own, smaller allowance
     try:
         payload = await request.json()
     except ValueError:

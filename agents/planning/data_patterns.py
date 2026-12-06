@@ -34,6 +34,11 @@ def load() -> dict[str, dict]:
     return {p["id"]: p for p in data["patterns"]}
 
 
+def wants_reviews(brief) -> bool:
+    """The owner chose visitor reviews that wait for approval (clarification, agent-plumbing Day 3)."""
+    return any(f.key == "visitor_reviews" and f.value == "approve" and f.sure for f in brief.profile)
+
+
 def recipes_for(feature_id: str, business_type: str | None) -> list[str]:
     """Recipes that can serve a brief feature, best first: a recipe whose business words match comes first."""
     words = (business_type or "").lower()
@@ -140,7 +145,8 @@ def expand(instances: list[dict], locked: dict[str, str] | None = None) -> tuple
                 pattern=recipe["id"], purpose=spec.get("purpose", ""), fields=fields,
                 feature_ids=list(inst.get("feature_ids") or []),
                 links=list(dict.fromkeys(f.reference for f in fields if f.reference)),
-                sample_rows=3)
+                sample_rows=spec.get("sample_rows", 3), public_status=spec.get("public_status", ""),
+                public_columns=list(spec.get("public_columns", [])))
         for r in recipe["rules"]:
             target = made.get(rename(r["entity"]))
             if not target or not _matches(r.get("when"), values):

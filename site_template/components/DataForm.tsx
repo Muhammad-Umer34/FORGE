@@ -226,6 +226,7 @@ export function DataForm({ spec, className }: DataFormProps) {
   const [values, setValues] = useState<Values>(start)
   const [items, setItems] = useState<Values[]>(spec.items ? [{}] : [])
   const [consent, setConsent] = useState(false)
+  const trap = useRef<HTMLInputElement>(null)          // the hidden field only a bot fills in
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -285,6 +286,7 @@ export function DataForm({ spec, className }: DataFormProps) {
       body.items = lines.map((x) => ({ [itemRef.name]: x.row?.id ?? x.line.id, quantity: x.line.quantity }))
     } else if (spec.items) body.items = items.map((i) => clean(i, spec.items!.fields)).filter((i) => Object.keys(i).length)
     if (spec.consent) body.consent = consent
+    if (trap.current?.value) body.website = trap.current.value      // a bot filled the hidden field; the server drops it
     setBusy(true)
     try {
       const res = await fetch(`/api/data/${spec.table}`, {
@@ -419,12 +421,16 @@ export function DataForm({ spec, className }: DataFormProps) {
             </fieldset>
           )}
 
+          <div aria-hidden="true" className="absolute -left-[9999px] h-0 w-0 overflow-hidden">
+            <label>Leave this empty<input ref={trap} name="website" type="text" tabIndex={-1} autoComplete="off" /></label>
+          </div>
+
           {spec.consent && (
             <div className="flex items-start gap-3 sm:col-span-2">
               <input id={`${formId}-consent`} type="checkbox" checked={consent} required
                      onChange={(e) => setConsent(e.target.checked)} className="mt-1 h-4 w-4 accent-primary" />
               <Label htmlFor={`${formId}-consent`} className="font-normal leading-snug text-muted-foreground">
-                I agree that my details are kept to handle this request.
+                {texts.consentText || "I agree that my details are kept to handle this request."}
               </Label>
             </div>
           )}

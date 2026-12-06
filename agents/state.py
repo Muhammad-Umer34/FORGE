@@ -520,6 +520,8 @@ class DataEntity(BaseModel):
     pattern: str = ""                          # the recipe it came from (components/data_patterns.json), or "custom"
     rules: list[DataRule] = Field(default_factory=list)
     sample_rows: int = 0                       # sample rows the preview gets, set by code
+    public_status: str = ""                    # a submission table whose rows the public may read once status == this ("Shown")
+    public_columns: list[str] = Field(default_factory=list)  # the only columns the public gets back (an allow-list)
 
 
 class ApiRoute(BaseModel):

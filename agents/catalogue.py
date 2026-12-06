@@ -71,6 +71,7 @@ class Capability:
     alternative_text: str
     alternative_feature_ids: tuple[str, ...]
     ask: dict | None = None              # a question with choices that replaces "not included" (Day 3)
+    held_ask: dict | None = None         # an ask kept back while the catalogue says "available": false (the feature is not built yet)
 
 
 @dataclass(frozen=True)
@@ -170,7 +171,8 @@ def load_catalogue() -> Catalogue:
             phrases=tuple(u["phrases"]),
             reason=u["reason"],
             alternative_text=u.get("alternativeText", ""),
-            ask=u.get("ask"),
+            ask=u.get("ask") if u.get("available", True) else None,     # the one switch: flip to true when the feature exists
+            held_ask=None if u.get("available", True) else u.get("ask"),
             alternative_feature_ids=tuple(
                 dict.fromkeys(component_to_feature[c] for c in u.get("alternativeComponents", [])
                               if c in component_to_feature)

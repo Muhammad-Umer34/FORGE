@@ -117,7 +117,7 @@ def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = f
         for f in spec["fields"]:
             if lst := f.get("list"):
                 lt = tables.get(lst["table"])
-                check("I5", lt and lt["role"] in ("catalogue", "setting"),
+                check("I5", lt and (lt["role"] in ("catalogue", "setting") or lt.get("public_status")),
                       f"{name}: the '{f['label']}' choice reads '{lst['table']}', which visitors may not read")
         # I6
         if items := spec.get("items"):
@@ -142,7 +142,7 @@ def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = f
         elif r["path"].endswith("/availability"):
             ok = role == "submission" and {x["kind"] for x in t.get("rules", [])} & {"within_hours", "no_overlap"}
         else:
-            ok = role in ("catalogue", "setting")
+            ok = role in ("catalogue", "setting") or bool(t and t.get("public_status"))   # shown reviews
         check("I3", ok, f"{rid} uses '{r.get('entity')}', which "
                         + ("is not a table" if not t else f"is a {role} table, the wrong kind for this route"))
     # I8

@@ -14,6 +14,9 @@ export async function POST(request: Request, ctx: Ctx) {
   const schema = schemas[table]
   if (!schema) return reply(404, { ok: false, message: "This site does not take that form." })
   const body = await request.json().catch(() => null)
+  if (body && typeof body === "object" && (body as Record<string, unknown>).website) {
+    return reply(201, { ok: true })                 // the hidden field was filled: a bot. It is told it worked; nothing is saved.
+  }
   const checked = schema.safeParse(body)
   if (!checked.success) {
     const issue = checked.error.issues[0]

@@ -398,6 +398,7 @@ def _contract(entities: list[DataEntity], schema: str, made: list[dict], tz: str
 
     return {"schema": schema, "time_zone": tz, "tables": [{
         "name": e.name, "label": e.label, "role": e.role, "pattern": e.pattern,
+        "public_status": e.public_status, "public_columns": e.public_columns,
         "columns": [{"name": f.name, "label": f.label, "type": f.type, "required": f.required, "personal": f.personal,
                      "options": f.options, "multiple": f.multiple, "reference": f.reference, "default": f.default,
                      "min": f.min, "max": f.max, "max_length": f.max_length,

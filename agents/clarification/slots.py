@@ -261,6 +261,10 @@ def apply_option_answer(c: ClarificationState, q: Question, option_ids: list[str
         option = next(o for o in cat.capabilities[item.resolved_to].ask["options"] if o["id"] == option_ids[0])
         for fid in option["add"]:
             grounding.add_match(c, cat, fid, source, item)
+        if option.get("fact"):                           # what the choice means for the plan (the planner reads it)
+            c.profile = [f for f in c.profile if f.key != option["fact"]["key"]] + [   # not a fact the model may extract
+                BusinessFact(key=option["fact"]["key"], value=option["fact"]["value"], owner_words=option["label"][:80],
+                             source="answered", sure=True)]
         item.resolution, item.resolved_to = "feature", option["add"][0]
         item.alternative_accepted = True
 

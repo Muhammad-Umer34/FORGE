@@ -225,3 +225,95 @@ def test_an_order_from_an_empty_cart_is_refused(site):                      # D-
     order = {"customer_name": "Sana", "phone": "0300 7654321", "fulfilment": "Pickup", "needed_at": _slot(4, 12)}
     with pytest.raises(SiteDataError, match="between 1 and 50 items"):
         site_data.submit(s, "orders", {**order, "items": []})
+
+
+# ---------------------------------------------------------------- visitor reviews (agent-plumbing Day 1)
+_REVIEW_KEY: dict = {}
+
+
+@pytest.fixture(scope="module")
+def reviews_site():
+    migrate_test_database()
+    site_data.use_pool(None)
+    site_data.pool(_url())
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        user = conn.execute("INSERT INTO users (email, password_hash, display_name) VALUES (%s, 'x', 'T') RETURNING id",
+                            (f"t{uuid.uuid4().hex[:8]}@example.com",)).fetchone()[0]
+        project = str(conn.execute("INSERT INTO projects (owner_id, name) VALUES (%s, 'Cafe') RETURNING id",
+                                   (user,)).fetchone()[0])
+    entities, _ = dp.expand([{"pattern": "reviews"}])
+    made = provision.provision(entities, _url(), project)
+    storage = Storage(project, made["schema"], made["role"], made["contract"])
+    _REVIEW_KEY["key"] = provision.register(_url(), project, made, "req_reviews")
+    yield storage
+    provision.drop(_url(), project)
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        conn.execute("DELETE FROM users WHERE id = %s", (user,))
+    site_data.pool().close()
+    site_data.use_pool(None)
+
+
+def _approve(storage, review_id, status="Shown"):
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        conn.execute(f'UPDATE "{storage.schema}"."reviews" SET status = %s WHERE id = %s', (status, review_id))
+
+
+def test_a_review_is_hidden_until_the_owner_shows_it_and_never_leaks_contact_details(reviews_site):
+    s = reviews_site
+    saved = site_data.submit(s, "reviews", {"name": "Sana", "rating": 5, "comment": "Lovely place", "email": "s@x.com"})
+    assert saved["status"] == "New" and site_data.list_public(s, "reviews") == []
+    _approve(s, saved["id"])
+    rows = site_data.list_public(s, "reviews")
+    assert rows == [{"id": saved["id"], "name": "Sana", "rating": 5, "comment": "Lovely place"}]
+    _approve(s, saved["id"], "Hidden")
+    assert site_data.list_public(s, "reviews") == []
+
+
+def test_a_visitor_cannot_publish_their_own_review_or_send_other_fields(reviews_site):
+    s = reviews_site
+    good = {"name": "A", "rating": 4, "comment": "ok"}
+    saved = site_data.submit(s, "reviews", {**good, "status": "Shown"})        # status is ignored, never taken
+    assert saved["status"] == "New" and site_data.list_public(s, "reviews") == []
+    with pytest.raises(SiteDataError):                                    # there is no such column to publish with
+        site_data.submit(s, "reviews", {**good, "visible": True})
+    site_data.submit(s, "reviews", {**good, "is_sample": True})            # ignored: never stored, never shown
+    assert site_data.list_public(s, "reviews") == []
+    with pytest.raises(SiteDataError):
+        site_data.submit(s, "reviews", {**good, "rating": 9})
+
+
+def test_too_many_waiting_reviews_are_refused(reviews_site, monkeypatch):
+    monkeypatch.setattr(site_data, "PENDING_LIMIT", 1)
+    with pytest.raises(SiteDataError) as error:
+        site_data.submit(reviews_site, "reviews", {"name": "B", "rating": 3, "comment": "fine"})
+    assert error.value.status == 429
+
+
+def test_reviews_through_the_routes_hidden_until_shown_then_a_flood_gets_a_plain_refusal(reviews_site, monkeypatch):
+    from backend.routes import site_data as routes
+    monkeypatch.setattr(settings, "LIMIT_SITE_REVIEWS_PER_10MIN", 2)
+    routes._hits.clear()
+    head = {"X-Forge-Site-Key": _REVIEW_KEY["key"]}
+    good = {"name": "Hina", "rating": 5, "comment": "Great", "email": "h@example.com", "status": "Shown"}
+
+    async def scenario():
+        engine = new_engine()
+        app = FastAPI()
+        app.include_router(router)
+        app.dependency_overrides[get_session] = session_dependency(engine)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as client:
+            first = await client.post("/api/site-data/reviews", headers=head, json=good)      # tries to publish itself
+            listed = await client.get("/api/site-data/reviews", headers=head)
+            second = await client.post("/api/site-data/reviews", headers=head, json=good)
+            third = await client.post("/api/site-data/reviews", headers=head, json=good)
+        await engine.dispose()
+        return first, listed, second, third
+
+    first, listed, second, third = asyncio.run(scenario())
+    assert first.status_code == 201 and first.json()["status"] == "New"
+    assert listed.status_code == 200 and all(r["comment"] != "Great" for r in listed.json()["rows"])   # hidden until Shown
+    _approve(reviews_site, first.json()["id"])
+    rows = site_data.list_public(reviews_site, "reviews")
+    assert any(r["comment"] == "Great" and "email" not in r for r in rows)
+    assert second.status_code == 201 and third.status_code == 429
+    assert "Too many requests" in third.json()["message"]

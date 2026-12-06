@@ -291,6 +291,38 @@ def _real_paths(plan: BuildPlan, entities: dict) -> dict[str, str]:
     return renamed
 
 
+REVIEW_FORM = "custom-review-form"
+
+
+def ensure_review_form(plan: BuildPlan) -> None:
+    """Visitor reviews need a form that sends them. When the plan has the reviews record type and no section posts
+    to it, code adds the form's section next to Testimonials (or on the home page); the form itself is the code-built
+    DataForm, so no model writes it (agent-plumbing Day 4). A form the planner already placed is left alone."""
+    e = next((x for x in plan.data_entities if x.role == "submission" and x.public_status), None)
+    if not e or any(s.spec_id == REVIEW_FORM for s in plan.custom_specs):
+        return
+    if any(r.method == "POST" and r.entity == e.name and r.used_by for r in plan.api_routes):
+        return
+    near = next((c for c in plan.components if c.component_id == "testimonials"), None)
+    page_id = near.page if near and near.page != "all" else "home"
+    page = next((p for p in plan.pages if p.page_id == page_id), None)
+    if page is None:
+        return
+    file, export = custom_file(REVIEW_FORM)
+    plan.custom_specs.append(CustomComponentSpec(
+        spec_id=REVIEW_FORM, feature_id=REVIEW_FORM, name="Review form", page=page_id,
+        purpose="Visitors send their name, a rating from 1 to 5 and a comment; the owner approves each one before it shows.",
+        sends=[f.name for f in e.fields if f.name != "status"], file=file, export_name=export))
+    section = f"{page_id}.review-form"
+    top = max((c.order for c in plan.components if c.page == page_id), default=0)
+    plan.components.append(PlannedComponent(section_id=section, page=page_id, order=top + 1, role="custom",
+                                            feature_id=REVIEW_FORM, custom=True, custom_spec_id=REVIEW_FORM,
+                                            rationale="Visitors send reviews; code draws the form"))
+    after = page.section_ids.index(near.section_id) + 1 if near and near.section_id in page.section_ids else len(page.section_ids)
+    page.section_ids.insert(after, section)
+    e.feature_ids = list(dict.fromkeys([*e.feature_ids, REVIEW_FORM]))
+
+
 def complete_data(plan: BuildPlan) -> None:
     """Code fixes for the data contract. Live runs left POST routes with no `used_by`, named sections by feature
     id, left out form rules and dashboard views, and added routes nothing calls; all of this follows from the
@@ -446,6 +478,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
             c.settings["variant"] = plan.direction.hero_variant
         elif c.component_id == "footer":
             c.settings["variant"] = plan.direction.footer_variant
+    ensure_review_form(plan)
     complete_data(plan)
     if held := data_patterns.hold_details(plan, brief.visitor_details):      # check 30 by code (D-251)
         route_fields(plan, held)
@@ -465,9 +498,9 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
     return plan
 
 
-def needs_data(plan: BuildPlan) -> bool:
-    """Call 2 runs only for sites that send or show stored data."""
-    return bool(form_sections(plan) or live_sections(plan))
+def needs_data(plan: BuildPlan, wants_reviews: bool = False) -> bool:
+    """Call 2 runs only for sites that send or show stored data (or where the owner asked for visitor reviews)."""
+    return bool(form_sections(plan) or live_sections(plan) or wants_reviews)
 
 
 def component_inputs(component_ids: list[str]) -> dict[str, list[dict]]:

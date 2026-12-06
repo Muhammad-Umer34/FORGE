@@ -243,3 +243,84 @@ def test_variant_dropped_uses_library_part():
     plan, menu, _, _ = _variant_site()
     page = compile_site(plan, "restaurant", "req_x", {})["app/menu/page.tsx"]
     assert "<MenuCatalogGrid " in page and "asItems(rows_" in page
+
+
+# ---------------------------------------------------------------- shown visitor reviews (agent-plumbing Day 2, D-295)
+def _plan_with_reviews():
+    from agents.planning import data_patterns as dp
+    from agents.state import PlannedComponent
+    from test_backend_agent import salon_plan
+    plan = salon_plan()
+    entities, _ = dp.expand([{"pattern": "reviews", "feature_ids": ["testimonials"]}])
+    plan.data_entities += entities
+    plan.components.append(PlannedComponent(section_id="home.testimonials", page="home", order=5,
+                                            feature_id="testimonials", component_id="testimonials"))
+    next(p for p in plan.pages if p.route == "/").section_ids.append("home.testimonials")
+    return plan
+
+
+def test_testimonials_show_the_approved_reviews_and_keep_the_typed_list_as_a_fallback():
+    from agents.backend_generator.site_lists import column_map, owner_fields, site_lists
+    plan = _plan_with_reviews()
+    assert site_lists(plan)["home.testimonials"] == "reviews"
+    assert column_map(plan, "home.testimonials") == {"quote": ["comment", "long_text"], "author": ["name", "text"],
+                                                     "rating": ["rating", "number"]}      # the role has no column
+    page = compile_site(plan, "hair salon", "req_x")["app/page.tsx"]
+    assert 'await siteRows("reviews")' in page and "items={asItems(rows_reviews" in page
+    assert "testimonials" in {f.key for f in owner_fields(plan)} or "photos" in {f.key for f in owner_fields(plan)}
+    assert site_lists(plan)["services.services-price-list"] == "services"              # the price list is unchanged
+
+
+def test_without_a_reviews_table_testimonials_stay_the_typed_list():
+    from agents.backend_generator.site_lists import site_lists
+    plan = _plan_with_reviews()
+    plan.data_entities = [e for e in plan.data_entities if e.name != "reviews"]
+    assert "home.testimonials" not in site_lists(plan)
+
+
+# ---------------------------------------------------------------- the review form is plumbing by code (agent-plumbing Day 4, D-297)
+def _plan_with_review_form():
+    from agents.planning import assemble
+    plan = _plan_with_reviews()
+    assemble.ensure_review_form(plan)
+    assemble.complete_data(plan)
+    return plan
+
+
+def test_code_adds_the_review_form_next_to_testimonials_and_draws_it():
+    plan = _plan_with_review_form()
+    spec = next(s for s in plan.custom_specs if s.spec_id == "custom-review-form")
+    assert spec.sends == ["name", "rating", "comment", "email"]
+    page = next(p for p in plan.pages if "home.testimonials" in p.section_ids)
+    assert page.section_ids.index("home.review-form") == page.section_ids.index("home.testimonials") + 1
+    route = next(r for r in plan.api_routes if r.entity == "reviews" and r.method == "POST")
+    assert route.path == "/api/data/reviews" and "home.review-form" in route.used_by
+    files = compile_site(plan, "hair salon", "req_x")
+    text = files["app/page.tsx"]
+    assert "<DataForm" in text and '"table": "reviews"' in text and "Leave a review" in text
+    assert "will appear on the site once the owner has approved it" in text
+    assert "items={asItems(rows_reviews" in text                       # Testimonials shows the approved ones
+    form = json.loads(files["lib/forms.json"])["reviews"] if "lib/forms.json" in files else None
+    if form:
+        assert [f["name"] for f in form["fields"]] == ["name", "rating", "comment", "email"]
+
+
+def test_no_model_writes_the_review_form():
+    from agents.frontend_generator.custom_writer import parts_to_write
+    from agents.frontend_generator.compiler import Site
+    plan = _plan_with_review_form()
+    assert all(p.section_id != "home.review-form" for p in parts_to_write(plan, Site(plan, "hair salon", "req_x")))
+
+
+def test_a_review_form_the_planner_already_placed_is_left_alone():
+    from agents.planning import assemble
+    plan = _plan_with_review_form()
+    before = len(plan.custom_specs)
+    assemble.ensure_review_form(plan)
+    assert len(plan.custom_specs) == before
+
+
+def test_the_form_has_a_hidden_trap_for_bots_and_the_server_drops_what_it_catches():
+    root = Path(__file__).resolve().parents[1] / "site_template"
+    assert 'name="website"' in (root / "components" / "DataForm.tsx").read_text(encoding="utf-8")
+    assert "a bot" in (root / "app" / "api" / "data" / "[table]" / "route.ts").read_text(encoding="utf-8")

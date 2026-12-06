@@ -248,3 +248,78 @@ def test_the_refusal_reason_is_in_owner_words():
     assert cap.reason == "Visitors cannot send reviews or post anything through a form on your site yet."
     assert json.loads((Path(__file__).resolve().parents[1] / "components" / "unsupported_capabilities.json")
                       .read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- visitor reviews behind one switch (agent-plumbing Day 3)
+def _reviews_cat(available: bool):
+    """The catalogue with the `available` switch of `visitor-reviews` on or off, as components/unsupported_capabilities.json sets it."""
+    cap = CAT.capabilities["visitor-reviews"]
+    ask = cap.ask or cap.held_ask
+    return dataclasses.replace(CAT, capabilities={**CAT.capabilities, "visitor-reviews": dataclasses.replace(
+        cap, ask=ask if available else None, held_ask=None if available else ask)})
+
+
+def _review_wish(cat):
+    c = owner(R1_FACTS)
+    c.requested_items = []
+    grounding.items_from_model(c, [item("a form where customers add their reviews", "a form for customers where they will add their reviews",
+                                        candidate_capability_id="visitor-reviews")], R1)
+    grounding.ground_items(c, cat)
+    return c
+
+
+def test_the_switch_is_on_in_the_catalogue_now_that_the_review_form_is_built():       # Day 4 flipped it
+    cap = CAT.capabilities["visitor-reviews"]
+    assert cap.ask and cap.held_ask is None and [o["id"] for o in cap.ask["options"]] == ["approve", "owner"]
+
+
+def test_with_the_switch_off_the_owner_gets_the_honest_wording_and_no_question():
+    off = _reviews_cat(False)
+    assert off.capabilities["visitor-reviews"].ask is None
+    c = _review_wish(off)
+    assert not [g for g in slots.open_gaps(c, off, LIMITS) if g.kind == "R"]
+    line = next(h for h in briefs.heard_lines(c, off, briefs.draft_brief(c, off)) if h.asked.startswith("a form where"))
+    assert line.status == "Not possible" and "planned for later" in line.detail
+
+
+def test_forum_and_comments_stay_not_possible_in_both_states():
+    for cat in (_reviews_cat(False), _reviews_cat(True)):
+        c = owner(R1_FACTS)
+        c.requested_items = []
+        grounding.items_from_model(c, [item("a form where customers add their reviews", "a form for customers where they will add their reviews",
+                                            candidate_capability_id="user-generated-content")], R1)
+        grounding.ground_items(c, cat)
+        assert c.requested_items[0].resolution == "unsupported"
+        assert not [g for g in slots.open_gaps(c, cat, LIMITS) if g.kind == "R"]
+
+
+def test_with_the_switch_on_reviews_become_one_question_and_approval_is_recorded():
+    cat = _reviews_cat(True)
+    c = _review_wish(cat)
+    q = slots.build_question(next(g for g in slots.open_gaps(c, cat, LIMITS) if g.kind == "R"), c, cat, LIMITS)
+    assert [(o.option_id, o.recommended) for o in q.options] == [("approve", True), ("owner", False)]
+    assert "approve" in q.options[0].label
+    c.questions.append(q)
+    slots.apply_option_answer(c, q, ["approve"], cat)
+    assert "testimonials" in {m.feature_id for m in c.matches}
+    assert grounding.fact_value(c, "visitor_reviews") == "approve"
+    brief = briefs.draft_brief(c, cat)
+    assert brief.unsupported == [] and data_patterns.wants_reviews(brief)
+    line = next(h for h in briefs.heard_lines(c, cat, brief) if h.asked.startswith("a form where"))
+    assert line.status != "Not possible"
+
+
+def test_choosing_only_my_own_reviews_records_no_approval():
+    cat = _reviews_cat(True)
+    c = _review_wish(cat)
+    q = slots.build_question(next(g for g in slots.open_gaps(c, cat, LIMITS) if g.kind == "R"), c, cat, LIMITS)
+    c.questions.append(q)
+    slots.apply_option_answer(c, q, ["owner"], cat)
+    assert grounding.fact_value(c, "visitor_reviews") is None and not data_patterns.wants_reviews(briefs.draft_brief(c, cat))
+
+
+def test_you_decide_gives_the_recommended_approval():
+    cat = _reviews_cat(True)
+    c = _review_wish(cat)
+    slots.apply_defaults(c, cat, LIMITS)
+    assert grounding.fact_value(c, "visitor_reviews") == "approve"

@@ -27,7 +27,8 @@ function shown(value: unknown, type: string): string {
 export function asItems<T>(rows: Row[] | null, map: ColumnMap, samples: T[]): T[] {
   if (!rows?.length) return samples
   return rows.map((row) =>
-    Object.fromEntries(Object.entries(map).map(([input, [column, type]]) => [input, shown(row[column], type)])) as T)
+    Object.fromEntries(Object.entries(map).map(([input, [column, type]]) =>
+      [input, type === "number" ? Number(row[column]) : shown(row[column], type)])) as T)
 }
 
 /** "All" and the categories the rows use, in the order they first appear. */

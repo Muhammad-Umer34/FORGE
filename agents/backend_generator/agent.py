@@ -84,6 +84,11 @@ def form_specs(plan: BuildPlan) -> dict[str, dict]:
         consent = rule.consent_required if rule else any(f.personal for f in e.fields)
         spec = {"table": e.name, "label": e.label, "fields": fields, "consent": consent,
                 "texts": {k: texts[f"{sid}.{k}"] for k in FORM_TEXTS if texts.get(f"{sid}.{k}")}}
+        if e.public_status:          # visitor reviews: say plainly what happens to them (agent-plumbing Day 4)
+            spec["texts"] = {"title": "Leave a review", "submitButtonText": "Send my review",
+                             "successMessage": "Thank you! Your review will appear on the site once the owner has approved it.",
+                             "consentText": "I agree that my name and review are shown on the site after the owner approves it.",
+                             **spec["texts"]}
         child = child_of(plan.data_entities, e)
         if child:
             item, link = child

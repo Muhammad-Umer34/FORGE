@@ -78,3 +78,13 @@ def test_four_unplanned_requests_type_check_and_build_together():               
     result = build_worker.build(files, build_id="test-four-unplanned")
     failed = next((s for s in result.steps if not s.ok), None)
     assert failed is None, "\n".join(f"{i.file}:{i.line} {i.message}" for i in failed.issues[:40]) or failed.output
+
+
+def test_a_site_with_shown_reviews_and_the_review_form_type_checks_and_builds():          # agent-plumbing Day 4
+    from test_frontend_compiler import _plan_with_review_form
+    plan = _plan_with_review_form()
+    files = compile_site(plan, "hair salon", "typecheck-reviews")
+    assert "Leave a review" in files["app/page.tsx"] and "DataForm" in files["app/page.tsx"]
+    result = build_worker.build(files, build_id="test-reviews")
+    failed = next((s for s in result.steps if not s.ok), None)
+    assert failed is None, f"{failed.name}: " + "\n".join(f"{i.file}:{i.line} {i.message}" for i in failed.issues[:40])
