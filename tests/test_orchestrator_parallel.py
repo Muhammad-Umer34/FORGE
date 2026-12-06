@@ -78,3 +78,36 @@ def test_the_usage_of_both_branches_adds_up(build, monkeypatch):
     monkeypatch.setattr(frontend_agent, "run", costly)
     values, _ = build()
     assert values["usage"].calls == 2 and isinstance(values["artifacts"]["frontend"], AgentArtifacts)
+
+
+def test_a_failed_build_is_reported_as_failed_and_can_be_tried_again(monkeypatch):
+    """Friend test A2, A3 (D-298): the saved run says the build failed, in plain words, and a second try starts the
+    build again from the saved plan and ends well once the cause is gone."""
+    from backend.routes.requests import build_outcome
+
+    monkeypatch.setattr(file_store, "_active", file_store.MemoryFileStore())
+    graph = build_forge_graph().compile(checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": "retry-test"}}
+    state = initial_state(RequestInfo(request_id="req_retry", user_id="u", project_id="not-a-uuid", prompt="x",
+                                      created_at=datetime.now(timezone.utc)))
+    state["plan"] = salon_plan()
+    state["control"].stage = Stage.GENERATING
+    graph.update_state(config, state, as_node="after_planning")
+    assert build_outcome(graph.get_state(config).values) is None            # nothing has been built yet
+
+    real = database_agent.run
+
+    def broken(*args, **kwargs):
+        raise database_agent.DatabaseBuildError("sample rows refused")
+    monkeypatch.setattr(database_agent, "run", broken)
+    list(graph.stream(None, config, stream_mode=["custom"]))
+    outcome = build_outcome(graph.get_state(config).values)
+    assert outcome["status"] == "failed"
+    assert "keeps its orders" in outcome["reason"] and "FORGE bug" not in outcome["reason"]
+    assert ".tsx" not in outcome["reason"] and "FORGE_RULE" not in outcome["reason"]
+
+    monkeypatch.setattr(database_agent, "run", real)                         # the cause is gone
+    fresh = {a: AgentArtifacts(agent=a, status="pending") for a in ("database", "backend", "frontend", "integration")}
+    graph.update_state(config, {"artifacts": fresh}, as_node="after_planning")   # what the retry route does
+    list(graph.stream(None, config, stream_mode=["custom"]))
+    assert build_outcome(graph.get_state(config).values) == {"status": "done", "reason": ""}

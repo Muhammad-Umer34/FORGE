@@ -151,7 +151,16 @@ class Site:
         self.photos = Dealer(design.family_of(business_type), seed, self.light.get("primary", "#9a3412"))
         self.menu = sorted((p for p in plan.pages if p.in_menu and "[" not in p.route), key=lambda p: p.menu_order)
         self.target = next((p.route for key in ("booking", "order", "contact") for p in plan.pages
-                            if key in p.page_id and "[" not in p.route), None)
+                            if key in p.page_id and "[" not in p.route), None) or self._form_page(plan)
+
+    @staticmethod
+    def _form_page(plan: BuildPlan) -> str | None:
+        """When no page id says booking, order or contact ("reservations", "enquiry"), the main button goes to the
+        first inner page that holds a form section (the planner's own rule for forms), not to the home page."""
+        from agents.planning.assemble import form_sections
+        forms = set(form_sections(plan))
+        return next((p.route for p in plan.pages if p.route != "/" and "[" not in p.route
+                     and forms & set(p.section_ids)), None)
 
     # ------------------------------------------------------------ texts and placeholders
     def fill(self, text: str) -> str:

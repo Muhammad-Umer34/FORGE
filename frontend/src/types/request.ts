@@ -144,6 +144,7 @@ export interface ReplyData {
 
 /** The plan summary the user approves (agents/planning/nodes.py plan_view). */
 export interface PlanData {
+  build?: { status: "done" | "failed"; reason: string };   // how the build ended, once it has (D-298)
   type: "plan_approval";
   pages: { title: string; route: string; in_menu: boolean; sections: string[] }[];
   site_wide: string[];

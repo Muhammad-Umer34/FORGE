@@ -81,8 +81,10 @@ class IntakeOutput(BaseModel):
                     "details the request names; not the usual name, phone and email. Otherwise empty.")
     service_areas: list[str] = Field(
         default_factory=list,
-        description="Only if the user names the places they deliver to or serve (e.g. \"DHA\", \"Gulberg\"): each "
-                    "place in a few words. Otherwise empty.")
+        description="Only the places the owner says they DELIVER to or travel to (e.g. \"DHA\", \"Gulberg\"), and "
+                    "only when the business delivers or travels at all. Where the business itself is (\"a salon in "
+                    "Johar Town\", \"our shop on Mall Road\") is not a delivery area: give that as the fact "
+                    "location. Customers who come to the business have no delivery areas. Otherwise empty.")
     facts: list[IntakeFact] = Field(
         default_factory=list,
         description="Facts about the business the user stated, using only keys from the FACT KEYS list, each with "
@@ -108,8 +110,8 @@ class EditInterpretation(BaseModel):
     style_hint: Optional[str] = None
     service_areas: list[str] = Field(
         default_factory=list,
-        description="Only if the user names the places they deliver to or serve (e.g. \"DHA\", \"Gulberg\"): each "
-                    "place in a few words. Otherwise empty.")
+        description="Only the places the owner says they DELIVER to or travel to (e.g. \"DHA\", \"Gulberg\"). Where "
+                    "the business itself is, or a place customers come to, is not a delivery area. Otherwise empty.")
 
 
 class BriefReview(BaseModel):

@@ -26,7 +26,7 @@ export interface HeroProps {
 }
 
 export function Hero({
-  badgeText = "Next-Gen AI Website Engine",
+  badgeText = "",
   headline = "Build Production Websites in Seconds with AI",
   subheadline = "Transform simple text prompts into full-stack, responsive websites with WebContainers, shadcn/ui components, and instant real-time live preview.",
   primaryCtaText = "Start Building Free",

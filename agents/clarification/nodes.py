@@ -286,11 +286,22 @@ def interpret_answer(state: GraphState) -> dict:
                 purpose.status, purpose.values, purpose.source = "answered", [c.business_type or c.goal], "user_confirmed"
             elif allowed:
                 slots.apply_option_answer(c, q, allowed if q.multi_select else allowed[:1], cat)
-            if out.new_items:
+            if q.kind == "C":
+                pass                      # the typed words belong to the item asked about, handled below
+            elif out.new_items:
                 c.input_flags += grounding.items_from_model(c, out.new_items, answer.text or "")
             new_facts, fact_flags = profile.facts_from_model(out.facts, clean, source="answered")   # Day 2
             profile.merge(c, new_facts)
             c.input_flags += fact_flags
+        if q.kind == "C":
+            # "None of these fit, I'll type my own": the typed words end the question (friend test B6, D-301). They
+            # describe the very item asked about, so they are not a new item that would be asked about again.
+            item = next((i for i in c.requested_items if f"item:{i.item_id}" == q.slot), None)
+            if item and item.resolution in ("unresolved", "ambiguous"):
+                item.resolution, item.resolved_to = "custom", None
+                item.text = " ".join(clean.split())[:160] or item.text
+                if "custom_item" not in c.risk_flags:
+                    c.risk_flags.append("custom_item")
 
     if c.out_of_scope:
         c.status = "out_of_scope"
@@ -309,10 +320,7 @@ def draft_brief(state: GraphState) -> dict:
 
 
 def _implied_by_facts(c: ClarificationState, cat: Catalogue, feature_id: str) -> bool:
-    if feature_id == "order-request" and any(grounding.fact_value(c, k) for k in grounding.ORDER_FACTS):
-        return True
-    return any((v := grounding.fact_value(c, key)) and v.isdigit() and int(v) >= at_least
-               for key, at_least in cat.features[feature_id].implied_by)
+    return grounding.implied(c, cat.features[feature_id])
 
 
 def check_brief(state: GraphState) -> dict:
@@ -373,14 +381,20 @@ def await_confirmation(state: GraphState) -> dict:
         c.pending_edit_text = prompts.sanitise(decision.edit_text or "", prompts.MAX_ANSWER_CHARS)[0]
     elif decision.decision == "theme_source" and decision.theme_source:
         c.pending_theme_source = decision.theme_source.model_dump()
-    elif decision.decision == "confirm":
+    if decision.decision in ("confirm", "edit"):
+        # A change must not undo what the owner already picked (friend test B3): the look, the extras they ticked and
+        # the defaults they removed are kept the same way a confirmation keeps them.
         pending = {e.feature_id for e in c.proposed_extras if e.status == "pending"}
         c.confirmation.ticked_feature_ids = [f for f in decision.ticked_extra_ids if f in pending]
         defaults = {f.id for f in state["brief"].features if f.source == "baseline_default"}
-        c.removed_feature_ids += [f for f in decision.unticked_default_ids if f in defaults]
+        c.removed_feature_ids += [f for f in decision.unticked_default_ids if f in defaults and f not in c.removed_feature_ids]
         if decision.theme_id in {t["theme_id"] for t in briefs.theme_candidates(c)}:
             style = slots.get_slot(c, "style")
             style.status, style.values, style.source = "answered", [decision.theme_id], "user_confirmed"
+        if decision.decision == "edit":
+            for extra in c.proposed_extras:
+                if extra.status == "pending" and extra.feature_id in c.confirmation.ticked_feature_ids:
+                    extra.status = "accepted"            # ticked before the change: stays in the site
     return {"clarification": c}
 
 

@@ -287,6 +287,38 @@ def hold_details(plan, details: list[str]) -> set[str]:
         added.add(f"{target.name}.{name}")
     return added
 
+def hold_form_fields(plan, wanted: list[str]) -> set[str]:
+    """Friend test B2, bakery: the form fields the owner listed ("Class (Matric or FSc)", "Message on the cake") are
+    fields of the table their form sends, in their own words; "(A or B)" makes a choice. A field the table already has
+    is not added twice. Returns the fields added, as "<entity>.<field>"."""
+    posted = [r.entity for r in plan.api_routes if r.method == "POST"]
+    targets = [e for e in plan.data_entities if e.role == "submission" and e.name in posted]
+    if not targets:
+        return set()
+    target, added = next((e for e in targets if e.pattern), targets[0]), set()
+    for text in wanted:
+        label, _, rest = text.partition("(")
+        options = [o.strip(" .") for o in re.split(r",|\bor\b", rest.rstrip(") ")) if o.strip(" .")] if rest else []
+        label = label.strip()
+        if not label or detail_covered(label, plan.data_entities):
+            continue
+        name = "_".join(_words(label))[:41].strip("_")
+        if not name or not name[0].isalpha() or name in RESERVED:
+            name = f"visitor_{name}"[:41].strip("_")
+        if not NAME.match(name) or any(f.name == name for f in target.fields):
+            continue
+        label = label[:1].upper() + label[1:]
+        status = next((i for i, f in enumerate(target.fields) if f.name == "status"), len(target.fields))
+        if len(options) >= 2:
+            field = DataField(name=name, type="choice", options=options[:12], required=False, label=label[:80])
+        else:
+            field = DataField(name=name, type="text", required=False, label=label[:80], max_length=500,
+                              personal=personal_name(name, "text"))
+        target.fields.insert(status, field)                  # before the owner's status column
+        added.add(f"{target.name}.{name}")
+    return added
+
+
 def hold_areas(plan, areas: list[str]) -> set[str]:
     """D-269: the owner delivers only to named places, so the form that takes a delivery address also asks for the
     area, as a choice of exactly those places; the database refuses any other (Round 4, H6). Required when the address
@@ -298,6 +330,11 @@ def hold_areas(plan, areas: list[str]) -> set[str]:
                    and any(f.name == "address" for f in e.fields)), None)
     if target is None or any(f.name == "area" for f in target.fields):
         return set()
+    twin = next((f for f in target.fields if "area" in f.name.split("_") and f.type in ("text", "choice")), None)
+    if twin is not None:                       # the planner already added one ("delivery_area"): it becomes the choice (D3)
+        twin.type, twin.options, twin.locked, twin.max_length = "choice", list(areas), True, None
+        twin.label = twin.label or "Delivery area"
+        return {f"{target.name}.{twin.name}"}
     address = next(f for f in target.fields if f.name == "address")
     at = target.fields.index(address) + 1
     target.fields.insert(at, DataField(name="area", type="choice", options=list(areas), label="Delivery area",

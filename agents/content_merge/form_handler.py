@@ -8,17 +8,22 @@ Each field becomes one form widget by its kind and type; two structured facts ge
 (network -> https link on that network) and `hours` (a week of opening hours). Images are stored as uploads and the
 values hold their ids.
 """
+import json
 import re
 from typing import Any
 
+from agents.catalogue import COMPONENTS_DIR
 from agents.clarification.policy import code_guard
+from agents.planning.owner_words import detail_label
 from agents.state import ContentField
 
 MAX_TEXT, MAX_LONG_TEXT, MAX_LIST_ITEMS = 200, 2_000, 30
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-SOCIAL = {"facebook": ("facebook.com", "fb.com"), "instagram": ("instagram.com",), "tiktok": ("tiktok.com",),
-          "youtube": ("youtube.com", "youtu.be"), "linkedin": ("linkedin.com",), "x": ("x.com", "twitter.com"),
-          "whatsapp": ("wa.me", "whatsapp.com")}
+# Social networks live in a JSON catalogue (components/social_networks.json), not in code: the hosts a link may use,
+# the profile link made from a name or @handle, and the name shown to the owner.
+_NETWORKS = json.loads((COMPONENTS_DIR / "social_networks.json").read_text(encoding="utf-8"))["networks"]
+SOCIAL = {n["id"]: tuple(n["hosts"]) for n in _NETWORKS}
+NETWORK_NAMES = {n["id"]: n["name"] for n in _NETWORKS}
 GROUPS = [("business", "Your business"), ("online", "Online"), ("photos", "Photos"), ("lists", "Lists"),
           ("more", "More details")]
 _BUSINESS = {"business_name", "logo", "about_text", "phone", "whatsapp", "email", "address", "hours", "badge",
@@ -73,7 +78,7 @@ def form_view(fields: list[ContentField], samples: dict[str, Any]) -> list[dict]
         own = [f for f in fields if group(f) == gid]
         if own:
             out.append({"id": gid, "title": title, "fields": [{
-                "key": f.key, "label": OWNER_LABELS.get(f.key, f.label), "widget": widget(f),
+                "key": f.key, "label": OWNER_LABELS.get(f.key) or detail_label(f.label), "widget": widget(f),
                 "required": f.required and f.key not in OPTIONAL,
                 "items": [{"name": i.name, "label": item_label(i.name),
                            "widget": "image" if i.kind == "image" or i.type == "image" else i.type,
@@ -145,9 +150,7 @@ def _typed(kind: str, value: Any, label: str, problems: Problems, key: str, asse
 
 
 # A name or handle becomes the network's own link (owners type "@ayeshascakes", not a whole link).
-PROFILE = {"facebook": "https://facebook.com/{}", "instagram": "https://instagram.com/{}",
-           "tiktok": "https://tiktok.com/@{}", "youtube": "https://youtube.com/@{}",
-           "linkedin": "https://linkedin.com/in/{}", "x": "https://x.com/{}"}
+PROFILE = {n["id"]: n["profile"] for n in _NETWORKS if n.get("profile")}
 _HANDLE = re.compile(r"^[A-Za-z0-9._-]{1,60}$")
 OPTIONAL = {"social_handles"}          # owners add only the networks they have; none is fine
 
@@ -181,7 +184,7 @@ def _social(value: Any, problems: Problems, key: str) -> dict | None:
             continue
         link = social_link(network, typed)
         if not link:
-            name = {"x": "X (Twitter)", "whatsapp": "WhatsApp"}.get(network, network.capitalize())
+            name = NETWORK_NAMES.get(network, network.capitalize())
             hint = "your WhatsApp number" if network == "whatsapp" else f"your {name} name (like @yourname) or link"
             problems[key] = f"Please check {name}: type {hint}." if network in SOCIAL else "Please check your social links."
             return None

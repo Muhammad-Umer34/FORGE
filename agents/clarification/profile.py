@@ -19,10 +19,11 @@ from agents.clarification.schemas import IntakeFact
 from agents.planning import data_patterns
 from agents.state import BusinessFact, ClarificationState
 
-MAX_FACTS = 30
+MAX_FACTS = 50
 # key -> (kind, repeatable, recipe switch whose options a choice must use)
 FACT_KEYS: dict[str, tuple[str, bool, tuple[str, str] | None]] = {
     "business_name": ("text", False, None),
+    "location": ("text", False, None),                      # where the business is: "Johar Town, Lahore" (not a delivery area)
     "phone": ("phone", False, None),
     "whatsapp": ("phone", False, None),
     "instagram": ("text", False, None),
@@ -35,6 +36,12 @@ FACT_KEYS: dict[str, tuple[str, bool, tuple[str, str] | None]] = {
     "branches": ("int:1:20", False, None),
     "item_options": ("choice", False, ("orders", "item_options")),
     "item_option": ("text", True, None),                    # a kind of option: size, flavour
+    # Day 2 of the friend-test plan (D-299): what a salon, clinic or school owner typed, kept as real rows at build.
+    "staff": ("text", True, None),                          # one person who serves customers, a first name
+    "item_price": ("pair:price", True, None),               # "Haircut=1500": the item's price in rupees
+    "item_minutes": ("pair:minutes", True, None),           # "Haircut=45": how long the service takes
+    "form_field": ("text", True, None),                     # one thing visitors fill in: "Class (Matric or FSc)"
+    "open_hours": ("hours", True, None),                    # "Monday=11:00-20:00" or "Monday=closed", one per day
 }
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
@@ -45,7 +52,10 @@ def key_help() -> str:
     for key, (kind, repeatable, switch) in FACT_KEYS.items():
         allowed = _options(switch)
         what = ("one of " + ", ".join(allowed)) if allowed else \
-            {"text": "short text, words from the request", "phone": "the number as written"}.get(kind.split(":")[0]) or \
+            {"text": "short text, words from the request", "phone": "the number as written",
+             "pair:price": "name=price in rupees, e.g. Haircut=1500", "pair:minutes": "name=minutes, e.g. Haircut=45",
+             "hours": "Day=HH:MM-HH:MM in 24 hours, or Day=closed, e.g. Monday=11:00-20:00 (one fact per day)",
+             }.get(kind) or {"text": "short text, words from the request", "phone": "the number as written"}.get(kind.split(":")[0]) or \
             ("a number" + (" (hours)" if key == "notice_hours" else " (km)" if key.endswith("_km") else ""))
         lines.append(f"- {key}: {what}{'; one fact per item' if repeatable else ''}")
     return "\n".join(lines)
@@ -89,10 +99,39 @@ def _checked(fact: IntakeFact, source_text: str) -> str | None:
         return value.lower() if value.lower() in _options(switch) else None
     if kind.startswith(("number", "int")):
         return _number(kind, value)
+    if kind.startswith("pair"):
+        name, _, number = value.partition("=")
+        number = _number("number:0:1000000" if kind.endswith("price") else "number:1:1440", number)
+        if not name.strip() or number is None or not evidence_found(name.strip(), source_text):
+            return None
+        if kind.endswith("price") and number not in re.sub(r"(?<=\d)[,.](?=\d{3}\b)", "", source_text):
+            return None                                   # a price must be a number the owner wrote
+        return f"{name.strip()}={number}"
+    if kind == "hours":
+        return _hours(value)
     if kind == "phone":
         digits = re.sub(r"\D", "", value)
         return value if 7 <= len(digits) <= 15 and digits in re.sub(r"\D", "", source_text) else None
     return value if evidence_found(value, source_text) else None            # text must come from the request
+
+
+DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+_HOURS = re.compile(r"^([a-z]+)=(?:closed|(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2}))$")
+
+
+def _hours(value: str) -> str | None:
+    """"monday=11:00-20:00" -> "Monday=11:00-20:00", "monday=closed" -> "Monday=closed"; None when it is not a day with
+    real times (the closing time later than the opening time: a night shift is not kept, KI-48)."""
+    m = _HOURS.match(value.strip().lower().replace(" ", ""))
+    day = next((d for d in DAY_NAMES if m and d.lower() == m.group(1)), None)
+    if not day:
+        return None
+    if value.strip().lower().endswith("closed"):
+        return f"{day}=closed"
+    a, b, c, d = (int(x) for x in m.groups()[1:])
+    if a > 23 or c > 23 or b > 59 or d > 59 or (c, d) <= (a, b):
+        return None
+    return f"{day}={a:02d}:{b:02d}-{c:02d}:{d:02d}"
 
 
 def facts_from_model(raw: list[IntakeFact], source_text: str,

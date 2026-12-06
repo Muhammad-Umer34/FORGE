@@ -35,7 +35,7 @@ from agents.clarification import slots
 from agents.clarification.prompts import PROMPT_VERSIONS
 from agents.gateway import model_for, provider
 from agents.planning.nodes import plan_view
-from agents.state import STATE_VERSION, Question, RequestInfo, RunConfig, initial_state
+from agents.state import STATE_VERSION, AgentArtifacts, Question, RequestInfo, RunConfig, initial_state
 from backend.core.config import settings
 from backend.core.deps import get_verified_user_id
 from backend.db.session import app_sessionmaker, get_session
@@ -77,6 +77,27 @@ def _run_config() -> RunConfig:
     )
 
 
+_PART_WORDS = {"database": "setting up where your site keeps its orders and bookings",
+               "backend": "connecting your forms to that storage",
+               "frontend": "putting the pages of your site together"}
+
+
+def build_outcome(values: dict) -> dict | None:
+    """How the build ended, read from the saved run (D-298): None when no build has finished, else
+    {"status": "done" | "failed", "reason": plain words, with no file names or error codes}. A finished build is
+    never reported as ready unless the Integration Agent said so."""
+    artifacts = values.get("artifacts") or {}
+    final = artifacts.get("integration")
+    if final is None or final.status not in ("done", "failed"):
+        return None
+    if final.status == "done":
+        return {"status": "done", "reason": ""}
+    broken = [_PART_WORDS[a] for a in ("database", "backend", "frontend") if a in artifacts and artifacts[a].status == "failed"]
+    reason = (f"The step of {' and '.join(broken)} did not finish." if broken
+              else "The parts of your site did not fit together.")
+    return {"status": "failed", "reason": reason + " This is a problem on our side, not something you did."}
+
+
 def _envelope(request_id: str, values: dict, interrupts) -> RequestEnvelope:
     if interrupts:
         payload = interrupts[0].value
@@ -84,8 +105,11 @@ def _envelope(request_id: str, values: dict, interrupts) -> RequestEnvelope:
 
     c, p = values["clarification"], values.get("planning")
     if c.status == "done" and p and p.status == "done":
-        return RequestEnvelope(request_id=request_id, status="planned",
-                               data=plan_view(values["plan"], p, values["run_config"].limits))
+        view = plan_view(values["plan"], p, values["run_config"].limits)
+        outcome = build_outcome(values)
+        if outcome:
+            view["build"] = outcome
+        return RequestEnvelope(request_id=request_id, status="planned", data=view)
     if c.status == "done" and p and p.status == "cancelled":
         return RequestEnvelope(request_id=request_id, status="cancelled")
     if c.status == "done" and p and p.status == "failed":
@@ -448,6 +472,36 @@ async def decide_plan(body: PlanDecision, http: Request, request_id: str = Depen
             held = None
             return await _record(http.app, session, _message(request_id, "processing", _BUILDING))
         return await _record(http.app, session, await _run(http.app, request_id, Command(resume=body.model_dump())))
+    finally:
+        if held is not None:
+            await held.__aexit__(None, None, None)
+
+
+@router.post("/{request_id}/retry-build", response_model=RequestEnvelope)
+async def retry_build(http: Request, request_id: str = Depends(_owned_request),
+                      session: AsyncSession = Depends(get_session)):
+    """Try a failed build again from the saved plan (D-298). Nothing is asked again and no planning call is made;
+    the build step runs from its start (a part already written is not written twice)."""
+    graph = http.app.state.forge_graph
+    held = service.one_step_at_a_time(request_id)
+    try:
+        await held.__aenter__()
+    except service.RunInProgress:
+        raise HTTPException(status.HTTP_409_CONFLICT, _STILL_WORKING)
+    try:
+        snapshot = await graph.aget_state(_config(request_id))
+        outcome = build_outcome(snapshot.values) if snapshot.values and not snapshot.interrupts else None
+        if not outcome or outcome["status"] != "failed":
+            raise HTTPException(status.HTTP_409_CONFLICT, "This site did not fail to build, so there is nothing to try again.")
+        try:   # free for the owner, but limited so a build that keeps failing is not repeated forever
+            await limits.take(session, (f"retry-build:{request_id}", settings.LIMIT_RESUMES_PER_REQUEST_HOUR, limits.HOUR))
+        except limits.RateLimited as error:
+            raise _limited(error, "This site was tried again many times in the last hour.")
+        fresh = {a: AgentArtifacts(agent=a, status="pending") for a in ("database", "backend", "frontend", "integration")}
+        await graph.aupdate_state(_config(request_id), {"artifacts": fresh}, as_node="after_planning")
+        start_in_background(http.app, request_id, None, held)
+        held = None
+        return await _record(http.app, session, _message(request_id, "processing", _BUILDING))
     finally:
         if held is not None:
             await held.__aexit__(None, None, None)

@@ -11,7 +11,7 @@ from agents.planning.assemble import form_sections, live_sections
 from agents.planning.content_schema import load_needs, needs_of, section_keys
 from agents.state import BuildPlan, ClarifiedBrief, Limits, RetrievalResult
 
-_FORBIDDEN = ("login", "password", "payment", "checkout", "card_number", "auth", "account")
+_FORBIDDEN = ("login", "password", "payment", "checkout", "card_number", "auth", "account")   # whole name parts, see _forbidden
 _REAL_DETAIL = re.compile(r"[\w.+-]+@[\w-]+\.\w+|https?://|www\.|\+?\d[\d\s-]{6,}\d")
 
 
@@ -152,9 +152,15 @@ def _data(plan: BuildPlan, limits: Limits) -> list[str]:
     if len(plan.api_routes) > limits.max_api_routes:
         out.append(f"12: {len(plan.api_routes)} routes, at most {limits.max_api_routes}")
     names = [e.name for e in plan.data_entities] + [r.path for r in plan.api_routes]
-    out += [f"12: '{n}' looks like a login or payment, which FORGE cannot build" for n in names
-            if any(w in n.lower() for w in _FORBIDDEN)]
+    out += [f"12: '{n}' looks like a login or payment, which FORGE cannot build" for n in names if _forbidden(n)]
     return out
+
+
+def _forbidden(name: str) -> bool:
+    """A login or payment word as a whole part of the name ("payments", "/api/auth/x", "card_number"), not letters
+    inside another word: "authors" and "accountant" are not logins (hard-coded-fixes plan step 2)."""
+    parts = "_" + "_".join(re.findall(r"[a-z0-9]+", name.lower())) + "_"
+    return any(f"_{w}_" in parts or f"_{w}s_" in parts for w in _FORBIDDEN)
 
 
 def _data_model(plan: BuildPlan, brief: ClarifiedBrief, limits: Limits) -> list[str]:

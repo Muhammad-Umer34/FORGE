@@ -5,11 +5,19 @@ The test-generation call sees only the confirmed brief. This module checks what 
 every test cites a real feature, nothing tests an unsupported item, every 'must' feature has a
 happy path, every form has a negative test. There is no cap on the number of tests (D-212).
 """
+from agents.catalogue import load_catalogue
 from agents.clarification.schemas import GeneratedTest
+from agents.planning.content_schema import load_needs
 from agents.state import AcceptanceTest, ClarifiedBrief
 
-# Features where visitors submit something (need a negative test, e.g. required field empty).
-FORM_FEATURES = {"contact-form", "order-request", "booking", "newsletter", "lead-capture"}
+
+def form_features() -> set[str]:
+    """Features where visitors submit something (need a negative test, e.g. required field empty): a component with an
+    `onSubmit` input, the same rule the planner uses for form sections (assemble.form_sections)."""
+    needs = load_needs()
+    return {c.feature_id for c in load_catalogue().components.values()
+            if any(n["name"] == "onSubmit" for n in (needs.get(c.component_id) or {}).get("needs", []))}
+
 
 
 def validate_tests(drafts: list[GeneratedTest], brief: ClarifiedBrief) -> tuple[list[AcceptanceTest], list[str]]:
@@ -30,7 +38,7 @@ def validate_tests(drafts: list[GeneratedTest], brief: ClarifiedBrief) -> tuple[
     for fid in must:
         if not any(d.requirement_ref == fid and d.kind == "happy_path" for d in valid):
             issues.append(f"no happy_path test for must-have feature '{fid}'")
-    for fid in feature_ids & FORM_FEATURES:
+    for fid in feature_ids & form_features():
         if not any(d.requirement_ref == fid and d.kind == "negative" for d in valid):
             issues.append(f"no negative test for form feature '{fid}'")
 
@@ -38,7 +46,7 @@ def validate_tests(drafts: list[GeneratedTest], brief: ClarifiedBrief) -> tuple[
     chosen: list[GeneratedTest] = []
     for fid in must:
         chosen += [d for d in valid if d.requirement_ref == fid and d.kind == "happy_path"][:1]
-    for fid in sorted(feature_ids & FORM_FEATURES):
+    for fid in sorted(feature_ids & form_features()):
         chosen += [d for d in valid if d.requirement_ref == fid and d.kind == "negative"][:1]
     chosen += [d for d in valid if d not in chosen]
 

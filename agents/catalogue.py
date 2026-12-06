@@ -37,7 +37,7 @@ class Feature:
     user_phrases: tuple[str, ...]
     not_for: tuple[tuple[str, str], ...]  # (feature_id, reason) that this feature is often confused with
     needs_fact: tuple[str, ...] = ()     # suggested only when the owner gave one of these facts (Day 3)
-    implied_by: tuple[tuple[str, int], ...] = ()   # (fact key, at least) that make the feature part of the site
+    implied_by: tuple[tuple[str, int | None], ...] = ()   # (fact key, at least) that make the feature part of the site; None: any value said for sure
 
     @property
     def main_page(self) -> str | None:
@@ -149,7 +149,8 @@ def _build_features(components: list[dict[str, Any]]) -> dict[str, Feature]:
             user_phrases=tuple(p for c in comps for p in c.get("userPhrases") or []),
             not_for=tuple(not_for.items()),
             needs_fact=tuple(dict.fromkeys(k for c in comps for k in c.get("needsFact") or [])),
-            implied_by=tuple((i["fact"], int(i["atLeast"])) for c in comps for i in c.get("impliedBy") or []),
+            implied_by=tuple((i["fact"], int(i["atLeast"]) if "atLeast" in i else None)
+                             for c in comps for i in c.get("impliedBy") or []),
         )
     return features
 

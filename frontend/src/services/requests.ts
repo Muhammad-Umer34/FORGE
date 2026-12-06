@@ -28,6 +28,11 @@ export function decidePlan(projectId: string, requestId: string, decision: PlanD
   return apiFetch(`${one(projectId, requestId)}/plan`, { method: "POST", body: JSON.stringify(decision) });
 }
 
+/** Try a failed build again from the saved plan (D-298). */
+export function retryBuild(projectId: string, requestId: string): Promise<RequestEnvelope> {
+  return apiFetch(`${one(projectId, requestId)}/retry-build`, { method: "POST" });
+}
+
 /** Continue a paused request from its last saved step. */
 export function resumeRequest(projectId: string, requestId: string): Promise<RequestEnvelope> {
   return apiFetch(`${one(projectId, requestId)}/resume`, { method: "POST" });

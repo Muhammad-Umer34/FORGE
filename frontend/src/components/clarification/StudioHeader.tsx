@@ -61,6 +61,7 @@ function AccountMenu() {
 }
 
 interface StudioHeaderProps {
+  failed?: boolean;            // the build ended badly: the last step shows "failed" (D-298)
   step?: Step;                 // shows the progress steps (project page only)
   projectName?: string;        // shows "Projects / name" as a way back
   onStartOver?: () => void;
@@ -69,7 +70,7 @@ interface StudioHeaderProps {
   detailsHref?: string;        // the project's "Your business details" page (D-259)
 }
 
-export function StudioHeader({ step, projectName, onStartOver, busy, dataHref, detailsHref }: StudioHeaderProps) {
+export function StudioHeader({ step, failed, projectName, onStartOver, busy, dataHref, detailsHref }: StudioHeaderProps) {
   const current = step ? STEPS.findIndex((s) => s.id === step) : -1;
 
   return (
@@ -99,12 +100,15 @@ export function StudioHeader({ step, projectName, onStartOver, busy, dataHref, d
             <ol className="flex items-center gap-1 text-[13px]">
               {STEPS.map((s, i) => {
                 const state = i < current ? "done" : i === current ? "current" : "next";
+                const bad = failed && state === "current";
                 return (
                   <li key={s.id} className="flex items-center gap-1">
                     <span
                       aria-current={state === "current" ? "step" : undefined}
                       className={
-                        state === "current"
+                        bad
+                          ? "rounded-md bg-alert-soft px-2.5 py-1 font-medium text-alert"
+                          : state === "current"
                           ? "rounded-md bg-ember-soft px-2.5 py-1 font-medium text-ember-strong"
                           : state === "done"
                             ? "px-2.5 py-1 text-ink-muted"
@@ -112,6 +116,7 @@ export function StudioHeader({ step, projectName, onStartOver, busy, dataHref, d
                       }
                     >
                       {s.label}
+                      {bad ? " (failed)" : ""}
                     </span>
                     {i < STEPS.length - 1 && <span aria-hidden="true" className="h-px w-4 bg-line" />}
                   </li>

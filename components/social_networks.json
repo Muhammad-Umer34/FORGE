@@ -1,0 +1,64 @@
+{
+  "_about": "Social networks the business details form accepts: the hosts a link may use, the profile link made from a name or @handle ({} is the handle), and the name shown to the owner. Read by agents/content_merge/form_handler.py.",
+  "networks": [
+    {
+      "id": "facebook",
+      "name": "Facebook",
+      "hosts": [
+        "facebook.com",
+        "fb.com"
+      ],
+      "profile": "https://facebook.com/{}"
+    },
+    {
+      "id": "instagram",
+      "name": "Instagram",
+      "hosts": [
+        "instagram.com"
+      ],
+      "profile": "https://instagram.com/{}"
+    },
+    {
+      "id": "tiktok",
+      "name": "TikTok",
+      "hosts": [
+        "tiktok.com"
+      ],
+      "profile": "https://tiktok.com/@{}"
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "hosts": [
+        "youtube.com",
+        "youtu.be"
+      ],
+      "profile": "https://youtube.com/@{}"
+    },
+    {
+      "id": "linkedin",
+      "name": "LinkedIn",
+      "hosts": [
+        "linkedin.com"
+      ],
+      "profile": "https://linkedin.com/in/{}"
+    },
+    {
+      "id": "x",
+      "name": "X (Twitter)",
+      "hosts": [
+        "x.com",
+        "twitter.com"
+      ],
+      "profile": "https://x.com/{}"
+    },
+    {
+      "id": "whatsapp",
+      "name": "WhatsApp",
+      "hosts": [
+        "wa.me",
+        "whatsapp.com"
+      ]
+    }
+  ]
+}

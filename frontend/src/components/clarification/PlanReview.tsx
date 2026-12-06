@@ -16,6 +16,7 @@ interface PlanReviewProps {
   error: string | null;
   onDecide: (decision: PlanDecision) => void;
   onStartOver: () => void;
+  onRetry?: () => void;
 }
 
 /** One folded part of the plan: the title and a one-line summary; the details open on click. */
@@ -49,7 +50,8 @@ const names = (items: string[], empty = "None") => (items.length ? items.join(",
 // Plans saved before D-263 still carry raw placeholders such as {business_name}.
 const plain = (text: string) => text.replace(/\{([a-z0-9_]+)\}/g, (_, key: string) => `your ${key.replace(/_/g, " ")}`);
 
-export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver }: PlanReviewProps) {
+export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver, onRetry }: PlanReviewProps) {
+  const failed = approved && plan.build?.status === "failed";
   const [editing, setEditing] = useState(false);
   const [changeText, setChangeText] = useState("");
   const [cancelArmed, setCancelArmed] = useState(false);
@@ -254,7 +256,23 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver 
       )}
 
       <div className="sticky bottom-0 z-10 -mx-5 mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-line bg-paper/95 px-5 py-4 backdrop-blur-sm sm:-mx-8 sm:px-8">
-        {approved ? (
+        {failed ? (
+          <>
+            <div role="alert" className="w-full rounded-lg bg-alert-soft px-4 py-3 text-[14px] text-alert">
+              <p className="font-medium">Your site could not be finished.</p>
+              <p className="mt-1">{plan.build?.reason}</p>
+              <p className="mt-1 text-[13px]">The team can see what went wrong. Your answers and plan are saved.</p>
+            </div>
+            {onRetry && (
+              <button type="button" onClick={onRetry} disabled={busy} className="rounded-lg bg-ink px-5 py-2.5 text-[14px] font-medium text-paper transition-all duration-200 hover:bg-ember-strong active:translate-y-px disabled:cursor-not-allowed disabled:bg-surface-sunk disabled:text-ink-faint">
+                Try again
+              </button>
+            )}
+            <button type="button" onClick={onStartOver} className={`ml-auto ${linkButton}`}>
+              Start over
+            </button>
+          </>
+        ) : approved ? (
           <>
             <p className="text-[13px] text-ink-muted">Your site is built from this plan. Its live preview is above.</p>
             <button type="button" onClick={onStartOver} className={`ml-auto ${linkButton}`}>

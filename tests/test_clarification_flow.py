@@ -532,3 +532,82 @@ def test_a_choice_is_shown_in_the_owners_chosen_words(graph, monkeypatch):
     report, _, screen = run_owner_request(graph, monkeypatch, next(r for r in OWNER_REQUESTS if r["id"] == "R6"))
     line = next(h for h in screen["heard"] if h["asked"] == "Delivery and takeaway")
     assert line["status"] == "Your choice" and line["detail"] == "Customers choose pickup or delivery on the order form."
+
+
+def test_a_change_keeps_the_theme_and_ticked_extras_the_owner_picked(graph, monkeypatch):
+    """Friend test B3 (D-301): the owner picks a look, then uses "Change something": the look must not go back."""
+    from agents.clarification.schemas import EditInterpretation
+    monkeypatch.setattr(nodes, "call_structured", fake_model({
+        IntakeOutput: BAKERY_INTAKE, GeneratedTests: bakery_tests, BriefReview: BriefReview(),
+        EditInterpretation: EditInterpretation(understood=True, style_hint="warmer"),
+    }))
+    result, config = start(graph, "a website for my bakery with our menu")
+    q = pending(result)
+    result = graph.invoke(Command(resume={"question_id": q["question_id"], "kind": "option",
+                                          "option_ids": ["order-request"]}), config)
+    result, _ = data_questions(graph, result, config, answer=True)
+    screen = pending(result)
+    picked = next(th for th in screen["themes"] if th["id"] != screen["theme_selected"])
+    extra = [e["id"] for e in screen["extras"][:1]]
+    result = graph.invoke(Command(resume={"decision": "edit", "edit_text": "make it warmer",
+                                          "theme_id": picked["id"], "ticked_extra_ids": extra}), config)
+    again = pending(result)
+    assert again["type"] == "confirmation"
+    assert again["theme_selected"] == picked["id"]                      # not back to the default
+    kept = {f["id"] for f in again.get("features", [])} if isinstance(again.get("features"), list) else set()
+    assert not extra or extra[0] in kept or extra[0] not in {e["id"] for e in again["extras"]}   # an extra stays in the site
+
+
+def test_a_typed_answer_to_which_did_you_mean_ends_the_question(graph, monkeypatch):
+    """Friend test B6 (D-301): "None of these fit, I'll type my own" must not start the same question again."""
+    two_ways = IntakeOutput(
+        message_kind="website_request", detected_language="en", romanized=False, purpose_known=True, is_business=True,
+        business_type="academy", goal="Show subjects and fees", items=[
+            IntakeItem(text="a table of subjects with monthly fees", kind="feature",
+                       evidence="a table of subjects with monthly fees", candidate_feature_id="menu-catalog",
+                       alternative_feature_id="services-price-list")])
+    typed = AnswerInterpretation(understood=True, new_items=[
+        IntakeItem(text="A table of subjects with monthly fees", kind="feature",
+                   evidence="subjects with monthly fees", candidate_feature_id="menu-catalog",
+                   alternative_feature_id="services-price-list")])
+    monkeypatch.setattr(nodes, "call_structured", fake_model({
+        IntakeOutput: two_ways, AnswerInterpretation: typed, GeneratedTests: bakery_tests, BriefReview: BriefReview()}))
+    result, config = start(graph, "a website for my academy with a table of subjects with monthly fees")
+    q = pending(result)
+    if q["kind"] == "B":                                              # how visitors contact: not the point of this test
+        from agents.clarification.slots import NO_VISITOR_ACTION
+        result = graph.invoke(Command(resume={"question_id": q["question_id"], "kind": "option",
+                                              "option_ids": [NO_VISITOR_ACTION]}), config)
+        q = pending(result)
+    assert q["kind"] == "C"
+    result = graph.invoke(Command(resume={"question_id": q["question_id"], "kind": "other",
+                                          "text": "a table of subjects with monthly fees"}), config)
+    q = pending(result)
+    assert not q or q.get("kind") != "C"                              # asked once, not again
+    items = clarification_now(graph, config).requested_items
+    assert len(items) == 1 and items[0].resolution == "custom"
+
+
+def test_a_salons_location_is_a_fact_not_a_delivery_area():
+    """Friend test B7 (D-301): the intake reading has a place for where a business is, and says delivery areas are
+    only for places the owner delivers to; nothing in code guesses which is which."""
+    from agents.clarification import profile
+    from agents.clarification.schemas import EditInterpretation, IntakeFact, IntakeOutput
+    text = "Ladies salon in Johar Town, Lahore. Haircuts and facials."
+    kept, _ = profile.facts_from_model([IntakeFact(key="location", value="Johar Town, Lahore", evidence="in Johar Town, Lahore")], text)
+    assert [(f.key, f.value) for f in kept] == [("location", "Johar Town, Lahore")]
+    for model in (IntakeOutput, EditInterpretation):
+        words = model.model_fields["service_areas"].description
+        assert "DELIVER" in words and "not a delivery area" in words
+    assert "location" in profile.key_help()
+
+
+def test_notes_do_not_send_the_owner_to_a_button_that_is_gone():
+    """Friend test B5 (D-301): after the last change, no note says to use "Change something"."""
+    from agents.clarification.brief import _without_change_asks
+    note = 'We may not have covered: "online fees". Use "Change something" to add it.'
+    assert _without_change_asks(note, True) == note
+    assert _without_change_asks(note, False) == 'We may not have covered: "online fees".'
+    assert _without_change_asks('Use "Change something" to add it.', False) == ""
+    assert _without_change_asks("We can set the notice to 2 hours, 1 day or 2 days; use Change something to pick one.", False) \
+        == "We can set the notice to 2 hours, 1 day or 2 days."

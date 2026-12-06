@@ -81,6 +81,12 @@ def form_specs(plan: BuildPlan) -> dict[str, dict]:
             continue
         hidden = worked_out(e)
         fields = [_field(f, by_name) for f in e.fields if f.name not in hidden and not (f.type == "reference" and f.multiple)]
+        for r in e.rules:                  # an address only for delivery (friend test D3): shown when its rule applies
+            p = r.params
+            asked = next((f for f in fields if f["name"] == p.get("when_field")), None)
+            target = next((f for f in fields if f["name"] == p.get("field")), None)
+            if r.enabled and r.kind == "required_if" and asked and target and p.get("when_value") in (asked.get("options") or []):
+                target["showWhen"] = {"field": asked["name"], "value": p["when_value"]}
         consent = rule.consent_required if rule else any(f.personal for f in e.fields)
         spec = {"table": e.name, "label": e.label, "fields": fields, "consent": consent,
                 "texts": {k: texts[f"{sid}.{k}"] for k in FORM_TEXTS if texts.get(f"{sid}.{k}")}}
