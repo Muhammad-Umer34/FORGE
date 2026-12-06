@@ -243,3 +243,36 @@ def test_variant_dropped_uses_library_part():
     plan, menu, _, _ = _variant_site()
     page = compile_site(plan, "restaurant", "req_x", {})["app/menu/page.tsx"]
     assert "<MenuCatalogGrid " in page and "asItems(rows_" in page
+
+
+# ---------------------------------------------------------------- shown visitor reviews (agent-plumbing Day 2, D-295)
+def _plan_with_reviews():
+    from agents.planning import data_patterns as dp
+    from agents.state import PlannedComponent
+    from test_backend_agent import salon_plan
+    plan = salon_plan()
+    entities, _ = dp.expand([{"pattern": "reviews", "feature_ids": ["testimonials"]}])
+    plan.data_entities += entities
+    plan.components.append(PlannedComponent(section_id="home.testimonials", page="home", order=5,
+                                            feature_id="testimonials", component_id="testimonials"))
+    next(p for p in plan.pages if p.route == "/").section_ids.append("home.testimonials")
+    return plan
+
+
+def test_testimonials_show_the_approved_reviews_and_keep_the_typed_list_as_a_fallback():
+    from agents.backend_generator.site_lists import column_map, owner_fields, site_lists
+    plan = _plan_with_reviews()
+    assert site_lists(plan)["home.testimonials"] == "reviews"
+    assert column_map(plan, "home.testimonials") == {"quote": ["comment", "long_text"], "author": ["name", "text"],
+                                                     "rating": ["rating", "number"]}      # the role has no column
+    page = compile_site(plan, "hair salon", "req_x")["app/page.tsx"]
+    assert 'await siteRows("reviews")' in page and "items={asItems(rows_reviews" in page
+    assert "testimonials" in {f.key for f in owner_fields(plan)} or "photos" in {f.key for f in owner_fields(plan)}
+    assert site_lists(plan)["services.services-price-list"] == "services"              # the price list is unchanged
+
+
+def test_without_a_reviews_table_testimonials_stay_the_typed_list():
+    from agents.backend_generator.site_lists import site_lists
+    plan = _plan_with_reviews()
+    plan.data_entities = [e for e in plan.data_entities if e.name != "reviews"]
+    assert "home.testimonials" not in site_lists(plan)

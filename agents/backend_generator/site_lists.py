@@ -14,6 +14,16 @@ COLUMN_FOR = {"name": ("name", "title"), "title": ("name", "title"), "price": ("
               "image": ("photo", "image"), "id": ("id",)}
 
 
+# Review column -> the Testimonials item input it shows (the reviewer's role is not asked for, so it stays empty).
+REVIEW_COLUMN_FOR = {"quote": ("comment",), "author": ("name",), "rating": ("rating",)}
+REVIEW_SECTIONS = ("testimonials",)          # shortcut: only Testimonials shows reviews today; add a component id here to show them elsewhere
+
+
+def reviews_table(plan: BuildPlan) -> DataEntity | None:
+    """The record type of visitor reviews the owner shows (a submission table with a public status)."""
+    return next((e for e in plan.data_entities if e.role == "submission" and e.public_status and e.public_columns), None)
+
+
 def _sells(e: DataEntity) -> bool:
     names = {f.name for f in e.fields}
     return e.role == "catalogue" and bool(names & {"name", "title"}) and any(f.type == "money" for f in e.fields)
@@ -21,8 +31,8 @@ def _sells(e: DataEntity) -> bool:
 
 def _items_need(section, specs) -> dict | None:
     """The section's list of things for sale: the list input whose content keys include "items"."""
-    return next((n for n in needs_of(section, specs) if n["kind"] == "list" and "items" in (n.get("content_keys") or [])),
-                None)
+    return next((n for n in needs_of(section, specs) if n["kind"] == "list" and ("items" in (n.get("content_keys") or [])
+                 or (section.component_id in REVIEW_SECTIONS and n["name"] == "items"))), None)
 
 
 def site_lists(plan: BuildPlan) -> dict[str, str]:
@@ -33,8 +43,12 @@ def site_lists(plan: BuildPlan) -> dict[str, str]:
     tables = [e for e in plan.data_entities if _sells(e)]
     forms = set(form_sections(plan))                     # forms draw the code-built form, not a list
     out = {}
+    shown = reviews_table(plan)
     for c in plan.components:
-        if not tables or c.section_id in forms or not _items_need(c, specs):
+        if shown and c.component_id in REVIEW_SECTIONS and not c.custom and c.section_id not in forms                 and _items_need(c, specs):
+            out[c.section_id] = shown.name       # approved reviews; the typed list stays as the fallback
+            continue
+        if not tables or c.section_id in forms or c.component_id in REVIEW_SECTIONS or not _items_need(c, specs):
             continue
         table = next((e for e in tables if c.feature_id in e.feature_ids), tables[0] if len(tables) == 1 else None)
         if table:
@@ -56,7 +70,8 @@ def column_map(plan: BuildPlan, section_id: str) -> dict[str, list[str]]:
     types = {f.name: f.type for f in table.fields} | {"id": "id"}
     out = {}
     for f in (_items_need(section, specs) or {}).get("item_fields") or []:
-        column = next((c for c in COLUMN_FOR.get(f["name"], ()) if c in types), None)
+        column = next((c for c in (REVIEW_COLUMN_FOR if table.public_status else COLUMN_FOR).get(f["name"], ())
+                       if c in types), None)
         if column:
             out[f["name"]] = [column, types[column]]
     return out
@@ -69,7 +84,7 @@ def owner_fields(plan: BuildPlan) -> list[ContentField]:
     forms, lists = set(form_specs(plan)), site_lists(plan)
     from_data: dict[str, set[str]] = {}                  # section id -> its keys that Site data supplies
     for c in plan.components:
-        if c.section_id in lists:
+        if c.section_id in lists and lists[c.section_id] != getattr(reviews_table(plan), "name", None):
             listed = _items_need(c, specs)["name"]
             from_data[c.section_id] = {k for n, k in section_keys(c, specs)
                                        if n["kind"] == "list" and n["name"] in (listed, "categories")}

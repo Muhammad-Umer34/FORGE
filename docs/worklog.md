@@ -6,6 +6,11 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Agent plumbing, Day 2: Testimonials shows the approved reviews (D-295)
+- `site_lists.py`: a second list kind (the reviews table) bound to Testimonials with its own column map; Testimonials never takes a price list; the typed list stays as the fallback. `site_template/lib/site-lists.ts`: number columns arrive as numbers (stars). Integration I3/I5 and the backend gate know shown-review tables.
+- Tests: compile test (page reads `reviews`, column map, price list unchanged) and the case with no reviews table (`tests/test_frontend_compiler.py`).
+- Left: the review form (a custom part that sends name, rating, comment; Day 4), clarification question (Day 3). No paid call, no commit.
+
 ## 2026-12-06 · Agent plumbing, Day 1: visitor reviews in the data layer (D-294)
 - Plan `plans/agent-plumbing-plan.md` (five days), reviewed by Opus 5.5; every change accepted (status instead of a visible switch, an allow-list of public columns, no new role, no hook, check numbers from 32).
 - Built: recipe `reviews`; `DataEntity.public_status/public_columns` into the contract; `list_public` for approved reviews only (status exact, no samples, allow-listed columns, newest 20); own write allowance and a cap of 200 waiting reviews; plan check 32.

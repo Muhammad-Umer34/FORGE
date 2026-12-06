@@ -61,6 +61,10 @@ def run_gate(storage, plan: BuildPlan, specs: dict[str, dict]) -> tuple[int, int
                                _refused(site_data, storage, table, {**payload, "gate_unknown": "x"}, conn,
                                         "gate_unknown")))
             for e in plan.data_entities:
+                if e.public_status:                                # shown reviews: only the allow-listed columns
+                    listed = site_data.list_public(storage, e.name, conn)
+                    checks.append((f"{e.name}: the public list holds only its allow-listed columns",
+                                   all(set(r) <= {"id", *e.public_columns} for r in listed)))
                 if e.role in ("catalogue", "setting"):
                     personal = {f.name for f in e.fields if f.personal}
                     listed = site_data.list_public(storage, e.name, conn)
