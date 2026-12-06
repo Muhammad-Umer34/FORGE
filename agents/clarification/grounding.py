@@ -174,19 +174,22 @@ def fact_value(c: ClarificationState, key: str) -> str | None:
     return fact.value if fact else None
 
 
-ORDER_FACTS = ("fulfilment", "delivery_radius_km")      # said for sure: the owner already takes orders by delivery or pick-up
+def implied(c: ClarificationState, feature) -> bool:
+    """A fact the owner said for sure makes the feature part of the site (catalogue `impliedBy`): a number at least
+    `atLeast`, or with no `atLeast` any value (how orders are delivered or picked up needs the order form)."""
+    for key, at_least in feature.implied_by:
+        value = fact_value(c, key)
+        if value and (at_least is None or (value.isdigit() and int(value) >= at_least)):
+            return True
+    return False
 
 
 def add_implied(c: ClarificationState, cat: Catalogue) -> None:
     """A feature that a fact already needs is part of the site, not a suggestion: two branches need the location map,
     and how orders are delivered or picked up needs the order form (so "how should visitors order?" is not asked)."""
-    if "order-request" in cat.features and any(fact_value(c, key) for key in ORDER_FACTS):
-        add_match(c, cat, "order-request", "user_stated")
     for feature in cat.features.values():
-        for key, at_least in feature.implied_by:
-            value = fact_value(c, key)
-            if value and value.isdigit() and int(value) >= at_least:
-                add_match(c, cat, feature.feature_id, "user_stated")
+        if implied(c, feature):
+            add_match(c, cat, feature.feature_id, "user_stated")
 
 
 def custom_items(c: ClarificationState) -> list[RequestedItem]:

@@ -103,7 +103,9 @@ OVERRIDES: dict[tuple[str, str], dict] = {
     ("menu-catalog-grid", "items"): {"content_keys": ["items", "photos", "prices"]},
     ("image-gallery", "items"): {"content_keys": ["photos"]},
     ("pricing-table", "plans"): {"content_keys": ["prices"]},
-    ("testimonials", "items"): {"content_keys": ["photos"]},
+    # shows_reviews: the list can show approved visitor reviews; item input -> review column (agent-plumbing Day 4)
+    ("testimonials", "items"): {"content_keys": ["photos"],
+                                "shows_reviews": {"quote": "comment", "author": "name", "rating": "rating"}},
     ("location-map", "branches"): OPTIONAL,                      # two or more: one card each; else the single address
     ("team-grid", "members"): {"content_keys": ["photos"]},
     ("logo-cloud", "logos"): {"content_keys": ["logo"]},

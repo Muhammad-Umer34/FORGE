@@ -79,11 +79,8 @@ export function Footer({
 
     setIsSubmitting(true)
     try {
-      if (onNewsletterSubmit) {
-        await onNewsletterSubmit(email)
-      } else {
-        await new Promise((resolve) => setTimeout(resolve, 600))
-      }
+      if (!onNewsletterSubmit) return        // nothing stores the address: never say "subscribed" (D-298)
+      await onNewsletterSubmit(email)
       setIsSubscribed(true)
       setEmail("")
     } catch {
@@ -142,7 +139,7 @@ export function Footer({
           </div>
 
           {/* Navigation Columns (5 cols) */}
-          <div className={cn("grid grid-cols-2 sm:grid-cols-3 gap-8", variant === "columns" && "lg:col-span-5")}>
+          <div className={cn("grid grid-cols-2 sm:grid-cols-3 gap-8", variant === "columns" && (onNewsletterSubmit ? "lg:col-span-5" : "lg:col-span-8"))}>
             {columns.map((col, idx) => (
               <div key={idx} className="space-y-3">
                 <h4 className="font-semibold text-xs text-foreground uppercase tracking-wider">
@@ -164,7 +161,8 @@ export function Footer({
             ))}
           </div>
 
-          {/* Newsletter Column (3 cols) */}
+          {/* Newsletter Column (3 cols): only when something stores the address (D-298) */}
+          {onNewsletterSubmit && (
           <div className={cn("space-y-3", variant === "columns" && "lg:col-span-3")}>
             <h4 className="font-semibold text-xs text-foreground uppercase tracking-wider">
               {newsletterTitle}
@@ -201,22 +199,12 @@ export function Footer({
               </form>
             )}
           </div>
+          )}
         </div>
 
         {/* Copyright Bottom Bar */}
         <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
           <p>{copyright}</p>
-          <div className="flex items-center gap-6">
-            <a href="#" className="hover:text-foreground transition-colors">
-              Privacy Policy
-            </a>
-            <a href="#" className="hover:text-foreground transition-colors">
-              Terms of Service
-            </a>
-            <a href="#" className="hover:text-foreground transition-colors">
-              Cookie Settings
-            </a>
-          </div>
         </div>
       </div>
     </footer>

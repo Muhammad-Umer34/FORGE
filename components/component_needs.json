@@ -975,6 +975,11 @@
         "content_keys": [
           "photos"
         ],
+        "shows_reviews": {
+          "quote": "comment",
+          "author": "name",
+          "rating": "rating"
+        },
         "item_fields": [
           {
             "name": "quote",

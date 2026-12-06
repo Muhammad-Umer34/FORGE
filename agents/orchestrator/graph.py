@@ -91,6 +91,19 @@ def data_step(state: GraphState) -> dict:
     return {"artifacts": {"database": database, "backend": backend}}
 
 
+def _stated_details(plan) -> dict:
+    """Opening hours and the business name the owner gave in the request, in the shape of the details form, so the
+    first build shows them and not sample values. Empty when they gave none."""
+    from agents.database_generator.owner_rows import stated_hours
+    facts = [f.model_dump() for f in plan.profile]
+    out = {}
+    if hours := stated_hours({"profile": facts}):
+        out["hours"] = hours
+    if name := next((f["value"] for f in facts if f["key"] == "business_name" and f["sure"]), None):
+        out["business_name"] = name
+    return out
+
+
 def frontend_step(state: GraphState) -> dict:
     """The Frontend Agent writes the site (D-240), with a live preview and the build gate when the run turns them on.
     Repeat-safe: an unchanged file is not written again (P13)."""
@@ -100,10 +113,13 @@ def frontend_step(state: GraphState) -> dict:
         logo = getattr(active_store(), "logo_url", lambda _: None)(state["request"].project_id)   # the owner's own logo
     except Exception:                      # a missing logo must never stop a build
         logo = None
+    said = _stated_details(state["plan"])                  # what the owner typed in the request (D-299)
+    if logo:
+        said["logo"] = logo
     artifacts, usage = frontend_agent.run(state["plan"], brief.business_type if brief else None,
                                           state["request"].request_id, state["run_config"], get_stream_writer(),
                                           budget_left(state),   # custom parts spend only what the run has left
-                                          details={"logo": logo} if logo else None)
+                                          details=said or None)
     return {"artifacts": {"frontend": artifacts}, "usage": usage}
 
 
@@ -112,6 +128,7 @@ def integrate(state: GraphState) -> dict:
     result = integration_agent.run(state["plan"], state["request"].request_id, state.get("artifacts") or {},
                                    get_stream_writer())
     _drop_samples(state)
+    _add_owner_rows(state)
     return {"artifacts": {"integration": result}}
 
 
@@ -126,6 +143,24 @@ def _drop_samples(state: GraphState) -> None:
         contract = json.loads(active_store().read(state["request"].request_id)["db/schema.json"])
         site_data.clear_samples(site_data.Storage(state["request"].project_id, contract["schema"], "", contract))
     except Exception:                      # the owner can still clear them on the Site data page
+        pass
+
+
+def _add_owner_rows(state: GraphState) -> None:
+    """What the owner typed in the request (services, prices, staff, opening hours) goes into Site data as real rows
+    (D-299). Never stops a build: the owner can still add them by hand."""
+    database = (state.get("artifacts") or {}).get("database")
+    if not (state["run_config"].database and database and database.status == "done"):
+        return
+    try:
+        from agents.database_generator import owner_rows
+        from agents.file_store import active_store
+        from backend.services import site_data
+        contract = json.loads(active_store().read(state["request"].request_id)["db/schema.json"])
+        from agents.database_generator.provision import role_for
+        owner_rows.add_rows(site_data.Storage(state["request"].project_id, contract["schema"], role_for(contract["schema"]),
+                                              contract), state["plan"])
+    except Exception:
         pass
 
 

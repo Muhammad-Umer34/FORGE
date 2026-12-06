@@ -104,6 +104,9 @@ async def _kept_in_site_data(session: AsyncSession, project_id: uuid.UUID, plan:
     return {"site_lists": lists, "site_data_names": names}
 
 
+from agents.database_generator.owner_rows import stated_hours  # noqa: E402  (D-299)
+
+
 @router.get("")
 async def get_details(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_verified_user_id),
                       session: AsyncSession = Depends(get_session)):
@@ -112,8 +115,16 @@ async def get_details(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_ve
         return refused
     fields, values = _fields(plan), await _values(session, project_id)
     done, total = filled(fields, values)
+    shown = {f.key: values[f.key] for f in fields if f.key in values}
+    if "business_name" not in shown and any(f.key == "business_name" for f in fields):
+        project = await session.get(Project, project_id)         # the project's name is the business's name until changed
+        if project and project.name.strip():
+            shown["business_name"] = project.name.strip()
+    said = stated_hours(plan)
+    if said and "hours" not in shown and any(f.key == "hours" for f in fields):
+        shown["hours"] = said                                      # what the owner typed in the request (D-299)
     return {"ok": True, "groups": form_view(fields, plan.get("sample_content") or {}),
-            "values": {f.key: values[f.key] for f in fields if f.key in values},
+            "values": shown,
             "images": await _images(session, project_id), "required_filled": done, "required_total": total,
             **await _kept_in_site_data(session, project_id, plan)}
 

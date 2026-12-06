@@ -5,7 +5,7 @@ menu, a product grid, a price list) shows the site's catalogue table, read when 
 one list in one place. The business details form then stops asking for that list, and for the inputs of sections
 that are now the code-built order or booking form. All by code, from the plan; the stored plan is not changed.
 """
-from agents.planning.content_schema import needs_of, section_keys
+from agents.planning.content_schema import load_needs, needs_of, section_keys
 from agents.state import BuildPlan, ContentField, DataEntity
 
 # Item input -> the catalogue columns it can show, in order of preference.
@@ -14,9 +14,15 @@ COLUMN_FOR = {"name": ("name", "title"), "title": ("name", "title"), "price": ("
               "image": ("photo", "image"), "id": ("id",)}
 
 
-# Review column -> the Testimonials item input it shows (the reviewer's role is not asked for, so it stays empty).
-REVIEW_COLUMN_FOR = {"quote": ("comment",), "author": ("name",), "rating": ("rating",)}
-REVIEW_SECTIONS = ("testimonials",)          # shortcut: only Testimonials shows reviews today; add a component id here to show them elsewhere
+def review_need(component_id: str | None) -> dict | None:
+    """The list input of a library component that can show visitor reviews: component_needs.json marks it with
+    `shows_reviews` (item input -> review column). The catalogue decides, not a list of component ids here."""
+    entry = load_needs().get(component_id or "")
+    return next((n for n in (entry["needs"] if entry else []) if n.get("shows_reviews")), None)
+
+
+def shows_reviews(component_id: str | None) -> bool:
+    return review_need(component_id) is not None
 
 
 def reviews_table(plan: BuildPlan) -> DataEntity | None:
@@ -32,7 +38,7 @@ def _sells(e: DataEntity) -> bool:
 def _items_need(section, specs) -> dict | None:
     """The section's list of things for sale: the list input whose content keys include "items"."""
     return next((n for n in needs_of(section, specs) if n["kind"] == "list" and ("items" in (n.get("content_keys") or [])
-                 or (section.component_id in REVIEW_SECTIONS and n["name"] == "items"))), None)
+                 or (shows_reviews(section.component_id) and n["name"] == review_need(section.component_id)["name"]))), None)
 
 
 def site_lists(plan: BuildPlan) -> dict[str, str]:
@@ -45,10 +51,10 @@ def site_lists(plan: BuildPlan) -> dict[str, str]:
     out = {}
     shown = reviews_table(plan)
     for c in plan.components:
-        if shown and c.component_id in REVIEW_SECTIONS and not c.custom and c.section_id not in forms                 and _items_need(c, specs):
+        if shown and shows_reviews(c.component_id) and not c.custom and c.section_id not in forms and _items_need(c, specs):
             out[c.section_id] = shown.name       # approved reviews; the typed list stays as the fallback
             continue
-        if not tables or c.section_id in forms or c.component_id in REVIEW_SECTIONS or not _items_need(c, specs):
+        if not tables or c.section_id in forms or shows_reviews(c.component_id) or not _items_need(c, specs):
             continue
         table = next((e for e in tables if c.feature_id in e.feature_ids), tables[0] if len(tables) == 1 else None)
         if table:
@@ -68,9 +74,11 @@ def column_map(plan: BuildPlan, section_id: str) -> dict[str, list[str]]:
     section = next(c for c in plan.components if c.section_id == section_id)
     table = next(e for e in plan.data_entities if e.name == site_lists(plan)[section_id])
     types = {f.name: f.type for f in table.fields} | {"id": "id"}
+    need = _items_need(section, specs) or {}
+    reviews = {k: (v,) for k, v in (need.get("shows_reviews") or {}).items()}   # review column per item input
     out = {}
-    for f in (_items_need(section, specs) or {}).get("item_fields") or []:
-        column = next((c for c in (REVIEW_COLUMN_FOR if table.public_status else COLUMN_FOR).get(f["name"], ())
+    for f in need.get("item_fields") or []:
+        column = next((c for c in (reviews.get(f["name"], ()) if table.public_status else COLUMN_FOR.get(f["name"], ()))
                        if c in types), None)
         if column:
             out[f["name"]] = [column, types[column]]

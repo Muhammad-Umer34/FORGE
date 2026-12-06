@@ -15,28 +15,30 @@ export function BuildPanel({ events, running, detailsHref, projectId }: {
   const input = events.find((e) => e.input)?.input;
   const url = [...events].reverse().find((e) => e.url)?.url;
   const lines = events.filter((e) => e.message);
-  const last = lines[lines.length - 1];
   // The data and frontend agents run side by side (D-253), so their lines come interleaved: one list per agent.
   const groups = GROUPS.map((g) => ({ ...g, lines: lines.filter((e) => (e.agent ?? "frontend") === g.agent) }))
     .filter((g) => g.lines.length);
 
   return (
     <section aria-label="Building your site" className="mb-10 space-y-6">
-      <div aria-live="polite" className="grid gap-5 sm:grid-cols-2">
-        {groups.map((g) => (
-          <div key={g.agent}>
-            <h3 className="text-[12px] font-medium uppercase tracking-wide text-ink-faint">{g.title}</h3>
-            <ol aria-label={`${g.title} progress`} className="mt-1.5 space-y-1 text-[14px] text-ink-muted">
-              {g.lines.map((e, i) => (
-                <li key={i} className="animate-rise">
-                  {e.message}
-                  {running && e === last && <span className="ml-1 animate-pulse">…</span>}
-                </li>
-              ))}
-            </ol>
-          </div>
-        ))}
-      </div>
+      <FriendlySteps lines={lines} running={running} />
+
+      <details className="rounded-xl border border-line bg-surface/60 px-4 py-3 text-[14px]">
+        <summary className="cursor-pointer font-medium text-ink-muted">Technical details (for the FORGE team)</summary>
+        <div aria-live="off" className="mt-3 grid gap-5 sm:grid-cols-2">
+          {groups.map((g) => (
+            <div key={g.agent}>
+              <h3 className="text-[12px] font-medium uppercase tracking-wide text-ink-faint">{g.title}</h3>
+              <ol aria-label={`${g.title} progress`} className="mt-1.5 space-y-1 text-[13px] text-ink-muted">
+                {g.lines.map((e, i) => (
+                  <li key={i}>{e.message}</li>
+                ))}
+              </ol>
+            </div>
+          ))}
+        </div>
+        {input && <div className="mt-4"><AgentInput input={input} /></div>}
+      </details>
 
       {detailsHref && !running && lines.some((e) => e.message === "Your site is ready") && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-5 py-4">
@@ -56,7 +58,7 @@ export function BuildPanel({ events, running, detailsHref, projectId }: {
                           setDownload(e instanceof ApiError ? e.message : "The download could not be made.");
                         }
                       }}>
-                {download === "Preparing…" ? "Preparing…" : "Download my website"}
+                {download === "Preparing…" ? "Preparing…" : "Download the code (for a developer)"}
               </button>
             )}
             <Link href={detailsHref}
@@ -69,8 +71,6 @@ export function BuildPanel({ events, running, detailsHref, projectId }: {
           )}
         </div>
       )}
-
-      {input && <AgentInput input={input} />}
 
       {url && (
         <div className="relative left-1/2 w-[min(1280px,calc(100vw-2rem))] -translate-x-1/2 space-y-2">
@@ -93,6 +93,34 @@ export function BuildPanel({ events, running, detailsHref, projectId }: {
         </div>
       )}
     </section>
+  );
+}
+
+/** Four plain steps instead of a developer log (friend test E1). A step is done when the one after it has started
+ *  (the data and the pages are built side by side, so both finish when the joining starts). */
+function FriendlySteps({ lines, running }: { lines: BuildEvent[]; running: boolean }) {
+  const joined = lines.some((e) => e.agent === "integration");
+  const ready = lines.some((e) => e.message === "Your site is ready");
+  const stopped = lines.some((e) => /^Stopped/.test(e.message ?? ""));
+  const steps = [
+    { label: "Designing your pages", started: lines.length > 0, done: joined || ready },
+    { label: "Setting up where your orders and bookings are saved", started: lines.some((e) => e.agent === "database" || e.agent === "backend"), done: joined || ready },
+    { label: "Joining everything and testing your forms", started: joined, done: ready || stopped },
+    { label: "Your site is ready", started: ready, done: ready },
+  ];
+  return (
+    <ol aria-live="polite" aria-label="Build progress" className="space-y-2 text-[15px]">
+      {steps.map((st, i) => {
+        const failed = stopped && st.started && !st.done;
+        const active = running && st.started && !st.done && !failed;
+        return (
+          <li key={i} className={st.done || active ? "text-ink" : failed ? "text-alert" : "text-ink-faint"}>
+            <span aria-hidden="true" className="mr-2 inline-block w-4">{failed ? "✕" : st.done ? "✓" : active ? "…" : "○"}</span>
+            {st.label}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 

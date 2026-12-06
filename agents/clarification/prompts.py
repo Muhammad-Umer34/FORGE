@@ -9,7 +9,7 @@ import json
 import re
 
 PROMPT_VERSIONS = {
-    "intake": "v6.9",
+    "intake": "v6.11",
     "answer": "v6.2",
     "edit": "v6.1",
     "review": "v6.2",
@@ -70,6 +70,8 @@ Rules:
 - facts: besides items, list each fact the user states about the business, with a key from the FACT KEYS list, the
   value, and the exact words that show it. "Takeaway" or "collect" means pick up: fulfilment pickup; delivery and
   takeaway together is both. Only what the request says: never guess a number or a name. Otherwise leave facts empty.
+  Prices, how long a service takes, the people who serve customers and opening times are facts too: one fact per
+  item, per person and per day, and each field the owner wants on a form: form_field "Class (Matric or FSc)", and where the business is as location (a salon "in Johar Town" has a location and no delivery areas) (for "Tue to Sun 11am to 8pm, closed Monday" give Tuesday to Sunday and Monday=closed).
 - The website itself and the business itself are not items ("a website for my shop" has no items).
 - A link to another website the user wants to look like ("like www.example.com") is not an item.
 - personality, hue_family and brand_colour describe the look ONLY when the user said something about it;

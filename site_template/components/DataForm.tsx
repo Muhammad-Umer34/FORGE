@@ -26,6 +26,7 @@ export interface DataFormField {
   max?: number
   max_length?: number
   default?: string
+  showWhen?: { field: string; value: string }   // shown only while that choice is picked (an address for delivery)
 }
 
 export interface DataFormSpec {
@@ -69,7 +70,7 @@ function useList(table: string | undefined): [Row[], boolean] {
   return [rows, loaded]
 }
 
-const NOTHING_YET = "Nothing to choose from yet. The site owner adds these on the Site data page."
+const NOTHING_YET = "This list is not ready yet. Please contact us directly to book or order."
 
 function ListSelect({ field, id, value, invalid, describedBy, onChange }: {
   field: DataFormField; id: string; value: string; invalid: boolean; describedBy?: string; onChange: (v: string) => void
@@ -81,7 +82,7 @@ function ListSelect({ field, id, value, invalid, describedBy, onChange }: {
     <select id={id} value={value} required={field.required} aria-invalid={invalid} aria-describedby={describedBy}
             onChange={(e) => onChange(e.target.value)}
             className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive">
-      <option value="">{rows.length ? "Choose…" : loaded ? "Nothing yet" : "Loading…"}</option>
+      <option value="">{rows.length ? "Choose…" : loaded ? "Not available yet" : "Loading…"}</option>
       {rows.map((r) => <option key={r.id} value={r.id}>{String(r[labelKey] ?? r.id)}</option>)}
     </select>
     {loaded && !rows.length && <p role="status" className="mt-1 text-xs text-muted-foreground">{NOTHING_YET}</p>}
@@ -247,11 +248,30 @@ export function DataForm({ spec, className }: DataFormProps) {
 
   useEffect(() => { if (message) status.current?.focus() }, [message])
 
+  // What the visitor typed stays while they go to the menu and come back (friend test F4): kept in this tab only,
+  // dropped once the form is sent.
+  const draftKey = `forge-draft:${spec.table}`
+  const restored = useRef(false)
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.sessionStorage.getItem(draftKey) || "null")
+      if (saved && typeof saved === "object") setValues((v) => ({ ...v, ...saved }))
+    } catch { /* a blocked or broken store: the form simply starts empty */ }
+    restored.current = true
+  }, [draftKey])
+  useEffect(() => {
+    if (!restored.current) return
+    try { window.sessionStorage.setItem(draftKey, JSON.stringify(values)) } catch { /* ignore */ }
+  }, [values, draftKey])
+
   const set = (name: string, value: Values[string]) => setValues((v) => ({ ...v, [name]: value }))
+
+  const shown = (f: DataFormField) => !f.showWhen || String(values[f.showWhen.field] ?? "") === f.showWhen.value
+  const needed = (f: DataFormField) => f.required || (!!f.showWhen && shown(f))
 
   function clean(source: Values, fields: DataFormField[]) {
     const out: Record<string, unknown> = {}
-    for (const f of fields) {
+    for (const f of fields.filter(shown)) {
       const v = source[f.name]
       if (v === undefined || v === "" || (Array.isArray(v) && v.length === 0)) continue
       out[f.name] = v
@@ -263,7 +283,7 @@ export function DataForm({ spec, className }: DataFormProps) {
     e.preventDefault()
     setErrors({})
     setMessage(null)
-    const missing = spec.fields.filter((f) => f.required && f.kind !== "boolean" && !values[f.name])
+    const missing = spec.fields.filter((f) => needed(f) && shown(f) && f.kind !== "boolean" && !values[f.name])
     if (missing.length) {
       setErrors(Object.fromEntries(missing.map((f) => [f.name, `Please fill in '${f.label}'.`])))
       setMessage({ ok: false, text: `Please fill in '${missing[0].label}'.` })
@@ -296,6 +316,7 @@ export function DataForm({ spec, className }: DataFormProps) {
       if (res.ok) {
         setMessage({ ok: true, text: answer.message || texts.successMessage || "Thank you, we've received it." })
         setValues(start)
+        try { window.sessionStorage.removeItem(draftKey) } catch { /* ignore */ }
         setItems(spec.items ? [{}] : [])
         if (spec.cart) cart.clear()
         setConsent(false)
@@ -310,7 +331,7 @@ export function DataForm({ spec, className }: DataFormProps) {
     }
   }
 
-  const visible = spec.fields.filter((f) => !(spec.times && f.name === spec.times.field))
+  const visible = spec.fields.filter((f) => !(spec.times && f.name === spec.times.field) && shown(f))
   const timeField = spec.times ? spec.fields.find((f) => f.name === spec.times!.field) : undefined
 
   return (
@@ -331,7 +352,7 @@ export function DataForm({ spec, className }: DataFormProps) {
             return (
               <div key={f.name} className={cn("space-y-2", wide && "sm:col-span-2", f.kind === "boolean" && "flex items-center gap-3 space-y-0")}>
                 <Label htmlFor={id} id={`${id}-label`} className={f.kind === "boolean" ? "order-last" : undefined}>
-                  {f.label}{f.required && <span aria-hidden="true" className="text-destructive"> *</span>}
+                  {f.label}{needed(f) && <span aria-hidden="true" className="text-destructive"> *</span>}
                 </Label>
                 <FieldInput field={f} id={id} value={values[f.name]} invalid={!!err}
                             describedBy={err ? `${id}-error` : undefined} onChange={(v) => set(f.name, v)} />
@@ -393,7 +414,7 @@ export function DataForm({ spec, className }: DataFormProps) {
                             <select id={id} value={String(item[f.name] ?? "")} required={f.required}
                                     onChange={(e) => setItems((all) => all.map((x, i) => i === n ? { ...x, [f.name]: e.target.value } : x))}
                                     className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                              <option value="">{itemList.length || !itemsLoaded ? "Choose…" : "Nothing yet"}</option>
+                              <option value="">{itemList.length || !itemsLoaded ? "Choose…" : "Not available yet"}</option>
                               {itemList.map((r) => <option key={r.id} value={r.id}>{String(r[f.list?.label ?? "name"] ?? r.id)}</option>)}
                             </select>
                             {itemsLoaded && !itemList.length && <p role="status" className="text-xs text-muted-foreground">{NOTHING_YET}</p>}

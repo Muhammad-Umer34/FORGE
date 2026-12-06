@@ -25,6 +25,19 @@ def _future_days(tz: str, start_after: int, count: int) -> list[date]:
     return out
 
 
+def _start_after(entities: list[DataEntity]) -> int:
+    """Days ahead for the first sample date: 3, or one day past the longest notice any rule asks for (D-298)."""
+    hours = 0
+    for e in entities:
+        for r in e.rules:
+            if r.kind == "lead_time":
+                try:
+                    hours = max(hours, int(float(r.params.get("hours") or 0)))
+                except (TypeError, ValueError):
+                    pass
+    return max(3, -(-hours // 24) + 1)
+
+
 def _value(e: DataEntity, f: DataField, n: int, ids: dict[str, list[str]], when: datetime, day: date):
     """A valid sample value for field `f` on row `n` (1-based)."""
     if f.type == "reference":
@@ -71,7 +84,7 @@ def _value(e: DataEntity, f: DataField, n: int, ids: dict[str, list[str]], when:
 def seed_rows(entities: list[DataEntity], tz: str = "Asia/Karachi") -> dict[str, list[dict]]:
     """Rows by record type, parents before children, with fixed ids so links can point at them."""
     zone = ZoneInfo(tz)
-    days = _future_days(tz, 3, 12)
+    days = _future_days(tz, _start_after(entities), 12)
     by_name = {e.name: e for e in entities}
     order, seen = [], set()
 

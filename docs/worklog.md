@@ -6,6 +6,49 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Hard-coded patches, group 1: catalogue data instead of lists in code (D-303)
+- Audit extended (`plans/hard-coded-fixes-audit.md`, section D, items 11-20) and plan written (`plans/hard-coded-fixes-plan.md`). Built only the six steps that tests prove offline.
+- (1) `component_needs.json` (via `build_component_needs.py` OVERRIDES): Testimonials `items` carries `shows_reviews`; `site_lists.py` reads it (`REVIEW_SECTIONS`, `REVIEW_COLUMN_FOR` removed), `assemble.ensure_review_form` finds the section by it. (2) `planning/checks.py`: login/payment words match whole name parts (`_forbidden`), so "authors" is no longer a login. (3) `components_catalog.json`: order form `impliedBy` fulfilment / delivery radius (no `atLeast` = any value); `grounding.implied` replaces `ORDER_FACTS` and the two `"order-request"` special cases. (4) `acceptance.form_features()` reads the `onSubmit` rule instead of a list of five ids. (5) New `components/social_networks.json`; `form_handler.py` loads hosts, profile links and names from it. (6) `compiler.py`: when no page id says booking, order or contact, the main button goes to the first inner page holding a form.
+- Tests: new `tests/test_hard_coded_fixes.py` (14). Whole suite after every step; final 966 passed, 143 skipped, 0 failed (952 before). No paid run, no browser.
+
+---
+
+## 2026-12-06 · Friend test fixes, Day 5: polish (D-302)
+- Library: `Hero.tsx` (no demo badge), `Navbar.tsx` (logo to home), `Footer.tsx` (dead links out), `DataForm.tsx` (typed values kept), `site_template/next.config.ts` and `frontend/next.config.ts` (`devIndicators: false`).
+- Studio: `BuildPanel.tsx` four plain steps with the log under "Technical details", download label; `ForgeStudio.tsx` sticky progress bar, owner links only after a build.
+- Tests: new `tests/test_site_polish.py` (3). Whole suite 949 passed before it, 143 skipped, 0 failed. Studio lint: only the old `set-state-in-effect` error. No paid run, no browser.
+
+---
+
+## 2026-12-06 · Friend test fixes, Day 4: the confirm screen (D-301)
+- `agents/clarification/nodes.py`: `await_confirmation` keeps theme, ticked extras and removed defaults on "edit"; `interpret_answer` resolves a "which did you mean" item from the typed words. `brief.py`: `_without_change_asks`. B7 fixed at the cause: `schemas.py` wording for `service_areas` (delivery only) and a `location` fact (intake prompt v6.11), no code guard. `ConfirmationPanel.tsx` sends the picked look and extras with a change.
+- Tests (4 new in `tests/test_clarification_flow.py`): the theme and the typed answer were each shown to fail without the fix. Whole suite after `npm ci` in `site_template`: 949 passed, 143 skipped, 0 failed (the Day 1 to 3 failures were only the missing site build tools, so the new site form change also builds). Studio lint on `ConfirmationPanel.tsx` clean. No paid run, no browser.
+
+---
+
+## 2026-12-06 · Friend test fixes, Day 3: the plan matches the request (D-300)
+- `components/data_patterns.json`: recipe `admissions`; `applications` links optional. `agents/planning/data_patterns.py`: `hold_form_fields`, `hold_areas` merges a twin field; `assemble.py` calls it with the owner's `form_field` facts; profile key `form_field`; intake prompt line.
+- `agents/backend_generator/agent.py` + `site_template/components/DataForm.tsx`: `showWhen` (address only for delivery). `form_handler.py` and `owner_words.py`: plain Business details labels.
+- Tests: new `tests/test_admissions_form.py` (7). Suite 910 passed, the same 23 environment failures. `site_template` type check: no error in `DataForm.tsx`. No paid run, no browser.
+
+---
+
+## 2026-12-06 · Friend test fixes, Day 2: the owner's facts reach the site (D-299)
+- `agents/clarification/profile.py`: keys `staff`, `item_price`, `item_minutes`, `open_hours` with code checks; intake prompt v6.10.
+- New `agents/database_generator/owner_rows.py`: rows from facts by recipe; `integrate` adds them (empty lists only). First build gets typed hours and name (`_stated_details`); details form opens with typed hours and the project's name; planning keeps a stated business name (`assemble.use_stated_name`).
+- `site_template/components/DataForm.tsx`: visitor wording for empty lists.
+- Tests: new `tests/test_owner_rows.py` (8: facts kept or dropped, salon rows, no length no service, bakery rows, no doubling, name, hours, first build). Suite: 902 passed, the same 23 environment failures as Day 1. No paid run, no database run (rows are tested with a fake site-data layer).
+
+---
+
+## 2026-12-06 · Friend test fixes, Day 1: honest builds (D-298)
+- `agents/database_generator/seed.py`: sample dates start after the longest notice rule (A1). New `tests/test_seed_notice.py` (0 to 720 hours).
+- `backend/routes/requests.py`: `build_outcome()` reads the saved run; the plan envelope carries `build`; `POST .../retry-build` (A2, A3). Test in `tests/test_orchestrator_parallel.py`: build fails, reason is plain, a retry ends done.
+- Studio: red "could not be finished" card with Try again, Build (failed) in the step bar, no preview for a failed build. `components/Footer.tsx`: newsletter only when a handler stores the address (A6).
+- Checks: new tests pass; whole suite 893 passed, 23 failed only for lack of node and the site's build tools on the cloud machine (4 of them fail the same way without this change). Studio eslint: one old error in `ForgeStudio.tsx` (set state in an effect); type check shows the 2 old missing-type errors from `next typegen`. Not tried in a browser, no paid run.
+
+---
+
 ## 2026-12-06 · Agent plumbing, Day 4: the review form and the switch on (D-297)
 - `assemble.ensure_review_form` adds the form section (code-built `DataForm`) next to Testimonials; no model writes it, and the frontend skips writing custom parts that code draws. Hidden bot field in `DataForm` plus a drop in `app/api/data/[table]/route.ts`; consent and thank-you wording for reviews; the review form is not counted as a custom part.
 - `visitor-reviews` is `available: true`: the whole road works offline: question, fact, recipe, check 33, form, bound Testimonials.

@@ -468,7 +468,7 @@
       "family": "applications",
       "label": "Applications",
       "features": [],
-      "business_words": ["job", "career", "hiring", "recruit", "admission", "enrol", "enroll", "volunteer", "membership", "school", "university", "internship"],
+      "business_words": ["job", "career", "hiring", "recruit", "volunteer", "membership", "university", "internship"],
       "switches": [
         {"id": "position_list", "ask": true, "priority": 1, "default": "yes", "question": "Do people apply for a specific opening?",
          "options": [{"value": "yes", "label": "Yes, from a list of openings", "recommended": true}, {"value": "no", "label": "No, one general form"}]}
@@ -483,9 +483,9 @@
         {"name": "applications", "label": "Applications", "role": "submission", "purpose": "People applying",
          "fields": [
            {"name": "name", "type": "text", "label": "Your name", "personal": true, "max_length": 120},
-           {"name": "email", "type": "email", "label": "Email", "personal": true},
+           {"name": "email", "type": "email", "label": "Email", "personal": true, "required": false},
            {"name": "phone", "type": "phone", "label": "Phone", "personal": true},
-           {"name": "opening_id", "type": "reference", "reference": "openings", "label": "Applying for", "when": {"position_list": "yes"}},
+           {"name": "opening_id", "type": "reference", "reference": "openings", "label": "Applying for", "required": false, "when": {"position_list": "yes"}},
            {"name": "cover_note", "type": "long_text", "label": "About you", "required": false, "max_length": 4000},
            {"name": "cv_link", "type": "url", "label": "Link to your CV", "required": false},
            {"name": "status", "type": "choice", "label": "Status", "options": ["New", "Shortlisted", "Accepted", "Rejected"], "default": "New"}
@@ -494,6 +494,28 @@
       "rules": [
         {"entity": "applications", "kind": "unique_together", "when": {"position_list": "yes"}, "params": {"fields": ["opening_id", "email"]}},
         {"entity": "applications", "kind": "status_flow", "params": {"field": "status", "moves": {"New": ["Shortlisted", "Rejected"], "Shortlisted": ["Accepted", "Rejected"]}}}
+      ]
+    },
+    {
+      "id": "admissions",
+      "family": "applications",
+      "label": "Student admissions (a school, academy, tuition or course takes new students)",
+      "features": [],
+      "business_words": ["admission", "enrol", "enroll", "school", "academy", "tuition", "coaching", "course", "college"],
+      "switches": [],
+      "entities": [
+        {"name": "admissions", "label": "Admissions", "role": "submission", "purpose": "Families asking for a place for a student",
+         "fields": [
+           {"name": "student_name", "type": "text", "label": "Student name", "personal": true, "max_length": 120},
+           {"name": "parent_name", "type": "text", "label": "Parent or guardian name", "personal": true, "required": false, "max_length": 120},
+           {"name": "phone", "type": "phone", "label": "Parent phone", "personal": true},
+           {"name": "email", "type": "email", "label": "Email", "personal": true, "required": false},
+           {"name": "notes", "type": "long_text", "label": "Anything we should know", "required": false, "max_length": 2000},
+           {"name": "status", "type": "choice", "label": "Status", "options": ["New", "Confirmed", "Rejected"], "default": "New"}
+         ]}
+      ],
+      "rules": [
+        {"entity": "admissions", "kind": "status_flow", "params": {"field": "status", "moves": {"New": ["Confirmed", "Rejected"]}}}
       ]
     },
     {

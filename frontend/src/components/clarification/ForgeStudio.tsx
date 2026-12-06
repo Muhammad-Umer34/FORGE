@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/services/client";
 import { listRequests } from "@/services/projects";
 import {
-  answerQuestion, cancelRequest, confirmBrief, createRequest, decidePlan, getRequest, readImageColours, resumeRequest,
+  answerQuestion, cancelRequest, confirmBrief, createRequest, decidePlan, getRequest, readImageColours, resumeRequest, retryBuild,
   followRun, BuildEvent, startPreview,
 } from "@/services/requests";
 import { RequestSummary } from "@/types/auth";
@@ -65,7 +65,7 @@ function ProgressNote({ busy }: { busy: Busy }) {
   }, [messages.length]);
 
   return (
-    <div role="status" aria-live="polite" className="mb-8 flex items-center gap-3 text-[14px] text-ink-muted">
+    <div role="status" aria-live="polite" className="sticky top-3 z-30 mb-8 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-paper/95 px-4 py-3 text-[14px] text-ink-muted shadow-sm backdrop-blur-sm">
       <span aria-hidden="true" className="flex gap-1">
         {[0, 1, 2].map((i) => (
           <span
@@ -229,6 +229,7 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
   useEffect(() => {
     // A built request reports "planned" (plan done, build step run); see _envelope in backend/routes/requests.py.
     if (!envelope || envelope.status !== "planned" || busy || replayed.current === envelope.request_id) return;
+    if (envelope.data.build?.status === "failed") return;   // no preview of a site that was not finished (D-298)
     const id = envelope.request_id;
     replayed.current = id;
     setBuildEvents([]);
@@ -259,6 +260,23 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
     });
   };
 
+  // A failed build is tried again from the saved plan (D-298); progress is followed like a first build.
+  const retry = () => {
+    if (!envelope) return;
+    const id = envelope.request_id;
+    run("approve", async () => {
+      const started = await retryBuild(projectId, id);
+      if (started.status !== "processing") return started;
+      setBuildEvents([]);
+      replayed.current = id;
+      await followRun(projectId, id, (event) => setBuildEvents((events) => [...events, event]));
+      return getRequest(projectId, id);
+    });
+  };
+
+  const buildFailed = envelope?.status === "planned" && envelope.data.build?.status === "failed";
+  const siteBuilt = envelope?.status === "planned" && !buildFailed;
+
   const resume = () => {
     if (envelope) run("restore", () => resumeRequest(projectId, envelope.request_id));
   };
@@ -276,11 +294,12 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
     <>
       <StudioHeader
         step={stepFor(envelope)}
+        failed={buildFailed}
         projectName={projectName}
         onStartOver={envelope && envelope.status !== "processing" ? requestStartOver : undefined}
         busy={busy !== null}
-        dataHref={`/projects/${projectId}/data`}
-        detailsHref={`/projects/${projectId}/details`}
+        dataHref={siteBuilt ? `/projects/${projectId}/data` : undefined}        // nothing to fill in before a site is built
+        detailsHref={siteBuilt ? `/projects/${projectId}/details` : undefined}
       />
 
       <main id="main" className="relative z-[1] mx-auto w-full max-w-3xl flex-1 px-5 pt-12 pb-16 sm:px-8 sm:pt-16">
@@ -338,6 +357,7 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
               error={error}
               onDecide={decidePlanStep}
               onStartOver={requestStartOver}
+              onRetry={retry}
             />
           )}
 

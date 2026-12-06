@@ -16,6 +16,9 @@ DETAIL_WORDS = {
     "additional info": "Extra information",
     "map embed url": "Map link",
     "social handles": "Social media links",
+    "features grid features": "What you offer (3 to 6 short points)",
+    "image gallery items": "Photos of your work",
+    "members": "Your team",
 }
 # Words an owner never needs to read: a label that still has one is a bug (checked by a test).
 DEVELOPER_WORDS = re.compile(r"\b(url|embed|json|slug|api|html|css|schema|component|props?)\b|[a-z]+_[a-z]+", re.I)

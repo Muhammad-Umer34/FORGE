@@ -275,7 +275,9 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
             <button
               type="button"
               disabled={busy || editText.trim().length === 0}
-              onClick={() => onDecide({ decision: "edit", edit_text: editText.trim() })}
+              onClick={() =>
+                onDecide({ decision: "edit", edit_text: editText.trim(), ticked_extra_ids: extras, unticked_default_ids: removedDefaults, theme_id: themeId })
+              }
               className="rounded-lg bg-ink px-5 py-2.5 text-[14px] font-medium text-paper transition-all duration-200 hover:bg-ember-strong active:translate-y-px disabled:cursor-not-allowed disabled:bg-surface-sunk disabled:text-ink-faint"
             >
               Apply change

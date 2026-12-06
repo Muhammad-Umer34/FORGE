@@ -1090,6 +1090,7 @@
   },
   {
     "component_id": "order-request-form",
+    "impliedBy": [{"fact": "fulfilment"}, {"fact": "delivery_radius_km"}],
     "name": "Order Request Form",
     "category": "Forms",
     "feature": "Order request",

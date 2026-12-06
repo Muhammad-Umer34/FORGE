@@ -18,6 +18,14 @@ from agents.state import (
 HERO_HEADLINE = "home.hero.headline"
 
 
+
+def use_stated_name(plan: BuildPlan) -> None:
+    """A business name the owner said (and code checked) is the site's name until they save their details, not
+    "Your Salon" (D-299). Set by code after planning, so no model ever reads it."""
+    name = next((f.value for f in plan.profile if f.key == "business_name" and f.sure), None)
+    if name and "business_name" in (plan.sample_content or {}):
+        plan.sample_content["business_name"] = name
+
 def section_id(page_id: str, feature_id: str) -> str:
     return f"{page_id}.{feature_id}"
 
@@ -296,14 +304,15 @@ REVIEW_FORM = "custom-review-form"
 
 def ensure_review_form(plan: BuildPlan) -> None:
     """Visitor reviews need a form that sends them. When the plan has the reviews record type and no section posts
-    to it, code adds the form's section next to Testimonials (or on the home page); the form itself is the code-built
+    to it, code adds the form's section next to the section that shows reviews (Testimonials today; or on the home page); the form itself is the code-built
     DataForm, so no model writes it (agent-plumbing Day 4). A form the planner already placed is left alone."""
     e = next((x for x in plan.data_entities if x.role == "submission" and x.public_status), None)
     if not e or any(s.spec_id == REVIEW_FORM for s in plan.custom_specs):
         return
     if any(r.method == "POST" and r.entity == e.name and r.used_by for r in plan.api_routes):
         return
-    near = next((c for c in plan.components if c.component_id == "testimonials"), None)
+    from agents.backend_generator.site_lists import shows_reviews
+    near = next((c for c in plan.components if shows_reviews(c.component_id)), None)   # the section that shows reviews
     page_id = near.page if near and near.page != "all" else "home"
     page = next((p for p in plan.pages if p.page_id == page_id), None)
     if page is None:
@@ -473,6 +482,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
         _follow_reference(plan, brief.style_reference)
     _vary_neighbours(plan)
     plan.sample_content = sample_content(plan.content_schema, brief.business_type)
+    use_stated_name(plan)
     for c in plan.components:                            # code-placed parts take their layout from the direction
         if c.component_id == fixed.HERO[1]:
             c.settings["variant"] = plan.direction.hero_variant
@@ -482,6 +492,8 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
     complete_data(plan)
     if held := data_patterns.hold_details(plan, brief.visitor_details):      # check 30 by code (D-251)
         route_fields(plan, held)
+    if held := data_patterns.hold_form_fields(plan, [f.value for f in brief.profile if f.key == "form_field" and f.sure]):
+        route_fields(plan, held)                                                # the owner's own form fields (D-300)
     if held := data_patterns.hold_areas(plan, brief.service_areas):          # only the owner's areas (D-269)
         route_fields(plan, held)
     data_patterns.hold_radius(plan, next((f.value for f in brief.profile if f.key == "delivery_radius_km" and f.sure), None))   # Day 2
