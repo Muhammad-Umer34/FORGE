@@ -22,6 +22,8 @@ from agents.database_generator.compile import FORMAT_CHECKS, ident
 
 MAX_TEXT = 10_000
 LIST_LIMIT = 200
+APPROVED_LIMIT = 20          # visitor reviews shown at most; the newest approved ones
+PENDING_LIMIT = 200          # visitor reviews waiting for the owner; more are refused so a flood cannot bury them
 HIDDEN_FLAGS = ("visible", "available", "open")   # a catalogue row with one of these set to false is not listed
 
 
@@ -276,6 +278,10 @@ def submit(storage: Storage, table_name: str, payload: Any, conn=None) -> dict:
         raise SiteDataError(422, "Please add between 1 and 50 items.")
     try:
         with _site_tx(storage, conn) as conn:
+            if table.get("public_status") and conn.execute(
+                    f"SELECT count(*) FROM {ident(storage.schema)}.{ident(table['name'])} WHERE status = 'New'"
+            ).fetchone()[0] >= PENDING_LIMIT:
+                raise SiteDataError(429, "Too many reviews are waiting right now. Please try again later.")
             row = _insert(conn, storage, table, values, ["id", "status"] if _has(table, "status") else ["id"])
             for child, link in children:
                 for item in items or []:
@@ -325,6 +331,8 @@ def list_public(storage: Storage, table_name: str, conn=None) -> list[dict]:
     """A public list for the site (services, stylists, class times): never visitor submissions, never personal
     fields, never rows the owner hid; at most 200 rows."""
     table = storage.table(table_name)
+    if table and table.get("public_status") and table["role"] == "submission":
+        return _list_approved(storage, table, conn)
     if not table or table["role"] not in ("catalogue", "setting"):
         raise SiteDataError(404, "This site has no such list.")
     cols = ["id"] + [c["name"] for c in table["columns"] if not c["personal"] and not
@@ -334,6 +342,18 @@ def list_public(storage: Storage, table_name: str, conn=None) -> list[dict]:
     with _site_tx(storage, conn) as conn:
         rows = conn.execute(f"SELECT {', '.join(ident(c) for c in cols)} FROM {ident(storage.schema)}."
                             f"{ident(table['name'])} WHERE {where} ORDER BY created_at LIMIT {LIST_LIMIT}").fetchall()
+    return [{c: _json(v) for c, v in zip(cols, r)} for r in rows]
+
+
+def _list_approved(storage: Storage, table: dict, conn=None) -> list[dict]:
+    """Visitor reviews the owner approved: only rows whose status is exactly the public one, never sample rows, only
+    the columns on the table's allow-list (never email or phone), newest first."""
+    allowed = {c["name"] for c in table["columns"]}
+    cols = ["id"] + [c for c in table.get("public_columns", []) if c in allowed]
+    with _site_tx(storage, conn) as conn:
+        rows = conn.execute(f"SELECT {', '.join(ident(c) for c in cols)} FROM {ident(storage.schema)}."
+                            f"{ident(table['name'])} WHERE status = %s AND NOT is_sample "
+                            f"ORDER BY created_at DESC LIMIT {APPROVED_LIMIT}", [table["public_status"]]).fetchall()
     return [{c: _json(v) for c, v in zip(cols, r)} for r in rows]
 
 

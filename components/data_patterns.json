@@ -495,6 +495,27 @@
         {"entity": "applications", "kind": "unique_together", "when": {"position_list": "yes"}, "params": {"fields": ["opening_id", "email"]}},
         {"entity": "applications", "kind": "status_flow", "params": {"field": "status", "moves": {"New": ["Shortlisted", "Rejected"], "Shortlisted": ["Accepted", "Rejected"]}}}
       ]
+    },
+    {
+      "id": "reviews",
+      "family": "reviews",
+      "label": "Visitor reviews",
+      "features": ["visitor-reviews"],
+      "switches": [],
+      "entities": [
+        {"name": "reviews", "label": "Reviews", "role": "submission", "purpose": "Reviews visitors send; the owner shows each one on the site",
+         "public_status": "Shown", "public_columns": ["name", "rating", "comment"], "sample_rows": 0,
+         "fields": [
+           {"name": "name", "type": "text", "label": "Your name", "personal": true, "max_length": 60},
+           {"name": "rating", "type": "number", "label": "Rating (1 to 5)", "min": 1, "max": 5},
+           {"name": "comment", "type": "long_text", "label": "Your review", "max_length": 1000},
+           {"name": "email", "type": "email", "label": "Email (not shown)", "personal": true, "required": false},
+           {"name": "status", "type": "choice", "label": "Status", "options": ["New", "Shown", "Hidden"], "default": "New"}
+         ]}
+      ],
+      "rules": [
+        {"entity": "reviews", "kind": "status_flow", "params": {"field": "status", "moves": {"New": ["Shown", "Hidden"], "Shown": ["Hidden"], "Hidden": ["Shown"]}}}
+      ]
     }
   ]
 }

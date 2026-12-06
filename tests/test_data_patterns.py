@@ -37,7 +37,7 @@ def test_recipe_file_is_well_formed():
             assert s["question"].endswith("?")
         assert sum(o.get("recommended", False) for s in p["switches"] if s.get("ask") for o in s["options"]) \
             == sum(1 for s in p["switches"] if s.get("ask")), p["id"]
-    assert families == {"messages", "time_bookings", "sessions", "orders_quotes", "catalogues", "applications"}
+    assert families == {"messages", "time_bookings", "sessions", "orders_quotes", "catalogues", "applications", "reviews"}
 
 
 def _salon(locked=None, **switches):
@@ -143,3 +143,23 @@ def test_a_catalogue_list_that_clashes_with_a_recipes_own_list_gives_way():
     services = next(e for e in entities if e.name == "services")
     assert services.pattern == "appointments" and any(f.name == "duration" for f in services.fields)
     assert dp.problems_in(entities) == []
+
+
+# ---------------------------------------------------------------- reviews: agent-plumbing Day 1
+def test_reviews_recipe_declares_what_the_public_may_read():
+    entities, problems = dp.expand([{"pattern": "reviews"}])
+    reviews = entities[0]
+    assert problems == [] and dp.problems_in(entities) == []
+    assert reviews.public_status == "Shown" and reviews.public_columns == ["name", "rating", "comment"]
+    assert reviews.sample_rows == 0
+    assert next(f for f in reviews.fields if f.name == "email").personal
+    assert next(f for f in reviews.fields if f.name == "status").default == "New"
+
+
+def test_the_contract_carries_the_public_allow_list_and_status_is_not_a_visitor_field():
+    from agents.database_generator.compile import compile_schema
+    entities, _ = dp.expand([{"pattern": "reviews"}])
+    table = compile_schema(entities, "site_abc123").schema_json["tables"][0]
+    assert table["public_status"] == "Shown" and table["public_columns"] == ["name", "rating", "comment"]
+    assert not next(c for c in table["columns"] if c["name"] == "status")["visitor"]
+    assert not any(c["name"] == "visible" for c in table["columns"])      # nothing a visitor could use to publish

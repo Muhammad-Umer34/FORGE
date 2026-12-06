@@ -225,3 +225,61 @@ def test_an_order_from_an_empty_cart_is_refused(site):                      # D-
     order = {"customer_name": "Sana", "phone": "0300 7654321", "fulfilment": "Pickup", "needed_at": _slot(4, 12)}
     with pytest.raises(SiteDataError, match="between 1 and 50 items"):
         site_data.submit(s, "orders", {**order, "items": []})
+
+
+# ---------------------------------------------------------------- visitor reviews (agent-plumbing Day 1)
+@pytest.fixture(scope="module")
+def reviews_site():
+    migrate_test_database()
+    site_data.use_pool(None)
+    site_data.pool(_url())
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        user = conn.execute("INSERT INTO users (email, password_hash, display_name) VALUES (%s, 'x', 'T') RETURNING id",
+                            (f"t{uuid.uuid4().hex[:8]}@example.com",)).fetchone()[0]
+        project = str(conn.execute("INSERT INTO projects (owner_id, name) VALUES (%s, 'Cafe') RETURNING id",
+                                   (user,)).fetchone()[0])
+    entities, _ = dp.expand([{"pattern": "reviews"}])
+    made = provision.provision(entities, _url(), project)
+    storage = Storage(project, made["schema"], made["role"], made["contract"])
+    yield storage
+    provision.drop(_url(), project)
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        conn.execute("DELETE FROM users WHERE id = %s", (user,))
+    site_data.pool().close()
+    site_data.use_pool(None)
+
+
+def _approve(storage, review_id, status="Shown"):
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        conn.execute(f'UPDATE "{storage.schema}"."reviews" SET status = %s WHERE id = %s', (status, review_id))
+
+
+def test_a_review_is_hidden_until_the_owner_shows_it_and_never_leaks_contact_details(reviews_site):
+    s = reviews_site
+    saved = site_data.submit(s, "reviews", {"name": "Sana", "rating": 5, "comment": "Lovely place", "email": "s@x.com"})
+    assert saved["status"] == "New" and site_data.list_public(s, "reviews") == []
+    _approve(s, saved["id"])
+    rows = site_data.list_public(s, "reviews")
+    assert rows == [{"id": saved["id"], "name": "Sana", "rating": 5, "comment": "Lovely place"}]
+    _approve(s, saved["id"], "Hidden")
+    assert site_data.list_public(s, "reviews") == []
+
+
+def test_a_visitor_cannot_publish_their_own_review_or_send_other_fields(reviews_site):
+    s = reviews_site
+    good = {"name": "A", "rating": 4, "comment": "ok"}
+    saved = site_data.submit(s, "reviews", {**good, "status": "Shown"})        # status is ignored, never taken
+    assert saved["status"] == "New" and site_data.list_public(s, "reviews") == []
+    with pytest.raises(SiteDataError):                                    # there is no such column to publish with
+        site_data.submit(s, "reviews", {**good, "visible": True})
+    site_data.submit(s, "reviews", {**good, "is_sample": True})            # ignored: never stored, never shown
+    assert site_data.list_public(s, "reviews") == []
+    with pytest.raises(SiteDataError):
+        site_data.submit(s, "reviews", {**good, "rating": 9})
+
+
+def test_too_many_waiting_reviews_are_refused(reviews_site, monkeypatch):
+    monkeypatch.setattr(site_data, "PENDING_LIMIT", 1)
+    with pytest.raises(SiteDataError) as error:
+        site_data.submit(reviews_site, "reviews", {"name": "B", "rating": 3, "comment": "fine"})
+    assert error.value.status == 429

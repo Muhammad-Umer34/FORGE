@@ -183,6 +183,17 @@ def _data_model(plan: BuildPlan, brief: ClarifiedBrief, limits: Limits) -> list[
                 out.append(f"25: '{e.name}' stores visitor submissions but has no status choice field")
             elif not any(r.kind == "status_flow" and r.enabled for r in e.rules):
                 out.append(f"25: '{e.name}' has a status but no status_flow rule")
+        # 32. what the public may read back is a short allow-list of existing fields, never contact details
+        if e.public_status or e.public_columns:
+            names = {f.name: f for f in e.fields}
+            status = names.get("status")
+            if e.role != "submission" or not status or e.public_status not in status.options:
+                out.append(f"32: '{e.name}' is read by the public but its status has no '{e.public_status}' choice")
+            out += [f"32: '{e.name}.{c}' is shown to the public but is not a field of it" for c in e.public_columns
+                    if c not in names]
+            out += [f"32: '{e.name}.{c}' is shown to the public but holds contact details"
+                    for c in e.public_columns if c in names and names[c].type in ("email", "phone", "url")
+                    or c in names and any(w in c for w in ("email", "phone", "address", "mobile"))]
         # 27. size
         if len(e.fields) > limits.max_fields_per_entity:
             out.append(f"27: '{e.name}' has {len(e.fields)} fields, at most {limits.max_fields_per_entity}")

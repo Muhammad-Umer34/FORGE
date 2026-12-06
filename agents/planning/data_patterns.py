@@ -140,7 +140,8 @@ def expand(instances: list[dict], locked: dict[str, str] | None = None) -> tuple
                 pattern=recipe["id"], purpose=spec.get("purpose", ""), fields=fields,
                 feature_ids=list(inst.get("feature_ids") or []),
                 links=list(dict.fromkeys(f.reference for f in fields if f.reference)),
-                sample_rows=3)
+                sample_rows=spec.get("sample_rows", 3), public_status=spec.get("public_status", ""),
+                public_columns=list(spec.get("public_columns", [])))
         for r in recipe["rules"]:
             target = made.get(rename(r["entity"]))
             if not target or not _matches(r.get("when"), values):

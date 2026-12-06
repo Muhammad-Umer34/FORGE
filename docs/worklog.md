@@ -6,6 +6,12 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Agent plumbing, Day 1: visitor reviews in the data layer (D-294)
+- Plan `plans/agent-plumbing-plan.md` (five days), reviewed by Opus 5.5; every change accepted (status instead of a visible switch, an allow-list of public columns, no new role, no hook, check numbers from 32).
+- Built: recipe `reviews`; `DataEntity.public_status/public_columns` into the contract; `list_public` for approved reviews only (status exact, no samples, allow-listed columns, newest 20); own write allowance and a cap of 200 waiting reviews; plan check 32.
+- Tests: recipe expansion, contract, check 32 (3 cases), and on the local database: hidden until shown, email never returned, a visitor cannot set the status or use other fields, the waiting cap.
+- Left: Day 2 (Testimonials bound to the rows, owner words), Day 3 (clarification question), Day 4 (custom part gets rows as a prop), Day 5 (one paid run). No paid call, no commit.
+
 ## 2026-12-06 · Clarification live fix round 1 (D-293)
 - The first studio run of the restaurant request (OpenRouter, $0.115) showed: a review choice the plan could not build, "Please check" notes that contradicted the list, an invented contact form, internal names on the plan screen, three questions where none were needed, the hide-an-item wish not recognised, and small wording slips. Each is fixed offline and recorded in D-293.
 - Tests: the restaurant request now asks nothing, shows the hide wish as already covered, has no "Please check" note, one delivery line and no contact form (`test_the_restaurant_request_is_summed_up_without_contradictions`); `tests/test_owner_words.py` (labels, columns, lead-time lock). Older tests changed to the new behaviour; the review question of kind R is kept and tested with a made-up choice.

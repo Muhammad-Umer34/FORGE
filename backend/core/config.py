@@ -45,6 +45,7 @@ class Settings:
     FORGE_API_URL: str = os.getenv("FORGE_API_URL", "http://127.0.0.1:8000")
     # Site data API limits per site key (D-247)
     LIMIT_SITE_WRITES_PER_10MIN: int = int(os.getenv("LIMIT_SITE_WRITES_PER_10MIN", "60"))
+    LIMIT_SITE_REVIEWS_PER_10MIN: int = int(os.getenv("LIMIT_SITE_REVIEWS_PER_10MIN", "10"))   # public reviews, per site
     LIMIT_SITE_UPLOADS_PER_10MIN: int = int(os.getenv("LIMIT_SITE_UPLOADS_PER_10MIN", "20"))   # visitor photos (D-270)
     LIMIT_SITE_READS_PER_10MIN: int = int(os.getenv("LIMIT_SITE_READS_PER_10MIN", "600"))
     # How long project creation waits for the per-user lock before answering 503 (D-174)
