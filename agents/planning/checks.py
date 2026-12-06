@@ -166,6 +166,10 @@ def _data_model(plan: BuildPlan, brief: ClarifiedBrief, limits: Limits) -> list[
         field = x.field.partition(".")[2]
         if not any(f.name == field for e in plan.data_entities if e.role == "catalogue" for f in e.fields):
             out.append(f"31: '{x.asked}' is covered by '{x.field}', but the plan has no such field; use the recipe that has it")
+    # 33. the owner chose reviews that wait for approval: the plan has the reviews record type
+    if data_patterns.wants_reviews(brief) and not any(e.pattern == "reviews" for e in plan.data_entities):
+        out.append("33: the owner chose visitor reviews that wait for approval, but the plan has no 'reviews' record type; "
+                   "use the reviews recipe")
     if not v2:
         return out
     out += data_patterns.problems_in(plan.data_entities)                       # 20-23, 26

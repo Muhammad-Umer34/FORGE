@@ -6,6 +6,12 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Agent plumbing, Day 3: the review question behind a switch (D-296)
+- Catalogue: new capability `visitor-reviews` with its question and `"available": false`; `user-generated-content` keeps forum/comments/photos. `Capability.held_ask` keeps the held question.
+- Clarification: the approval answer records the fact `visitor_reviews = approve`. Planning: the reviews recipe is offered first, call 2 runs for it, check 33.
+- Tests: switch off (honest wording, no question), switch on (question, answer, fact, heard line, you-decide), forum and comments in both states, check 33 and call 2 (`tests/test_profile_day3.py`, `tests/test_data_checks.py`).
+- Left: Day 4 builds the review form (a custom part) and flips the switch. No paid call, no commit.
+
 ## 2026-12-06 · Agent plumbing, Day 2: Testimonials shows the approved reviews (D-295)
 - `site_lists.py`: a second list kind (the reviews table) bound to Testimonials with its own column map; Testimonials never takes a price list; the typed list stays as the fallback. `site_template/lib/site-lists.ts`: number columns arrive as numbers (stars). Integration I3/I5 and the backend gate know shown-review tables.
 - Tests: compile test (page reads `reviews`, column map, price list unchanged) and the case with no reviews table (`tests/test_frontend_compiler.py`).

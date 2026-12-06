@@ -503,7 +503,7 @@
       "features": ["visitor-reviews"],
       "switches": [],
       "entities": [
-        {"name": "reviews", "label": "Reviews", "role": "submission", "purpose": "Reviews visitors send; the owner shows each one on the site",
+        {"name": "reviews", "label": "Reviews", "role": "submission", "purpose": "Reviews visitors send; each one shows on your site only after you approve it",
          "public_status": "Shown", "public_columns": ["name", "rating", "comment"], "sample_rows": 0,
          "fields": [
            {"name": "name", "type": "text", "label": "Your name", "personal": true, "max_length": 60},

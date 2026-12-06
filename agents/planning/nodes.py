@@ -171,12 +171,13 @@ def design_data(state: GraphState) -> dict:
     p = _p(state)
     draft = assemble.build_plan(state["brief"], state["retrieval"], _site(p), None, load_catalogue())
     sections = assemble.data_sections(draft)
-    if not assemble.needs_data(draft):
+    brief = state["brief"]
+    wants = data_patterns.wants_reviews(brief)
+    if not assemble.needs_data(draft, wants):
         p.data_design = None
         return {"planning": p}
-    brief = state["brief"]
     locked = brief.data_choices
-    candidates = []
+    candidates = ["reviews"] if wants else []                 # the owner's choice: offered first, the planner proposes it
     for fid in dict.fromkeys(s["feature_id"] for s in sections):
         candidates += [r for r in data_patterns.recipes_for(fid, brief.business_type)[:2] if r not in candidates]
     recipes = [data_patterns.prompt_view(r, locked) for r in candidates]

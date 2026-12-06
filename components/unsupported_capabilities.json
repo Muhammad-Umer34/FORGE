@@ -225,16 +225,37 @@
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
-      "let visitors post reviews",
       "comments section",
       "forum",
       "community board",
-      "user submitted photos",
-      "rate and review form"
+      "user submitted photos"
     ],
     "reason": "Visitors cannot send reviews or post anything through a form on your site yet.",
     "alternativeComponents": ["testimonials"],
     "alternativeText": "You add the reviews you want to show. Reviews sent by visitors are planned for later."
+  },
+  {
+    "capability_id": "visitor-reviews",
+    "group": "feature",
+    "tier": "unsupported",
+    "available": false,
+    "phrases": [
+      "let visitors post reviews",
+      "rate and review form",
+      "customers add their reviews",
+      "customer review form"
+    ],
+    "reason": "Visitors cannot send reviews or post anything through a form on your site yet.",
+    "alternativeComponents": ["testimonials"],
+    "alternativeText": "You add the reviews you want to show. Reviews sent by visitors are planned for later.",
+    "ask": {
+      "text": "Visitors can send reviews, and nothing shows until you approve it. How should reviews work?",
+      "options": [
+        {"id": "approve", "label": "Visitors send reviews and I approve each one before it shows", "recommended": true,
+         "add": ["testimonials"], "fact": {"key": "visitor_reviews", "value": "approve"}},
+        {"id": "owner", "label": "Only reviews I add myself", "add": ["testimonials"]}
+      ]
+    }
   },
   {
     "capability_id": "social-network",

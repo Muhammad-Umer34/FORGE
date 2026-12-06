@@ -112,3 +112,22 @@ def test_check_32_needs_the_public_status_to_be_a_choice_of_the_status_field():
     plan = _reviews_plan()
     plan.data_entities[0].public_status = "Published"
     assert [p.split(":")[0] for p in _data_model(plan, ClarifiedBrief(), Limits())] == ["32"]
+
+
+def _brief_wanting_reviews():
+    from agents.state import BusinessFact
+    return ClarifiedBrief(profile=[BusinessFact(key="visitor_reviews", value="approve", owner_words="I approve each one",
+                                                source="answered", sure=True)])
+
+
+def test_check_33_the_owners_approved_reviews_need_the_reviews_record_type():
+    brief = _brief_wanting_reviews()
+    assert [p.split(":")[0] for p in _data_model(_plan(), brief, Limits())] == ["33"]       # a salon plan with no reviews
+    assert _data_model(_reviews_plan(), brief, Limits()) == []
+    assert _data_model(_plan(), ClarifiedBrief(), Limits()) == []                           # no wish, no check
+
+
+def test_call_2_runs_for_a_site_whose_owner_chose_reviews_even_with_no_form_yet():
+    from agents.planning import assemble
+    plan = BuildPlan()
+    assert assemble.needs_data(plan) is False and assemble.needs_data(plan, True) is True

@@ -465,9 +465,9 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
     return plan
 
 
-def needs_data(plan: BuildPlan) -> bool:
-    """Call 2 runs only for sites that send or show stored data."""
-    return bool(form_sections(plan) or live_sections(plan))
+def needs_data(plan: BuildPlan, wants_reviews: bool = False) -> bool:
+    """Call 2 runs only for sites that send or show stored data (or where the owner asked for visitor reviews)."""
+    return bool(form_sections(plan) or live_sections(plan) or wants_reviews)
 
 
 def component_inputs(component_ids: list[str]) -> dict[str, list[dict]]:
