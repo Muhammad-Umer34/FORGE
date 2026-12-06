@@ -25,6 +25,9 @@ RESERVED = {"all", "and", "any", "array", "as", "asc", "between", "by", "case", 
             "using", "values", "when", "where", "window", "with"}
 TIME_TYPES = {"datetime", "date"}
 _PERSONAL = re.compile(r"(^|_)(name|email|phone|address)($|_)")
+# Recipes mark the yes/no field that hides a row ("hides_row", D-304). A field the model or the owner adds has no
+# mark, so these names still mark it, as before; stored tables from before D-304 are read with the same names.
+HIDES_ROW_NAMES = ("visible", "available", "open")
 
 
 @lru_cache(maxsize=1)
@@ -180,6 +183,8 @@ def finish(entities: list[DataEntity]) -> None:
     by_name = {e.name: e for e in entities}
     for e in entities:
         e.links = list(dict.fromkeys([*(f.reference for f in e.fields if f.reference), *e.links]))
+        for f in e.fields:
+            f.hides_row = f.type == "boolean" and (f.hides_row or f.name in HIDES_ROW_NAMES)
         seen: dict[str, int] = {}
         for r in e.rules:
             seen[r.kind] = seen.get(r.kind, 0) + 1

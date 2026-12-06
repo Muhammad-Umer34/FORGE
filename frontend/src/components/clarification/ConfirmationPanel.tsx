@@ -81,6 +81,7 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
               <li key={note}>{note}</li>
             ))}
           </ul>
+          {canEdit && <p className="mt-2 text-[13px] text-ink-muted">Use &ldquo;Change something&rdquo; below to fix any of these.</p>}
         </div>
       )}
 
@@ -161,7 +162,7 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
         )}
 
         <Section title="Look and feel">
-          <ThemePicker themes={screen.themes} selected={themeId} onSelect={setThemeId} disabled={busy} businessType={screen.business_type} />
+          <ThemePicker themes={screen.themes} selected={themeId} onSelect={setThemeId} disabled={busy} preview={screen.theme_preview} />
           {selectedTheme && selectedTheme.notes.length > 0 && (
             <ul className="mt-2 space-y-0.5 text-[12px] text-ink-muted">
               {selectedTheme.notes.map((note) => (
@@ -193,6 +194,9 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
                     &ldquo;{line.asked}&rdquo;
                   </p>
                   {line.detail && <p className="mt-1 text-[14px] text-ink-muted">{line.detail}</p>}
+                  {canEdit && line.fixed_by_change && (
+                    <p className="mt-1 text-[13px] text-ink-faint">Use &ldquo;Change something&rdquo; to pick one.</p>
+                  )}
                 </li>
               ))}
             </ul>

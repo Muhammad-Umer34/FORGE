@@ -77,11 +77,12 @@ export interface ConfirmationData {
   themes: ThemeCard[];
   theme_selected: string;
   covered_notice?: { asked: string; how: string }[];
-  heard?: { asked: string; status: "Included" | "Your choice" | "Not possible"; detail: string }[];
+  heard?: { asked: string; status: "Included" | "Your choice" | "Not possible"; detail: string; fixed_by_change?: boolean }[];
   limits_notice: { asked: string; reason: string; alternative: string }[];
   assumptions: string[];
   please_check: string[];
   business_type?: string | null;
+  theme_preview?: { headline: string; button: string };   // words on the theme cards, from the brief (D-304)
   business_details_note: string;
   edits_left: number;
   actions: ("confirm" | "edit" | "cancel" | "theme_source")[];

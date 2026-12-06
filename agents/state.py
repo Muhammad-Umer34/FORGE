@@ -321,6 +321,7 @@ class HeardLine(BaseModel):
     asked: str
     status: Literal["Included", "Your choice", "Not possible"]
     detail: str = ""
+    fixed_by_change: bool = False     # the owner can fix it with "Change something"; the screen says so (D-304)
 
 
 class ClarifiedBrief(BaseModel):
@@ -469,6 +470,8 @@ class TextSlot(BaseModel):
     max_length: int
     placeholders: list[str] = Field(default_factory=list)    # content keys used in the text
     alternatives: list[str] = Field(default_factory=list)    # other candidates (hero headline)
+    action_word: Optional[str] = None          # the writer's own check of `text` (D-305): its first, action word
+    flagged: Optional[list[str]] = None        # ... and the claims or generic phrases it sees in it; None = no answer
 
 
 # Data model v2 (D-242): what a generated site stores, chosen from fixed menus so code can compile it to SQL.
@@ -484,6 +487,7 @@ class DataField(BaseModel):
     type: DataFieldType
     required: bool = True
     personal: bool = False                     # personal data: consent and careful handling
+    hides_row: bool = False                    # a yes/no field whose "no" hides the row from the site's lists (D-304)
     label: str = ""                            # what the owner sees ("Client phone")
     options: list[str] = Field(default_factory=list)         # allowed values of a "choice" field
     multiple: bool = False                     # several choices, or several links (a stylist does many services)

@@ -8,6 +8,7 @@ each table came from. Code only, no model. The rows are the owner's, not samples
 import logging
 
 from agents.clarification.profile import DAY_NAMES
+from agents.fallback_log import fallback_decided
 from agents.state import BuildPlan
 
 logger = logging.getLogger("forge.owner_rows")
@@ -33,6 +34,18 @@ def _pairs(plan: BuildPlan, key: str) -> dict[str, str]:
         if f.key == key and f.sure and value:
             out.setdefault(name.strip().lower(), value)
     return out
+
+
+def _shown_fields(e) -> list[str]:
+    """The yes/no fields that hide a row when "no" (the recipe's `hides_row` mark, D-304), set to yes on the owner's
+    rows. A plan stored before the mark has none marked: then the old names decide, and the log says so (D-305)."""
+    marked = [f.name for f in e.fields if f.hides_row]
+    if marked:
+        return marked
+    named = [f.name for f in e.fields if f.name in ("available", "visible")]
+    if named:
+        fallback_decided("owner_rows_names", f"{e.name}: {', '.join(named)}")
+    return named
 
 
 def _items(plan: BuildPlan) -> list[str]:
@@ -65,16 +78,13 @@ def rows_from_profile(plan: BuildPlan) -> dict[str, list[dict]]:
                     opens, _, closes = span.partition("-")
                     rows.append({"day": day, "opens": opens, "closes": closes})
             out[e.name] = rows
-        elif e.pattern in ("orders", "catalogue") and e.role == "catalogue" and "name" in columns and ("available" in columns or "visible" in columns):
+        elif e.pattern in ("orders", "catalogue") and e.role == "catalogue" and "name" in columns and (shown := _shown_fields(e)):
             rows = []
             for name in _items(plan):
                 row = {"name": name}
                 if name.lower() in prices and "price" in columns:
                     row["price"] = prices[name.lower()]
-                if "available" in columns:
-                    row["available"] = True
-                if "visible" in columns:
-                    row["visible"] = True
+                row.update({field: True for field in shown})
                 rows.append(row)
             out[e.name] = rows
     return {name: rows for name, rows in out.items() if rows}

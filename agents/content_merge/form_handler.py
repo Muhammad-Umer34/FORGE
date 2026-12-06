@@ -85,6 +85,7 @@ def form_view(fields: list[ContentField], samples: dict[str, Any]) -> list[dict]
                            "required": i.required} for i in f.item_fields],
                 "hint": OWNER_HINTS.get(f.key) or _hint(samples.get(f.key)),
                 "networks": list(SOCIAL) if widget(f) == "social" else None,
+                "network_names": dict(NETWORK_NAMES) if widget(f) == "social" else None,
             } for f in own]})
     return out
 

@@ -19,12 +19,12 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agents.database_generator.compile import FORMAT_CHECKS, ident
+from agents.planning.data_patterns import HIDES_ROW_NAMES
 
 MAX_TEXT = 10_000
 LIST_LIMIT = 200
 APPROVED_LIMIT = 20          # visitor reviews shown at most; the newest approved ones
 PENDING_LIMIT = 200          # visitor reviews waiting for the owner; more are refused so a flood cannot bury them
-HIDDEN_FLAGS = ("visible", "available", "open")   # a catalogue row with one of these set to false is not listed
 
 
 class SiteDataError(Exception):
@@ -327,6 +327,15 @@ def _is_child(storage: Storage, table: dict) -> bool:
                                              if t["role"] == "submission" and t["name"] != table["name"])
 
 
+def hiding_columns(table: dict) -> list[str]:
+    """The yes/no columns whose "no" hides a row from the public list: the table carries the mark (D-304). A table
+    stored before D-304 has no mark on any column, so its columns are read by name, as before."""
+    booleans = [c for c in table["columns"] if c["type"] == "boolean"]
+    if any("hides_row" in c for c in table["columns"]):
+        return [c["name"] for c in booleans if c["hides_row"]]
+    return [c["name"] for c in booleans if c["name"] in HIDES_ROW_NAMES]
+
+
 def list_public(storage: Storage, table_name: str, conn=None) -> list[dict]:
     """A public list for the site (services, stylists, class times): never visitor submissions, never personal
     fields, never rows the owner hid; at most 200 rows."""
@@ -337,7 +346,7 @@ def list_public(storage: Storage, table_name: str, conn=None) -> list[dict]:
         raise SiteDataError(404, "This site has no such list.")
     cols = ["id"] + [c["name"] for c in table["columns"] if not c["personal"] and not
                      (c["type"] == "reference" and c.get("multiple"))]
-    hidden = [f for f in HIDDEN_FLAGS if any(c["name"] == f and c["type"] == "boolean" for c in table["columns"])]
+    hidden = hiding_columns(table)
     where = " AND ".join(f"{ident(f)} IS NOT FALSE" for f in hidden) or "true"
     with _site_tx(storage, conn) as conn:
         rows = conn.execute(f"SELECT {', '.join(ident(c) for c in cols)} FROM {ident(storage.schema)}."

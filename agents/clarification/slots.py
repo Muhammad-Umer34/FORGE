@@ -15,7 +15,7 @@ from agents.state import Assumption, BusinessFact, ClarificationState, Limits, O
 
 # "You decide" for visitor actions picks the baseline's usual way of being contacted.
 _DEFAULT_VISITOR_ACTION = {"booking": "booking", "catalog": "order-request"}
-_VISITOR_ACTION_LABELS = {
+VISITOR_ACTION_LABELS = {
     "contact-form": "A contact form",
     "order-request": "Send an order request",
     "booking": "Book a time",
@@ -123,7 +123,7 @@ def build_question(gap: Gap, c: ClarificationState, cat: Catalogue, limits: Limi
     if gap.kind == "B":
         recommended = _DEFAULT_VISITOR_ACTION.get(grounding.choose_baseline(c, cat) or "", "contact-form")
         return Question(**common, text="How should visitors contact you or order?", multi_select=True,
-                        options=[QuestionOption(option_id=o, label=_VISITOR_ACTION_LABELS[o], recommended=o == recommended)
+                        options=[QuestionOption(option_id=o, label=VISITOR_ACTION_LABELS[o], recommended=o == recommended)
                                  for o in (*VISITOR_ACTION_FEATURES, NO_VISITOR_ACTION)],
                         allow_you_decide=True, allow_other_text=other)
 

@@ -1,5 +1,5 @@
 {
-  "_about": "Data recipes (D-242). Each recipe lists record types, fields and rules, some switched on or off by the recipe's switches. Code (agents/planning/data_patterns.py) expands a recipe plus switch values into the plan's data model; the model only picks recipes, switch values, extra fields and names. 'when' = all listed switches must have one of the listed values. '$switch' in params or defaults = that switch's number (or value). Field shorthand: personal names, emails, phones and addresses are marked personal by code too.",
+  "_about": "Data recipes (D-242). Each recipe lists record types, fields and rules, some switched on or off by the recipe's switches. Code (agents/planning/data_patterns.py) expands a recipe plus switch values into the plan's data model; the model only picks recipes, switch values, extra fields and names. 'when' = all listed switches must have one of the listed values. '$switch' in params or defaults = that switch's number (or value). Field shorthand: personal names, emails, phones and addresses are marked personal by code too. 'hides_row': true = a yes/no field whose 'no' hides the row from the site's public lists (D-304).",
   "version": 1,
   "patterns": [
     {
@@ -347,7 +347,7 @@
            {"name": "price", "type": "money", "label": "Price", "required": false, "min": 0},
            {"name": "description", "type": "long_text", "label": "Description", "required": false, "max_length": 1000},
            {"name": "options", "type": "text", "label": "Options (for example Small, Medium, Large)", "required": false, "max_length": 300, "when": {"item_options": "yes"}},
-           {"name": "available", "type": "boolean", "label": "Available", "default": "true"},
+           {"name": "available", "type": "boolean", "label": "Available", "default": "true", "hides_row": true},
            {"name": "photo", "type": "image", "label": "Photo", "required": false, "max_length": 300}
          ]},
         {"name": "orders", "label": "Orders", "role": "submission", "purpose": "Orders customers send",
@@ -440,7 +440,7 @@
            {"name": "price", "type": "money", "label": "Price", "required": false, "min": 0, "when": {"prices": "yes"}},
            {"name": "description", "type": "long_text", "label": "Description", "required": false, "max_length": 4000},
            {"name": "image", "type": "image", "label": "Photo", "required": false},
-           {"name": "visible", "type": "boolean", "label": "Shown on the site", "default": "true"}
+           {"name": "visible", "type": "boolean", "label": "Shown on the site", "default": "true", "hides_row": true}
          ]}
       ],
       "rules": []
@@ -478,7 +478,7 @@
          "fields": [
            {"name": "title", "type": "text", "label": "Title", "max_length": 160},
            {"name": "description", "type": "long_text", "label": "Description", "required": false, "max_length": 4000},
-           {"name": "open", "type": "boolean", "label": "Open for applications", "default": "true"}
+           {"name": "open", "type": "boolean", "label": "Open for applications", "default": "true", "hides_row": true}
          ]},
         {"name": "applications", "label": "Applications", "role": "submission", "purpose": "People applying",
          "fields": [

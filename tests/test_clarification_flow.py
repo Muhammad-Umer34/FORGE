@@ -603,11 +603,10 @@ def test_a_salons_location_is_a_fact_not_a_delivery_area():
 
 
 def test_notes_do_not_send_the_owner_to_a_button_that_is_gone():
-    """Friend test B5 (D-301): after the last change, no note says to use "Change something"."""
-    from agents.clarification.brief import _without_change_asks
-    note = 'We may not have covered: "online fees". Use "Change something" to add it.'
-    assert _without_change_asks(note, True) == note
-    assert _without_change_asks(note, False) == 'We may not have covered: "online fees".'
-    assert _without_change_asks('Use "Change something" to add it.', False) == ""
-    assert _without_change_asks("We can set the notice to 2 hours, 1 day or 2 days; use Change something to pick one.", False) \
-        == "We can set the notice to 2 hours, 1 day or 2 days."
+    """Friend test B5 (D-301), D-304: notes carry no screen instructions, so none sends the owner to "Change something";
+    the screen adds that hint itself while the button is there."""
+    import inspect
+    from agents.clarification import brief, nodes
+    assert "Change something" not in inspect.getsource(nodes.check_brief)
+    assert "Change something" not in inspect.getsource(brief.heard_lines)
+    assert not hasattr(brief, "_without_change_asks")

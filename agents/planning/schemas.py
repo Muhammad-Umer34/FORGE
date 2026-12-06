@@ -265,6 +265,13 @@ class PlanPatch(BaseModel):
 class TextOut(BaseModel):
     slot_id: str
     text: str
+    # D-305: the writer's own check of the text, verified by code (texts.check_text); null = no answer, old lists decide
+    action_word: Optional[str] = Field(
+        default=None, description="Buttons only: the action word the button starts with, e.g. \"Book\". Null otherwise.")
+    flagged: Optional[list[str]] = Field(
+        default=None, description="Words in this text that break a rule, copied exactly: a claim the owner did not give "
+                                  "(an award, rating, years, guarantee, \"the best\") or a phrase that fits any "
+                                  "business (\"welcome to\", \"quality service\"). [] when none.")
 
 
 class SiteTexts(BaseModel):

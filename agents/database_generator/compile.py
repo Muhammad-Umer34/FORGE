@@ -400,7 +400,7 @@ def _contract(entities: list[DataEntity], schema: str, made: list[dict], tz: str
         "name": e.name, "label": e.label, "role": e.role, "pattern": e.pattern,
         "public_status": e.public_status, "public_columns": e.public_columns,
         "columns": [{"name": f.name, "label": f.label, "type": f.type, "required": f.required, "personal": f.personal,
-                     "options": f.options, "multiple": f.multiple, "reference": f.reference, "default": f.default,
+                     "hides_row": f.hides_row, "options": f.options, "multiple": f.multiple, "reference": f.reference, "default": f.default,
                      "min": f.min, "max": f.max, "max_length": f.max_length,
                      "visitor": f.name not in worked_out(e)} for f in e.fields],
         "rules": [{**by_rule[r.rule_id], "params": r.params} for r in e.rules if r.rule_id in by_rule]}

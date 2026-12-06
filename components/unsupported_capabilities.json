@@ -3,6 +3,7 @@
     "capability_id": "online-payments",
     "group": "feature",
     "tier": "unsupported",
+    "nameParts": ["payment", "checkout", "card_number"],
     "phrases": [
       "online payments",
       "pay online",
@@ -61,6 +62,7 @@
     "capability_id": "user-accounts-login",
     "group": "feature",
     "tier": "unsupported",
+    "nameParts": ["login", "password", "auth", "account"],
     "phrases": [
       "login",
       "log in",

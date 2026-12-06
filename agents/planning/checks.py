@@ -5,13 +5,12 @@ is shown to the model in a fix round and written to the error log when planning 
 """
 import re
 
-from agents.catalogue import Catalogue
+from agents.catalogue import Catalogue, load_catalogue
 from agents.planning import data_patterns, fixed, texts
 from agents.planning.assemble import form_sections, live_sections
 from agents.planning.content_schema import load_needs, needs_of, section_keys
 from agents.state import BuildPlan, ClarifiedBrief, Limits, RetrievalResult
 
-_FORBIDDEN = ("login", "password", "payment", "checkout", "card_number", "auth", "account")   # whole name parts, see _forbidden
 _REAL_DETAIL = re.compile(r"[\w.+-]+@[\w-]+\.\w+|https?://|www\.|\+?\d[\d\s-]{6,}\d")
 
 
@@ -103,7 +102,7 @@ def _completeness(plan: BuildPlan, with_texts: bool, rules: texts.TextRules | No
     return out
 
 
-def _data(plan: BuildPlan, limits: Limits) -> list[str]:
+def _data(plan: BuildPlan, limits: Limits, cat: Catalogue | None = None) -> list[str]:
     out = []
     entities = {e.name: e for e in plan.data_entities}
     routes = {r.route_id: r for r in plan.api_routes}
@@ -152,15 +151,17 @@ def _data(plan: BuildPlan, limits: Limits) -> list[str]:
     if len(plan.api_routes) > limits.max_api_routes:
         out.append(f"12: {len(plan.api_routes)} routes, at most {limits.max_api_routes}")
     names = [e.name for e in plan.data_entities] + [r.path for r in plan.api_routes]
-    out += [f"12: '{n}' looks like a login or payment, which FORGE cannot build" for n in names if _forbidden(n)]
+    out += [f"12: '{n}' looks like a login or payment, which FORGE cannot build" for n in names if _forbidden(n, cat)]
     return out
 
 
-def _forbidden(name: str) -> bool:
+def _forbidden(name: str, cat: Catalogue | None = None) -> bool:
     """A login or payment word as a whole part of the name ("payments", "/api/auth/x", "card_number"), not letters
-    inside another word: "authors" and "accountant" are not logins (hard-coded-fixes plan step 2)."""
+    inside another word: "authors" and "accountant" are not logins (hard-coded-fixes plan step 2). The words are the
+    `nameParts` of the capabilities in components/unsupported_capabilities.json (D-305), not a list in code."""
     parts = "_" + "_".join(re.findall(r"[a-z0-9]+", name.lower())) + "_"
-    return any(f"_{w}_" in parts or f"_{w}s_" in parts for w in _FORBIDDEN)
+    words = [w for cap in (cat or load_catalogue()).capabilities.values() for w in cap.name_parts]
+    return any(f"_{w}_" in parts or f"_{w}s_" in parts for w in words)
 
 
 def _data_model(plan: BuildPlan, brief: ClarifiedBrief, limits: Limits) -> list[str]:
@@ -324,4 +325,4 @@ def run_checks(plan: BuildPlan, brief: ClarifiedBrief, retrieval: RetrievalResul
     """All problems, each prefixed with its check number. Check 7 (text) runs once the text is written."""
     rules = texts.rules_for(brief, plan) if with_texts else None
     return (_structure(plan, brief, retrieval, cat, limits) + _completeness(plan, with_texts, rules)
-            + _data(plan, limits) + _data_model(plan, brief, limits) + _safety(plan, brief) + _seo_and_access(plan, with_texts) + _variety(plan, limits))
+            + _data(plan, limits, cat) + _data_model(plan, brief, limits) + _safety(plan, brief) + _seo_and_access(plan, with_texts) + _variety(plan, limits))

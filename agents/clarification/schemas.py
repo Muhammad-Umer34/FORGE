@@ -40,6 +40,13 @@ class IntakeFact(BaseModel):
     value: str = Field(description="The value: an allowed option for that key, a plain number, or short text.")
     evidence: str = Field(description="The exact words copied from the request that show this fact.")
     certain: bool = Field(default=True, description="False if the request only hints at it.")
+    # D-305: the parts of a pair or a day, so code does not have to read "Haircut=1500" back out of one string
+    name: Optional[str] = Field(default=None, description="item_price and item_minutes only: the item's name as written.")
+    number: Optional[float] = Field(default=None, description="item_price: the price in rupees; item_minutes: the minutes.")
+    day: Optional[str] = Field(default=None, description="open_hours only: the day, e.g. Monday.")
+    opens: Optional[str] = Field(default=None, description="open_hours only: opening time, HH:MM in 24 hours.")
+    closes: Optional[str] = Field(default=None, description="open_hours only: closing time, HH:MM in 24 hours.")
+    closed: bool = Field(default=False, description="open_hours only: true when the business is closed that day.")
 
 
 class IntakeOutput(BaseModel):
@@ -73,6 +80,9 @@ class IntakeOutput(BaseModel):
     prefers_dark: bool = Field(default=False, description="True only if the user asked for a dark website or dark background.")
     brand_colour: Optional[str] = Field(
         default=None, description="Only a hex code the user wrote, such as #1a7f5a. Never invent one. Otherwise null.")
+    reference_link: Optional[str] = Field(
+        default=None, description="Only a website address the user wrote and wants their site to look like, copied "
+                                  "exactly as written (e.g. \"mybrand.ae\"). Otherwise null.")
     items: list[IntakeItem] = Field(default_factory=list)
     visitor_details: list[str] = Field(
         default_factory=list,

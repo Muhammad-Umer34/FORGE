@@ -11,11 +11,13 @@ The model proposes facts (a key from FACT_KEYS, a value, the exact words); this 
 Anything else is dropped and reported as a flag. No case is hard-coded: the options of a choice come from the recipes
 in components/data_patterns.json.
 """
+import math
 import re
 
 from agents.clarification.grounding import evidence_found
 from agents.clarification.policy import mask_private
 from agents.clarification.schemas import IntakeFact
+from agents.fallback_log import differs, fallback_decided
 from agents.planning import data_patterns
 from agents.state import BusinessFact, ClarificationState
 
@@ -86,6 +88,17 @@ def _number(kind: str, value: str) -> str | None:
     return str(int(number)) if number == int(number) else str(number)
 
 
+def _from_parts(kind: str, fact: IntakeFact) -> str | None:
+    """A pair or a day built from the model's own fields (D-305), in the same "name=number" / "Day=HH:MM-HH:MM" form
+    the rest of FORGE keeps; None when the model gave no parts."""
+    if kind.startswith("pair") and (fact.name or "").strip() and fact.number is not None and math.isfinite(fact.number):
+        number = int(fact.number) if fact.number == int(fact.number) else fact.number
+        return f"{fact.name.strip()}={number}"
+    if kind == "hours" and (fact.day or "").strip() and (fact.closed or (fact.opens and fact.closes)):
+        return f"{fact.day.strip()}=" + ("closed" if fact.closed else f"{fact.opens.strip()}-{fact.closes.strip()}")
+    return None
+
+
 def _checked(fact: IntakeFact, source_text: str) -> str | None:
     """The cleaned value, or None when the key, the words or the value do not hold up."""
     spec = FACT_KEYS.get(fact.key)
@@ -93,6 +106,13 @@ def _checked(fact: IntakeFact, source_text: str) -> str | None:
         return None
     kind, _, switch = spec
     value = _clean(fact.value)
+    if kind.startswith("pair") or kind == "hours":
+        parts = _from_parts(kind, fact)
+        if parts is None:                                     # the old string format decides (fallback)
+            fallback_decided("profile_pairs", f"{fact.key} read from '{value}'")
+        elif value and parts.replace(" ", "").lower() != value.replace(" ", "").lower():
+            differs("profile_pairs", f"{fact.key}: fields '{parts}', string '{value}'")
+        value = _clean(parts) if parts else value
     if not value:
         return None
     if kind == "choice":

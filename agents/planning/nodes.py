@@ -345,14 +345,18 @@ def _slot_view(plan: BuildPlan, only: set[str] | None = None) -> list[dict]:
 
 
 def _apply_texts(plan: BuildPlan, out: SiteTexts, rules: texts.TextRules, only: set[str] | None = None) -> None:
-    written = {t.slot_id: t.text.strip() for t in out.texts if only is None or t.slot_id in only}
+    written = {t.slot_id: t for t in out.texts if only is None or t.slot_id in only}
     for t in plan.texts:
         if t.slot_id in written:
-            t.text = written[t.slot_id]
+            w = written[t.slot_id]
+            t.text, t.action_word, t.flagged = w.text.strip(), w.action_word, w.flagged      # the writer's check, D-305
     hero = next((t for t in plan.texts if t.slot_id == assemble.HERO_HEADLINE), None)
     if hero and out.hero_headlines and (only is None or hero.slot_id in only):
         sub = next((t.text for t in plan.texts if t.slot_id == "home.hero.subheadline"), "")
+        before = hero.text
         hero.text, hero.alternatives = texts.pick_hero(out.hero_headlines, hero, sub, rules)
+        if hero.text != before:
+            hero.action_word = hero.flagged = None        # the writer's check was about the other text
 
 
 def _keep_unchanged_texts(plan: BuildPlan, before: dict) -> set[str]:
@@ -369,7 +373,8 @@ def _keep_unchanged_texts(plan: BuildPlan, before: dict) -> set[str]:
     kept = set()
     for t in plan.texts:
         if t.section_id in unchanged and t.slot_id in old_texts:
-            t.text, t.alternatives = old_texts[t.slot_id].text, old_texts[t.slot_id].alternatives
+            old_t = old_texts[t.slot_id]
+            t.text, t.alternatives, t.action_word, t.flagged = old_t.text, old_t.alternatives, old_t.action_word, old_t.flagged
             kept.add(t.slot_id)
     return kept
 

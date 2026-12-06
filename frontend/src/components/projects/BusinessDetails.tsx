@@ -110,12 +110,13 @@ function Plain({ widget, id, value, onChange, hint, invalid }: {
                 onChange={(e) => onChange(numeric && e.target.value !== "" ? Number(e.target.value) : e.target.value)} />;
 }
 
-const NETWORK_NAMES: Record<string, string> = { x: "X (Twitter)", whatsapp: "WhatsApp", tiktok: "TikTok", youtube: "YouTube",
-                                                linkedin: "LinkedIn" };
-const networkName = (n: string) => NETWORK_NAMES[n] ?? n.charAt(0).toUpperCase() + n.slice(1);
+/** The studio sends the shown names (components/social_networks.json); an id without a name is shown capitalised. */
+const networkName = (n: string, names?: Record<string, string> | null) => names?.[n] ?? n.charAt(0).toUpperCase() + n.slice(1);
 
 /** Only the networks the owner has: pick one, then type the name, handle or link; FORGE makes the full link. */
-function Social({ networks, value, onChange }: { networks: string[]; value: unknown; onChange: (v: unknown) => void }) {
+function Social({ networks, names, value, onChange }: {
+  networks: string[]; names?: Record<string, string> | null; value: unknown; onChange: (v: unknown) => void
+}) {
   const links = (value && typeof value === "object" ? value : {}) as Record<string, string>;
   const [added, setAdded] = useState<string[]>(() => networks.filter((n) => n in links));
   const [focus, setFocus] = useState<string | null>(null);
@@ -131,7 +132,7 @@ function Social({ networks, value, onChange }: { networks: string[]; value: unkn
       {added.map((n) => (
         <div key={n} className="flex items-end gap-3">
           <label className="flex-1 text-[13px] text-ink-muted">
-            {networkName(n)}
+            {networkName(n, names)}
             <input type="text" autoFocus={focus === n} className={`mt-1 ${box}`} value={links[n] ?? ""}
                    placeholder={n === "whatsapp" ? "0300 1234567" : "@yourname or a link"}
                    onChange={(e) => onChange({ ...links, [n]: e.target.value })} />
@@ -144,7 +145,7 @@ function Social({ networks, value, onChange }: { networks: string[]; value: unkn
         <select aria-label="Add a social link" value="" className={`${box} w-auto`}
                 onChange={(e) => { if (e.target.value) { setAdded((a) => [...a, e.target.value]); setFocus(e.target.value); } }}>
           <option value="">+ Add a link…</option>
-          {left.map((n) => <option key={n} value={n}>{networkName(n)}</option>)}
+          {left.map((n) => <option key={n} value={n}>{networkName(n, names)}</option>)}
         </select>
       )}
     </div>
@@ -460,7 +461,7 @@ export function BusinessDetails({ params }: { params: Promise<{ projectId: strin
             <ListField field={f} value={values[f.key]} onChange={(v) => set(f.key, v)} projectId={projectId}
                        onError={(text) => setMessage({ ok: false, text, field: f.key })} />
           ) : f.widget === "social" ? (
-            <Social networks={f.networks ?? []} value={values[f.key]} onChange={(v) => set(f.key, v)} />
+            <Social networks={f.networks ?? []} names={f.network_names} value={values[f.key]} onChange={(v) => set(f.key, v)} />
           ) : f.widget === "hours" ? (
             <Hours value={values[f.key]} onChange={(v) => set(f.key, v)} />
           ) : (
