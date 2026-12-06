@@ -118,6 +118,12 @@ def _option_label(recipe: str, switch: str, value: str) -> str:
     return next((o["label"] for o in sw.get("options", []) if o["value"] == value), "")
 
 
+def _answer_label(c: ClarificationState, item) -> str:
+    """The choice the owner made for one request, in the words of the option they picked."""
+    q = next((q for q in c.questions if q.slot == f"item:{item.item_id}" and q.answer_option_ids), None)
+    return next((o.label for o in q.options if o.option_id == q.answer_option_ids[0]), "") if q else ""
+
+
 def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) -> list[HeardLine]:
     """"What we heard from you" (Day 4): one line for each request and each fact that shapes the site, each marked
     Included, Your choice (the owner decided, or let us decide) or Not possible, so nothing is lost without a word."""
@@ -137,7 +143,7 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
         elif item.resolution == "feature" and item.resolved_to in cat.features:
             chosen = item.alternative_accepted or (match is not None and match.source in ("user_confirmed", "user_delegated"))
             lines.append(HeardLine(asked=item.text, status="Your choice" if chosen else "Included",
-                                   detail=cat.features[item.resolved_to].name))
+                                   detail=_answer_label(c, item) or cat.features[item.resolved_to].name))
         elif item.resolution == "custom":
             lines.append(HeardLine(asked=item.text, status="Included", detail="A special feature built for you."))
         elif item.resolution == "noted":
@@ -156,7 +162,8 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             lines.append(HeardLine(asked=f"Delivery within {fact.value} km", status=status,
                                    detail="Shown on your site and order form. FORGE does not check distances."))
         elif key == "fulfilment" and "orders.fulfilment" in locked:
-            lines.append(HeardLine(asked=fact.owner_words, status=status,
+            lines.append(HeardLine(asked=fact.owner_words if fact.source == "said" else "How customers get their order",
+                                   status=status,
                                    detail=_option_label("orders", "fulfilment", locked["orders.fulfilment"])))
         elif key == "notice_hours":
             if "orders.prep_hours" in locked:

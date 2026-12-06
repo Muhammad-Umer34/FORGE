@@ -1,0 +1,325 @@
+{
+  "about": "Owner test set for the Clarification Agent (clarification quality plan, Day 5). Each request has the owner's exact words, what a correct reading of it looks like (the recorded intake output used by the offline tests, 'intake'), and how every request must end ('expect'). 'lines' are the lines of the 'What we heard from you' list. Statuses: Included, Your choice, Not possible. 'no_question' lists the questions the owner's words already answer: asking one is a redundant question. The offline tests (tests/test_clarification_flow.py) replay 'intake'; scripts/run_clarification_eval.py asks the real model to read 'text' instead and compares with 'expect'.",
+  "requests": [
+    {
+      "id": "R1",
+      "kind": "restaurant, two branches, delivery radius, reviews, hidden menu items",
+      "text": "I want a website for my restaurant; I have two branches and I want to offer delivery within radius of 5KM and takeaway; I want to display my menu, business hours and a form for customers where they will add their reviews and we have to show our customers reviews that we got so far; also my menu is based on different categories with multiple items in each category; I want that for each menu item there should be an option to make it unavailable so then it will not appear on my site as long as its status is not available.",
+      "intake": {
+        "business_type": "restaurant", "goal": "Show the menu and take delivery and takeaway orders",
+        "items": [
+          {"text": "display my menu", "evidence": "display my menu", "feature": "menu-catalog"},
+          {"text": "business hours", "evidence": "business hours", "feature": "opening-hours"},
+          {"text": "a form where customers add their reviews", "evidence": "a form for customers where they will add their reviews", "capability": "user-generated-content"},
+          {"text": "show the reviews we got so far", "evidence": "show our customers reviews that we got so far", "feature": "testimonials"},
+          {"text": "menu in categories with several items each", "evidence": "my menu is based on different categories with multiple items in each category", "feature": "menu-catalog"},
+          {"text": "make a menu item unavailable so it is hidden", "evidence": "an option to make it unavailable so then it will not appear on my site", "capability": "admin-dashboard-cms", "covered_by": "listings.visible"}
+        ],
+        "facts": [
+          {"key": "fulfilment", "value": "both", "evidence": "delivery within radius of 5KM and takeaway"},
+          {"key": "delivery_radius_km", "value": "5", "evidence": "within radius of 5KM"},
+          {"key": "branches", "value": "2", "evidence": "two branches"},
+          {"key": "menu_categories", "value": "yes", "evidence": "my menu is based on different categories"}
+        ]
+      },
+      "expect": {
+        "lines": [
+          {"asked": "display my menu", "status": "Included"},
+          {"asked": "business hours", "status": "Included"},
+          {"asked": "a form where customers add their reviews", "status": "Your choice"},
+          {"asked": "show the reviews we got so far", "status": "Included"},
+          {"asked": "menu in categories with several items each", "status": "Included"},
+          {"asked": "make a menu item unavailable so it is hidden", "status": "Included"},
+          {"asked": "2 branches", "status": "Included"},
+          {"asked": "Delivery within 5 km", "status": "Included"},
+          {"asked": "delivery within radius of 5KM and takeaway", "status": "Included"}
+        ],
+        "no_question": ["data:orders.fulfilment", "data:catalogue.categories"],
+        "features": ["location-map", "testimonials", "contact-form", "menu-catalog", "opening-hours"]
+      }
+    },
+    {
+      "id": "R2",
+      "kind": "home bakery, delivery only, 48 hours notice, named cakes, sizes",
+      "text": "Ayesha's Cakes is a home bakery in Lahore. I deliver cakes to my customers and I need 48 hours notice for an order. My best sellers are chocolate cake and red velvet cake. Customers can pick a size.",
+      "intake": {
+        "business_type": "home bakery", "goal": "Take cake orders for delivery",
+        "items": [
+          {"text": "show my best sellers", "evidence": "My best sellers are chocolate cake and red velvet cake", "feature": "menu-catalog"},
+          {"text": "customers order cakes", "evidence": "I deliver cakes to my customers", "feature": "order-request"}
+        ],
+        "facts": [
+          {"key": "business_name", "value": "Ayesha's Cakes", "evidence": "Ayesha's Cakes"},
+          {"key": "fulfilment", "value": "delivery", "evidence": "I deliver cakes to my customers"},
+          {"key": "notice_hours", "value": "48", "evidence": "48 hours notice"},
+          {"key": "item", "value": "chocolate cake", "evidence": "chocolate cake"},
+          {"key": "item", "value": "red velvet cake", "evidence": "red velvet cake"},
+          {"key": "item_options", "value": "yes", "evidence": "pick a size"}
+        ]
+      },
+      "expect": {
+        "lines": [
+          {"asked": "show my best sellers", "status": "Included"},
+          {"asked": "customers order cakes", "status": "Included"},
+          {"asked": "I deliver cakes to my customers", "status": "Included"},
+          {"asked": "48 hours notice for an order", "status": "Included"}
+        ],
+        "no_question": ["purpose", "visitor_actions", "data:orders.fulfilment", "data:orders.prep_hours", "data:orders.item_options"]
+      }
+    },
+    {
+      "id": "R3",
+      "kind": "salon, two branches, Instagram, bookings",
+      "text": "I run Glow Salon with two branches in Karachi. Clients should book appointments online, see our prices, a gallery of our work and chat with us on WhatsApp. Our Instagram is @glowsalon.",
+      "intake": {
+        "business_type": "hair salon", "goal": "Let clients book appointments",
+        "items": [
+          {"text": "book appointments online", "evidence": "book appointments online", "feature": "booking"},
+          {"text": "see our prices", "evidence": "see our prices", "feature": "services-price-list"},
+          {"text": "a gallery of our work", "evidence": "a gallery of our work", "feature": "gallery"},
+          {"text": "chat on WhatsApp", "evidence": "chat with us on WhatsApp", "feature": "whatsapp-chat"}
+        ],
+        "facts": [
+          {"key": "business_name", "value": "Glow Salon", "evidence": "Glow Salon"},
+          {"key": "branches", "value": "2", "evidence": "two branches"},
+          {"key": "instagram", "value": "@glowsalon", "evidence": "Our Instagram is @glowsalon"}
+        ]
+      },
+      "expect": {
+        "lines": [
+          {"asked": "book appointments online", "status": "Included"},
+          {"asked": "see our prices", "status": "Included"},
+          {"asked": "a gallery of our work", "status": "Included"},
+          {"asked": "chat on WhatsApp", "status": "Included"},
+          {"asked": "2 branches", "status": "Included"}
+        ],
+        "no_question": ["purpose", "visitor_actions"],
+        "features": ["location-map"],
+        "suggested": ["social-links"]
+      }
+    },
+    {
+      "id": "R4",
+      "kind": "dental clinic, card payments (not possible), team and FAQ",
+      "text": "We are a dental clinic. Patients should book appointments, see our team of doctors, our opening hours and a page of common questions. We want patients to pay by card on the site.",
+      "intake": {
+        "business_type": "dental clinic", "goal": "Let patients book appointments",
+        "items": [
+          {"text": "patients book appointments", "evidence": "Patients should book appointments", "feature": "booking"},
+          {"text": "our team of doctors", "evidence": "see our team of doctors", "feature": "team"},
+          {"text": "opening hours", "evidence": "our opening hours", "feature": "opening-hours"},
+          {"text": "a page of common questions", "evidence": "a page of common questions", "feature": "faq"},
+          {"text": "pay by card on the site", "evidence": "pay by card on the site", "capability": "online-payments"}
+        ],
+        "facts": []
+      },
+      "expect": {
+        "lines": [
+          {"asked": "patients book appointments", "status": "Included"},
+          {"asked": "our team of doctors", "status": "Included"},
+          {"asked": "opening hours", "status": "Included"},
+          {"asked": "a page of common questions", "status": "Included"},
+          {"asked": "pay by card on the site", "status": "Not possible"}
+        ],
+        "no_question": ["purpose", "visitor_actions"]
+      }
+    },
+    {
+      "id": "R5",
+      "kind": "maths tutor, owner-written reviews or reviews through a form",
+      "text": "I am a maths tutor for O-level students. Parents should read about me, see what students say about my lessons, send me a message, and let students post reviews of my lessons on the site.",
+      "intake": {
+        "business_type": "maths tutor", "goal": "Get parents to contact the tutor",
+        "items": [
+          {"text": "read about me", "evidence": "read about me", "feature": "about-story"},
+          {"text": "what students say about my lessons", "evidence": "what students say about my lessons", "feature": "testimonials"},
+          {"text": "send me a message", "evidence": "send me a message", "feature": "contact-form"},
+          {"text": "students post reviews", "evidence": "let students post reviews of my lessons", "capability": "user-generated-content"}
+        ],
+        "facts": []
+      },
+      "expect": {
+        "lines": [
+          {"asked": "read about me", "status": "Included"},
+          {"asked": "what students say about my lessons", "status": "Included"},
+          {"asked": "send me a message", "status": "Included"},
+          {"asked": "students post reviews", "status": "Your choice"}
+        ],
+        "no_question": ["purpose", "visitor_actions"]
+      }
+    },
+    {
+      "id": "R6",
+      "kind": "caterer, a notice time no recipe option holds",
+      "text": "We are a catering company. Customers send an order request for their event and we need 3 days notice, 72 hours. Show our packages with prices and a gallery of past events.",
+      "intake": {
+        "business_type": "catering company", "goal": "Take catering orders",
+        "items": [
+          {"text": "customers send an order request", "evidence": "Customers send an order request for their event", "feature": "order-request"},
+          {"text": "packages with prices", "evidence": "Show our packages with prices", "feature": "menu-catalog"},
+          {"text": "gallery of past events", "evidence": "a gallery of past events", "feature": "gallery"}
+        ],
+        "facts": [
+          {"key": "notice_hours", "value": "72", "evidence": "72 hours"}
+        ]
+      },
+      "expect": {
+        "lines": [
+          {"asked": "customers send an order request", "status": "Included"},
+          {"asked": "packages with prices", "status": "Included"},
+          {"asked": "gallery of past events", "status": "Included"},
+          {"asked": "72 hours notice for an order", "status": "Not possible"}
+        ],
+        "no_question": ["purpose", "visitor_actions"]
+      }
+    },
+    {
+      "id": "R7",
+      "kind": "Roman Urdu bakery, two delivery areas, WhatsApp",
+      "language": "ur-Latn",
+      "text": "Mujhe apni bakery ki website chahiye jisme cakes ka menu ho aur customers WhatsApp par order kar sakein. Hum sirf DHA aur Gulberg mein delivery karte hain.",
+      "intake": {
+        "business_type": "bakery", "goal": "Show the cake menu and take orders on WhatsApp", "language": "ur-Latn", "romanized": true,
+        "service_areas": ["DHA", "Gulberg"],
+        "items": [
+          {"text": "cakes ka menu", "evidence": "cakes ka menu", "feature": "menu-catalog"},
+          {"text": "WhatsApp par order", "evidence": "WhatsApp par order kar sakein", "feature": "whatsapp-chat"}
+        ],
+        "facts": [
+          {"key": "fulfilment", "value": "delivery", "evidence": "delivery karte hain"}
+        ]
+      },
+      "expect": {
+        "lines": [
+          {"asked": "cakes ka menu", "status": "Included"},
+          {"asked": "WhatsApp par order", "status": "Included"},
+          {"asked": "delivery karte hain", "status": "Included"}
+        ],
+        "no_question": ["purpose", "visitor_actions", "data:orders.fulfilment"]
+      }
+    },
+    {
+      "id": "R8",
+      "kind": "gym, a chatbot (not possible), timetable",
+      "text": "My gym needs a website with our class timetable, our trainers, membership prices and a form to book a free trial. Also add a chatbot that answers every question.",
+      "intake": {
+        "business_type": "gym", "goal": "Get visitors to book a free trial",
+        "items": [
+          {"text": "class timetable", "evidence": "our class timetable", "feature": "events"},
+          {"text": "our trainers", "evidence": "our trainers", "feature": "team"},
+          {"text": "membership prices", "evidence": "membership prices", "feature": "pricing-table"},
+          {"text": "a form to book a free trial", "evidence": "a form to book a free trial", "feature": "contact-form"},
+          {"text": "a chatbot that answers every question", "evidence": "a chatbot that answers every question", "capability": "ai-chatbot-live-chat"}
+        ],
+        "facts": []
+      },
+      "expect": {
+        "lines": [
+          {"asked": "class timetable", "status": "Included"},
+          {"asked": "our trainers", "status": "Included"},
+          {"asked": "membership prices", "status": "Included"},
+          {"asked": "a form to book a free trial", "status": "Included"},
+          {"asked": "a chatbot that answers every question", "status": "Not possible"}
+        ],
+        "no_question": ["purpose", "visitor_actions"]
+      }
+    },
+    {
+      "id": "R9",
+      "kind": "florist, delivery radius, sold-out bouquets hidden, map",
+      "text": "I have a flower shop. Customers browse our bouquets and I deliver within 10 km. When a bouquet is sold out I want to switch it off so it disappears from the site. Show a map to the shop and take orders.",
+      "intake": {
+        "business_type": "flower shop", "goal": "Sell bouquets for delivery",
+        "items": [
+          {"text": "customers browse our bouquets", "evidence": "Customers browse our bouquets", "feature": "product-grid"},
+          {"text": "switch off a sold out bouquet", "evidence": "switch it off so it disappears from the site", "capability": "admin-dashboard-cms", "covered_by": "listings.visible"},
+          {"text": "a map to the shop", "evidence": "Show a map to the shop", "feature": "location-map"},
+          {"text": "take orders", "evidence": "take orders", "feature": "order-request"}
+        ],
+        "facts": [
+          {"key": "delivery_radius_km", "value": "10", "evidence": "deliver within 10 km"},
+          {"key": "fulfilment", "value": "delivery", "evidence": "I deliver within 10 km"}
+        ]
+      },
+      "expect": {
+        "lines": [
+          {"asked": "customers browse our bouquets", "status": "Included"},
+          {"asked": "switch off a sold out bouquet", "status": "Included"},
+          {"asked": "a map to the shop", "status": "Included"},
+          {"asked": "take orders", "status": "Included"},
+          {"asked": "Delivery within 10 km", "status": "Included"},
+          {"asked": "I deliver within 10 km", "status": "Included"}
+        ],
+        "no_question": ["purpose", "visitor_actions", "data:orders.fulfilment"]
+      }
+    },
+    {
+      "id": "R10",
+      "kind": "photographer, Instagram, nearest studio finder (not possible)",
+      "text": "I am a wedding photographer. Show my portfolio, my packages and prices, and a contact form. My Instagram is @lenslight. Add a finder that shows brides the nearest studio to their address.",
+      "intake": {
+        "business_type": "wedding photographer", "goal": "Get brides to enquire",
+        "items": [
+          {"text": "show my portfolio", "evidence": "Show my portfolio", "feature": "portfolio"},
+          {"text": "my packages and prices", "evidence": "my packages and prices", "feature": "services-price-list"},
+          {"text": "a contact form", "evidence": "a contact form", "feature": "contact-form"},
+          {"text": "a finder for the nearest studio", "evidence": "a finder that shows brides the nearest studio to their address", "capability": "nearest-branch-finder"}
+        ],
+        "facts": [
+          {"key": "instagram", "value": "@lenslight", "evidence": "My Instagram is @lenslight"}
+        ]
+      },
+      "expect": {
+        "lines": [
+          {"asked": "show my portfolio", "status": "Included"},
+          {"asked": "my packages and prices", "status": "Included"},
+          {"asked": "a contact form", "status": "Included"},
+          {"asked": "a finder for the nearest studio", "status": "Not possible"}
+        ],
+        "no_question": ["purpose", "visitor_actions"],
+        "suggested": ["social-links"]
+      }
+    },
+    {
+      "id": "R11",
+      "kind": "shop, two features of one kind (no question)",
+      "text": "I sell mobile accessories. I want to show what we sell with prices, and customers should send me an order request.",
+      "intake": {
+        "business_type": "mobile accessories shop", "goal": "Show products and take order requests",
+        "items": [
+          {"text": "show what we sell with prices", "evidence": "show what we sell with prices", "feature": "menu-catalog", "alternative": "product-grid"},
+          {"text": "customers send an order request", "evidence": "customers should send me an order request", "feature": "order-request"}
+        ],
+        "facts": []
+      },
+      "expect": {
+        "lines": [
+          {"asked": "show what we sell with prices", "status": "Included"},
+          {"asked": "customers send an order request", "status": "Included"}
+        ],
+        "no_question": ["purpose", "visitor_actions", "item:i1"]
+      }
+    },
+    {
+      "id": "R12",
+      "kind": "clinic, two different features that are asked about",
+      "text": "A page where families can see our team and the questions we get, and a contact form.",
+      "intake": {
+        "business_type": "family clinic", "goal": "Help families contact the clinic",
+        "items": [
+          {"text": "our team", "evidence": "see our team and the questions we get", "feature": "team", "alternative": "faq"},
+          {"text": "a contact form", "evidence": "a contact form", "feature": "contact-form"}
+        ],
+        "facts": []
+      },
+      "expect": {
+        "lines": [
+          {"asked": "our team", "status": "Your choice"},
+          {"asked": "a contact form", "status": "Included"}
+        ],
+        "no_question": ["purpose", "visitor_actions"],
+        "asked_exactly": ["item:i1"]
+      }
+    }
+  ]
+}

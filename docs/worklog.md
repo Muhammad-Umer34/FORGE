@@ -6,6 +6,15 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Clarification quality, Day 5: a test set that measures the owner's experience (D-292)
+- `scripts/owner_requests.json`: 12 owner messages (restaurant, cake shop, salon, dental clinic, maths tutor, caterer, a Roman Urdu bakery, gym, florist, photographer, a shop with same-kind lists, a clinic with team and FAQ). Each lists the recorded reading of the message, the lines "What we heard from you" must show with their mark, and the questions that must not be asked. Only R1 was in the plan; R2 (from the tests) and R3-R12 were written for this set.
+- `scripts/clarification_metrics.py` measures three numbers per request: redundant questions (want 0), requests accounted for (want all 53 expected lines), internal notes shown to the owner (want 0). `tests/test_clarification_flow.py` runs all 12 offline with recorded model answers: 12 requests, 53/53 lines, 0 redundant, 0 internal notes.
+- `scripts/run_clarification_eval.py` runs the same set with the real model. Run once on 2026-12-06 after the owner said so (OpenRouter as in .env; no Claude key is set): 12 requests, 50 s, redundant 1, accounted 48/53, internal notes 0, 7 of 12 clean. The live check accepts a line when its mark matches and half its words are present. The code does not record the cost for this graph ($0.000 shown).
+- The summary shows the owner's chosen words for a choice (the label of the picked option) and "How customers get their order" for an answered fulfilment fact.
+- The flaky plan-screen test is fixed in the test: the fake graph keeps every input and the test waits until the approval reached the run. 10 runs out of 10 passed.
+- Docs: H10 and H12 marked fixed, H18 root-fixed (the notice time is a fact the owner's words lock), KI-58, problem-journal 52.
+- Left: the live run; the review question always says "reviews", even when the wish was a forum or comments.
+
 ## 2026-12-06 · Clarification quality, Day 4: an honest summary (D-291)
 - "What we heard from you": the confirmation screen lists one line per request and per shaping fact (branches, delivery radius, how orders reach customers, notice time), each marked Included, Your choice or Not possible, with what it became (`brief.heard`, `heard_lines`, `ConfirmationPanel.tsx`). The restaurant request gives 9 lines. A notice time the recipe cannot hold is said as Not possible, not lost.
 - Fewer generic questions: two features that show the same kind of list (same items, photos and prices) are not asked about; the first is used and noted under "Choices we made for you" (the old "We assumed" heading). When a choice is asked, the question quotes the owner's own words.
