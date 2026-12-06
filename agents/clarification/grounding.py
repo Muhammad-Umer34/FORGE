@@ -9,7 +9,7 @@ import re
 from agents.catalogue import Catalogue
 from agents.clarification.schemas import VISITOR_ACTION_FEATURES, IntakeItem
 from agents.planning import data_patterns
-from agents.state import ClarificationState, FeatureMatch, Limits, ProposedExtra, RequestedItem
+from agents.state import Assumption, ClarificationState, FeatureMatch, Limits, ProposedExtra, RequestedItem
 
 _WORD = re.compile(r"[\w']+", re.UNICODE)
 
@@ -120,6 +120,13 @@ def ground_items(c: ClarificationState, cat: Catalogue) -> None:
             item.resolution, item.resolved_to = "covered", item.covered_by      # Day 3: the site already does it
         elif capability:
             item.resolution, item.resolved_to = "unsupported", capability
+        elif feature_id and alternative and alternative != feature_id and same_kind(feature_id, alternative, cat):
+            item.resolution, item.resolved_to = "feature", feature_id      # Day 4: no question when both mean the same
+            add_match(c, cat, feature_id, "user_stated", item)
+            c.assumptions.append(Assumption(
+                text=f'"{item.text}": {cat.features[feature_id].name}',
+                reason=f"{cat.features[alternative].name} would show the same kind of section.",
+                default_applied=feature_id))
         elif feature_id and alternative and alternative != feature_id:
             item.resolution = "ambiguous"            # becomes a question of kind C
         elif feature_id:
@@ -142,6 +149,14 @@ def ground_items(c: ClarificationState, cat: Catalogue) -> None:
             if "custom_item" not in c.risk_flags:
                 c.risk_flags.append("custom_item")
     add_implied(c, cat)
+
+
+def same_kind(a: str, b: str, cat: Catalogue) -> bool:
+    """Two features an owner could not tell apart: the same list of things (items, photos and prices) on the site.
+    Forms never count: they send different data."""
+    fa, fb = cat.features[a], cat.features[b]
+    return (a not in VISITOR_ACTION_FEATURES and b not in VISITOR_ACTION_FEATURES
+            and len(fa.content_needs) >= 3 and set(fa.content_needs) == set(fb.content_needs))
 
 
 def covered_field(field: str, feature_ids: set, business_type: str | None) -> bool:

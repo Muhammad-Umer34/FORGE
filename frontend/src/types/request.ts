@@ -77,6 +77,7 @@ export interface ConfirmationData {
   themes: ThemeCard[];
   theme_selected: string;
   covered_notice?: { asked: string; how: string }[];
+  heard?: { asked: string; status: "Included" | "Your choice" | "Not possible"; detail: string }[];
   limits_notice: { asked: string; reason: string; alternative: string }[];
   assumptions: string[];
   please_check: string[];

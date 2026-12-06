@@ -6,6 +6,13 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Clarification quality, Day 4: an honest summary (D-291)
+- "What we heard from you": the confirmation screen lists one line per request and per shaping fact (branches, delivery radius, how orders reach customers, notice time), each marked Included, Your choice or Not possible, with what it became (`brief.heard`, `heard_lines`, `ConfirmationPanel.tsx`). The restaurant request gives 9 lines. A notice time the recipe cannot hold is said as Not possible, not lost.
+- Fewer generic questions: two features that show the same kind of list (same items, photos and prices) are not asked about; the first is used and noted under "Choices we made for you" (the old "We assumed" heading). When a choice is asked, the question quotes the owner's own words.
+- "We added X" is dropped when a request item or a stated fact is behind X.
+- Flaky `test_the_plan_screen_is_approved_or_changed_through_its_own_route`: not order-dependent. Alone it failed 1 run in 5: its fake graph records the last input per thread, and the first run's background task can finish after the approve call, so `inputs[rid]` is the first run's dict, not the resume command. A timing race in the test's fake. Not changed.
+- Checked: `tests/test_profile_day4.py` 8 passed; `npx tsc --noEmit` and eslint clean. Whole suite: 998 passed, 8 skipped, 2 failed: the plan-screen test above (race) and test_slots stated-defaults, which used the menu and product-grid pair that is now one kind; I changed it to team and faq and it passes. The 2 internet-only tests are left out.
+
 ## 2026-12-06 · Clarification quality, Day 3: nothing silently dropped (D-290)
 - Branches: `LocationMap` takes `branches` (name, address, city, phone, hours): two or more give one card each with a directions link (no embedded map); one or none keeps the single address and map. The business details form asks for the list (optional). Two or more branches said for sure make the Location map a stated feature (`implied_by` on the feature in the catalogue); `multiple-branches-locator` is replaced by `nearest-branch-finder` (only "find the nearest branch" is unsupported).
 - A request an existing field already does: the model may set `covered_by` ("listings.visible"); code accepts it only if it is a yes/no field of a data recipe that serves a feature on the site. The request becomes "covered", is said in plain words on the summary ("Already covered"), and plan check 31 needs the field in the plan. Fixes the wrong "admin panel" match for hiding an unavailable item.

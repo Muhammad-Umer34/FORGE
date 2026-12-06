@@ -312,6 +312,11 @@ def draft_brief(state: GraphState) -> dict:
     return {"clarification": c, "brief": brief}
 
 
+def _implied_by_facts(c: ClarificationState, cat: Catalogue, feature_id: str) -> bool:
+    return any((v := grounding.fact_value(c, key)) and v.isdigit() and int(v) >= at_least
+               for key, at_least in cat.features[feature_id].implied_by)
+
+
 def check_brief(state: GraphState) -> dict:
     c, limits, cat = _ctx(state)
     brief = state["brief"]
@@ -328,7 +333,8 @@ def check_brief(state: GraphState) -> dict:
             update["usage"] = usage
             reviewed = True
             # Only features read from the request itself can be "invented"; the user chose, delegated or saw the rest (D-148).
-            stated = {f.id: f.name for f in brief.features if f.source == "user_stated"}
+            stated = {f.id: f.name for f in brief.features if f.source == "user_stated" and not f.requested_item_id
+                      and not _implied_by_facts(c, cat, f.id)}      # Day 4: what the request itself shows is not "added"
             review_notes += [f'We added "{stated[i]}". Remove it with Edit if you did not want it.'
                              for i in out.invented_feature_ids if i in stated]
             review_notes += [f'We may not have covered: "{m}". Use Edit to add it.' for m in out.missed_requests

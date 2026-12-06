@@ -13,7 +13,7 @@ from agents.clarification.schemas import NO_VISITOR_ACTION, VISITOR_ACTION_FEATU
 from agents import theming
 from agents.clarification.slots import get_slot
 from agents.state import (
-    BriefFeature, ClarificationState, ClarifiedBrief, CoveredRequest, Limits, UnsupportedItem,
+    BriefFeature, ClarificationState, ClarifiedBrief, CoveredRequest, HeardLine, Limits, UnsupportedItem,
 )
 
 _MUST_SOURCES = {"user_stated", "user_confirmed", "user_delegated"}
@@ -105,8 +105,67 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
         service_areas=list(c.service_areas),
         profile=[f.model_copy() for f in c.profile],
     )
+    brief.heard = heard_lines(c, cat, brief)
     brief.clarified_text = clarified_text(brief, c)
     return brief
+
+
+_FACT_LINES = ("branches", "delivery_radius_km", "fulfilment", "notice_hours")
+
+
+def _option_label(recipe: str, switch: str, value: str) -> str:
+    sw = next((s for s in data_patterns.load()[recipe]["switches"] if s["id"] == switch), {})
+    return next((o["label"] for o in sw.get("options", []) if o["value"] == value), "")
+
+
+def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) -> list[HeardLine]:
+    """"What we heard from you" (Day 4): one line for each request and each fact that shapes the site, each marked
+    Included, Your choice (the owner decided, or let us decide) or Not possible, so nothing is lost without a word."""
+    lines: list[HeardLine] = []
+    covered = {x.asked: x for x in brief.covered}
+    matches = {m.requested_item_id: m for m in c.matches if m.requested_item_id}
+    for item in c.requested_items:
+        if item.retracted or item.resolution == "dropped_by_user":
+            continue
+        match = matches.get(item.item_id)
+        if item.resolution == "covered" and item.text in covered:
+            lines.append(HeardLine(asked=item.text, status="Included", detail=covered[item.text].how))
+        elif item.resolution == "unsupported":
+            cap = cat.capabilities.get(item.resolved_to or "")
+            note = (cap.alternative_text or cap.reason) if cap else "This is not something FORGE can connect to."
+            lines.append(HeardLine(asked=item.text, status="Not possible", detail=note))
+        elif item.resolution == "feature" and item.resolved_to in cat.features:
+            chosen = item.alternative_accepted or (match is not None and match.source in ("user_confirmed", "user_delegated"))
+            lines.append(HeardLine(asked=item.text, status="Your choice" if chosen else "Included",
+                                   detail=cat.features[item.resolved_to].name))
+        elif item.resolution == "custom":
+            lines.append(HeardLine(asked=item.text, status="Included", detail="A special feature built for you."))
+        elif item.resolution == "noted":
+            lines.append(HeardLine(asked=item.text, status="Included", detail="Kept in mind for the look and the words."))
+    locked, _ = profile.locked_choices(c)
+    for key in _FACT_LINES:
+        fact = next((f for f in c.profile if f.key == key and f.sure), None)
+        if fact is None or any(fact.owner_words.lower() in l.asked.lower() or l.asked.lower() in fact.owner_words.lower()
+                               for l in lines):
+            continue                                                       # an item already says the same words
+        status = "Included" if fact.source == "said" else "Your choice"
+        if key == "branches" and fact.value.isdigit() and int(fact.value) >= 2:
+            lines.append(HeardLine(asked=f"{fact.value} branches", status=status,
+                                   detail="One card for each branch on the location section; add each address in your business details."))
+        elif key == "delivery_radius_km":
+            lines.append(HeardLine(asked=f"Delivery within {fact.value} km", status=status,
+                                   detail="Shown on your site and order form. FORGE does not check distances."))
+        elif key == "fulfilment" and "orders.fulfilment" in locked:
+            lines.append(HeardLine(asked=fact.owner_words, status=status,
+                                   detail=_option_label("orders", "fulfilment", locked["orders.fulfilment"])))
+        elif key == "notice_hours":
+            if "orders.prep_hours" in locked:
+                lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status=status,
+                                       detail="Orders can only be placed that long before they are needed."))
+            else:
+                lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status="Not possible",
+                                       detail="We can set the notice to 2 hours, 1 day or 2 days; use Edit to pick one."))
+    return lines
 
 
 def covered_requests(c: ClarificationState) -> list[CoveredRequest]:
@@ -299,6 +358,7 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
         "themes": [_theme_card(t) for t in theme_candidates(c)],
         "theme_selected": selected,
         "covered_notice": [{"asked": x.asked, "how": x.how} for x in brief.covered],
+        "heard": [{"asked": h.asked, "status": h.status, "detail": h.detail} for h in brief.heard],
         "limits_notice": [{"asked": u.asked, "reason": u.reason, "alternative": u.alternative_text}
                           for u in brief.unsupported],
         "assumptions": [a.text for a in brief.assumptions],

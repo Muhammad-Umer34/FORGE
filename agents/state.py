@@ -316,6 +316,13 @@ class CoveredRequest(BaseModel):
     how: str                                   # what the owner does, in plain words
 
 
+class HeardLine(BaseModel):
+    """One request in the owner's words and what became of it (Day 4): nothing the owner asked for goes unmentioned."""
+    asked: str
+    status: Literal["Included", "Your choice", "Not possible"]
+    detail: str = ""
+
+
 class ClarifiedBrief(BaseModel):
     """The single output of the Clarification Agent. Versioned and frozen."""
     version: int = 1
@@ -343,6 +350,7 @@ class ClarifiedBrief(BaseModel):
     service_areas: list[str] = Field(default_factory=list)    # places the owner delivers to; a required choice (D-269)
     profile: list[BusinessFact] = Field(default_factory=list)  # exact copy of the clarification profile (never sent to a model)
     covered: list[CoveredRequest] = Field(default_factory=list)   # requests an existing field already does (Day 3)
+    heard: list[HeardLine] = Field(default_factory=list)          # "What we heard from you", one line per request (Day 4)
     frozen_at: Optional[datetime] = None       # set at freeze, after the user confirms
 
 

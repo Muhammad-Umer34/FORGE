@@ -130,7 +130,8 @@ def build_question(gap: Gap, c: ClarificationState, cat: Catalogue, limits: Limi
     item = next((i for i in c.requested_items if i.item_id == gap.item_id), None)
     if gap.kind == "C" and item:
         ids = [item.candidate_feature_id, item.alternative_feature_id]
-        return Question(**common, text=f'Which of these did you mean by "{item.text}"?',
+        said = " ".join((item.evidence or item.text).split())          # the owner's own words, not the model's summary
+        return Question(**common, text=f'You wrote "{said}". Which of these did you mean?',
                         options=[QuestionOption(option_id=f, label=cat.features[f].name) for f in ids],
                         allow_you_decide=True, allow_other_text=other)
 

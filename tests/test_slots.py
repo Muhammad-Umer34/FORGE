@@ -96,8 +96,8 @@ def test_nothing_known_is_never_guessed_when_questions_run_out():          # D-2
 
 def test_gaps_left_after_the_questions_get_stated_defaults():              # D-219, SL-04
     c = state(questions_used=LIMITS.max_questions, business_type="bakery",
-              requested_items=[RequestedItem(item_id="i1", text="cake menu", candidate_feature_id="menu-catalog",
-                                             alternative_feature_id="product-grid")])
+              requested_items=[RequestedItem(item_id="i1", text="our team", candidate_feature_id="team",
+                                             alternative_feature_id="faq")])      # two different sections (menu and product grid are one kind, Day 4)
     grounding.ground_items(c, CAT)
     assert {g.key for g in slots.open_gaps(c, CAT, LIMITS)} >= {"purpose", "visitor_actions", "item:i1"}
     assert slots.apply_defaults(c, CAT, LIMITS) == []
