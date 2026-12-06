@@ -6,7 +6,7 @@ from agents.clarification import brief as briefs
 from agents.clarification import grounding, nodes, profile, slots
 from agents.clarification.schemas import BriefReview, IntakeItem
 from agents.gateway import CallUsage
-from agents.state import ClarificationState, Limits, RequestInfo, RunConfig
+from agents.state import ClarificationState, Limits, RequestedItem, RequestInfo, RunConfig
 
 from test_profile import R1, R1_FACTS, fact
 
@@ -52,18 +52,18 @@ def answer_reviews(c, choice="inbox"):
 # ---------------------------------------------------------------- what we heard
 def test_every_request_of_the_restaurant_brief_has_one_line():
     c = restaurant()
-    answer_reviews(c)
     lines = {h.asked: h for h in briefs.draft_brief(c, CAT).heard}
     assert len(lines) == 9 and len(briefs.draft_brief(c, CAT).heard) == 9
     assert lines["display my menu"].status == "Included" and lines["display my menu"].detail == "Menu and catalog"
     assert lines["business hours"].status == "Included"
-    assert lines["a form where customers add their reviews"].status == "Your choice"          # the owner chose how
+    assert lines["a form where customers add their reviews"].status == "Not possible"         # said plainly (fix round 1)
+    assert "planned for later" in lines["a form where customers add their reviews"].detail
     assert lines["show the reviews we got so far"].detail == "Customer reviews"
     assert lines["make a menu item unavailable so it is hidden"].status == "Included"
     assert "Shown on the site" in lines["make a menu item unavailable so it is hidden"].detail
     assert lines["2 branches"].status == "Included" and "One card for each branch" in lines["2 branches"].detail
     assert lines["Delivery within 5 km"].detail == "Shown on your site and order form. FORGE does not check distances."
-    assert lines["delivery within radius of 5KM and takeaway"].detail == "Both"
+    assert lines["Delivery and takeaway"].detail == "Customers choose pickup or delivery on the order form."
 
 
 def test_something_we_cannot_build_is_said_as_not_possible_with_the_closest_thing():
@@ -84,9 +84,8 @@ def test_a_notice_time_the_recipe_cannot_hold_is_said_not_lost():
 
 def test_the_summary_screen_carries_the_list():
     c = restaurant()
-    answer_reviews(c)
     shown = briefs.confirmation_payload(briefs.draft_brief(c, CAT), c, LIMITS, True)
-    assert [h["status"] for h in shown["heard"]].count("Your choice") >= 1 and len(shown["heard"]) == 9
+    assert {h["status"] for h in shown["heard"]} == {"Included", "Not possible"} and len(shown["heard"]) == 9
 
 
 # ---------------------------------------------------------------- fewer generic questions
@@ -139,4 +138,18 @@ def test_we_added_is_dropped_when_the_request_shows_the_feature(monkeypatch):
 
 
 def test_we_added_stays_for_a_feature_nothing_in_the_request_shows(monkeypatch):
-    assert review_run(monkeypatch, stated_item=False) == ['We added "WhatsApp chat". Remove it with Edit if you did not want it.']
+    assert review_run(monkeypatch, stated_item=False) == ['We added "WhatsApp chat". Remove it with "Change something" if you did not want it.']
+
+
+def test_a_noted_line_the_facts_already_say_is_not_shown_twice():
+    c = restaurant()
+    c.requested_items.append(RequestedItem(item_id="i99", text="Offer delivery within 5 km and takeaway.", kind="style",
+                                           evidence="delivery within radius of 5KM and takeaway", resolution="noted", resolved_to="style"))
+    lines = [h.asked for h in briefs.draft_brief(c, CAT).heard]
+    assert "Offer delivery within 5 km and takeaway." not in lines and "Delivery and takeaway" in lines
+
+
+def test_the_covered_sentence_has_one_full_stop():
+    c = restaurant()
+    next(i for i in c.requested_items if i.resolution == "covered").text += "."
+    assert ".." not in briefs.draft_brief(c, CAT).clarified_text

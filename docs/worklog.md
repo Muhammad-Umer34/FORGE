@@ -6,6 +6,11 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Clarification live fix round 1 (D-293)
+- The first studio run of the restaurant request (OpenRouter, $0.115) showed: a review choice the plan could not build, "Please check" notes that contradicted the list, an invented contact form, internal names on the plan screen, three questions where none were needed, the hide-an-item wish not recognised, and small wording slips. Each is fixed offline and recorded in D-293.
+- Tests: the restaurant request now asks nothing, shows the hide wish as already covered, has no "Please check" note, one delivery line and no contact form (`test_the_restaurant_request_is_summed_up_without_contradictions`); `tests/test_owner_words.py` (labels, columns, lead-time lock). Older tests changed to the new behaviour; the review question of kind R is kept and tested with a made-up choice.
+- Left alone on purpose: the reviews table, the Instagram social-links suggestion, the theme wording.
+
 ## 2026-12-06 · Clarification quality, Day 5: a test set that measures the owner's experience (D-292)
 - `scripts/owner_requests.json`: 12 owner messages (restaurant, cake shop, salon, dental clinic, maths tutor, caterer, a Roman Urdu bakery, gym, florist, photographer, a shop with same-kind lists, a clinic with team and FAQ). Each lists the recorded reading of the message, the lines "What we heard from you" must show with their mark, and the questions that must not be asked. Only R1 was in the plan; R2 (from the tests) and R3-R12 were written for this set.
 - `scripts/clarification_metrics.py` measures three numbers per request: redundant questions (want 0), requests accounted for (want all 53 expected lines), internal notes shown to the owner (want 0). `tests/test_clarification_flow.py` runs all 12 offline with recorded model answers: 12 requests, 53/53 lines, 0 redundant, 0 internal notes.

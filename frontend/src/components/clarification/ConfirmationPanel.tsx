@@ -161,7 +161,7 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
         )}
 
         <Section title="Look and feel">
-          <ThemePicker themes={screen.themes} selected={themeId} onSelect={setThemeId} disabled={busy} />
+          <ThemePicker themes={screen.themes} selected={themeId} onSelect={setThemeId} disabled={busy} businessType={screen.business_type} />
           {selectedTheme && selectedTheme.notes.length > 0 && (
             <ul className="mt-2 space-y-0.5 text-[12px] text-ink-muted">
               {selectedTheme.notes.map((note) => (

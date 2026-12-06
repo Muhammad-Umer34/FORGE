@@ -124,6 +124,12 @@ def _answer_label(c: ClarificationState, item) -> str:
     return next((o.label for o in q.options if o.option_id == q.answer_option_ids[0]), "") if q else ""
 
 
+_FULFILMENT_WORDS = {"both": "Delivery and takeaway", "delivery": "Delivery", "pickup": "Takeaway (pick-up)"}
+_FULFILMENT_DETAIL = {"both": "Customers choose pickup or delivery on the order form.",
+                      "delivery": "Customers give a delivery address on the order form.",
+                      "pickup": "Customers pick their order up; the order form asks no address."}
+
+
 def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) -> list[HeardLine]:
     """"What we heard from you" (Day 4): one line for each request and each fact that shapes the site, each marked
     Included, Your choice (the owner decided, or let us decide) or Not possible, so nothing is lost without a word."""
@@ -147,6 +153,8 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
         elif item.resolution == "custom":
             lines.append(HeardLine(asked=item.text, status="Included", detail="A special feature built for you."))
         elif item.resolution == "noted":
+            if profile.covered(c, item.text, facts_only=True):
+                continue                                   # the owner's facts say it better (delivery, branches)
             lines.append(HeardLine(asked=item.text, status="Included", detail="Kept in mind for the look and the words."))
     locked, _ = profile.locked_choices(c)
     for key in _FACT_LINES:
@@ -162,16 +170,16 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             lines.append(HeardLine(asked=f"Delivery within {fact.value} km", status=status,
                                    detail="Shown on your site and order form. FORGE does not check distances."))
         elif key == "fulfilment" and "orders.fulfilment" in locked:
-            lines.append(HeardLine(asked=fact.owner_words if fact.source == "said" else "How customers get their order",
-                                   status=status,
-                                   detail=_option_label("orders", "fulfilment", locked["orders.fulfilment"])))
+            value = locked["orders.fulfilment"]               # own words: the owner's text may repeat the radius line
+            lines.append(HeardLine(asked=_FULFILMENT_WORDS.get(value, "How customers get their order"), status=status,
+                                   detail=_FULFILMENT_DETAIL.get(value) or _option_label("orders", "fulfilment", value)))
         elif key == "notice_hours":
             if "orders.prep_hours" in locked:
                 lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status=status,
                                        detail="Orders can only be placed that long before they are needed."))
             else:
                 lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status="Not possible",
-                                       detail="We can set the notice to 2 hours, 1 day or 2 days; use Edit to pick one."))
+                                       detail="We can set the notice to 2 hours, 1 day or 2 days; use Change something to pick one."))
     return lines
 
 
@@ -239,7 +247,7 @@ def clarified_text(brief: ClarifiedBrief, c: ClarificationState) -> str:
         parts.append(f"Visitors can {joined}.")
     elif NO_VISITOR_ACTION in get_slot(c, "visitor_actions").values:
         parts.append("The site shows information only; visitors do not send anything through it.")
-    names = [f.name for f in brief.features if f.id not in VISITOR_ACTION_FEATURES]
+    names = [f.name.rstrip(".") for f in brief.features if f.id not in VISITOR_ACTION_FEATURES]
     if names:
         parts.append("It includes: " + ", ".join(names) + ".")
     if brief.theme:
@@ -247,7 +255,7 @@ def clarified_text(brief: ClarifiedBrief, c: ClarificationState) -> str:
     if brief.service_areas:                              # D-269
         parts.append("Delivers only to: " + ", ".join(brief.service_areas) + ".")
     if brief.covered:                                    # Day 3
-        parts.append("Already covered by your site: " + "; ".join(x.asked for x in brief.covered) + ".")
+        parts.append("Already covered by your site: " + "; ".join(x.asked.rstrip(".") for x in brief.covered) + ".")
     if radius := profile.delivery_radius(brief):         # Day 2
         parts.append(f"Delivers within {radius} km of the business.")
     if brief.visitor_details:                            # D-246
@@ -370,6 +378,7 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
                           for u in brief.unsupported],
         "assumptions": [a.text for a in brief.assumptions],
         "please_check": c.check.issues if c.check and c.check.reviewed_by_model else [],
+        "business_type": brief.business_type,
         "business_details_note": "Your business details (name, phone, photos) are collected in the next step.",
         "edits_left": max(0, limits.max_confirmation_edits - c.confirmation.edits_used) if edit_allowed else 0,
         "actions": (["confirm", "edit", "cancel"] if edit_allowed and c.confirmation.edits_used < limits.max_confirmation_edits

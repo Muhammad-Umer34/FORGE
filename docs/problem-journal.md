@@ -29,6 +29,12 @@ Each entry:
 
 ---
 
+## 53. The hide-an-item wish was never recognised as covered
+**Symptom** In the live run the wish "make a menu item unavailable" became a custom feature, not "already covered by the Available field".
+**Cause** Not the prompt: the model named a real field (`catalogue_items.available`), but that field belongs to the order recipe, and the order form was only added after the question "how do visitors order?", so the check ran too early, said no, and the item was settled as custom for good.
+**Fix** Facts about delivery or pick-up put the order form on the site first (and make that question unnecessary), so the check sees the field.
+**Checked** The recorded restaurant request, with the live model's own field name, ends covered; no questions.
+
 ## 52. A test that passed four times out of five
 **Symptom** `test_the_plan_screen_is_approved_or_changed_through_its_own_route` failed about once in five runs, alone or in the suite.
 **Cause** Not the order of tests: the fake graph kept only the last input per thread, and the first run's background task could finish after the approval was sent, so the approval was overwritten.

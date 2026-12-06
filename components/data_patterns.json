@@ -332,7 +332,7 @@
       "switches": [
         {"id": "fulfilment", "fact": "fulfilment", "ask": true, "priority": 1, "default": "both", "question": "How do customers get their order?",
          "options": [{"value": "pickup", "label": "They pick it up"}, {"value": "delivery", "label": "We deliver it"}, {"value": "both", "label": "Both", "recommended": true}]},
-        {"id": "pickup_time", "ask": true, "priority": 2, "default": "yes", "question": "Should customers choose when they need the order?",
+        {"id": "pickup_time", "ask": true, "quiet_when_fact": "fulfilment", "priority": 2, "default": "yes", "question": "Should customers choose when they need the order?",
          "options": [{"value": "yes", "label": "Yes, they pick a date and time", "recommended": true}, {"value": "no", "label": "No"}]},
         {"id": "prep_hours", "fact": "notice_hours", "ask": false, "default": "24", "question": "How much notice do you need for an order?",
          "options": [{"value": "2", "label": "2 hours", "number": 2}, {"value": "24", "label": "1 day", "number": 24}, {"value": "48", "label": "2 days", "number": 48}]},

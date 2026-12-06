@@ -17,7 +17,7 @@ from agents.catalogue import load_catalogue
 from agents.clarification.prompts import sanitise
 from agents.gateway import (SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, call_structured,
                             usage_of)
-from agents.planning import assemble, checks, data_edits, data_patterns, direction, fixed, prompts, texts
+from agents.planning import assemble, checks, data_edits, data_patterns, direction, fixed, owner_words, prompts, texts
 from agents.planning.schemas import DataDesign, PlanDecision, PlanPatch, SiteDesign, SiteTexts
 from agents.state import Assumption, BuildPlan, FailureInfo, GraphState, PlanningState, UsageSummary, budget_left
 
@@ -90,6 +90,11 @@ def _owner_fields(plan: BuildPlan) -> list:
     return owner_fields(plan)
 
 
+def _field_labels(plan: BuildPlan, entity: str) -> dict[str, str]:
+    e = next((x for x in plan.data_entities if x.name == entity), None)
+    return {f.name: f.label for f in e.fields if f.label} if e else {}
+
+
 def fill_samples(text: str, samples: dict) -> str:
     """Placeholders as the site will show them until the owner gives details: the sample value, else plain words
     ("{city}" -> "your city"), never the raw "{business_name}" (D-263)."""
@@ -118,12 +123,14 @@ def plan_view(plan: BuildPlan, p: PlanningState, limits) -> dict:
         "custom_parts": [{"name": s.name, "purpose": s.purpose} for s in plan.custom_specs],
         "adjusted_parts": [{"name": names[c.section_id], "change": c.customise.change}      # D-285: a library part changed for this site
                            for c in plan.components if c.customise],
-        "stored": [{"title": v.title, "columns": v.columns, "statuses": v.statuses} for v in plan.dashboard_views],
+        "stored": [{"title": v.title, "statuses": v.statuses,
+                    "columns": [owner_words.column_label(c, _field_labels(plan, v.entity)) for c in v.columns]}
+                   for v in plan.dashboard_views],
         "data": data_edits.view(plan.data_entities),                # "What your site will keep" (D-244)
         "data_edits_left": max(limits.max_data_edits - len(p.data_edits), 0),
         "can_undo_data_edit": bool(p.data_edits),
         "data_types": list(data_edits.SIMPLE_TYPES),
-        "details_needed": [f.label for f in _owner_fields(plan)],
+        "details_needed": [owner_words.detail_label(f.label) for f in _owner_fields(plan)],
         "not_built": [n.model_dump() for n in plan.not_built],
         "assumptions": [a.text for a in plan.assumptions],
         "changes_left": max(limits.max_plan_edits - p.edits_used, 0),

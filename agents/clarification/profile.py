@@ -179,15 +179,20 @@ _STOP = {"the", "a", "an", "of", "to", "and", "or", "my", "our", "we", "i", "in"
 
 
 def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _STOP}
+    return {w for w in re.findall(r"[a-z]+|[0-9]+", (text or "").lower()) if w not in _STOP}
 
 
-def covered(c: ClarificationState, request: str) -> bool:
-    """True when every word of a "we may not have covered" request is in the owner's words for a fact that the
-    plan really uses (a locked choice, or the delivery radius). Then it is not missing."""
+def covered(c: ClarificationState, request: str, facts_only: bool = False) -> bool:
+    """True when a "we may not have covered" request is already on the summary: its words are (nearly all) in the
+    owner's words for a fact the plan uses, or in a request item the summary lists (included, chosen or not
+    possible). The model words these notes its own way, so three quarters of the words are enough. Then the note
+    would only contradict "What we heard from you"."""
     _, used = locked_choices(c)
-    if (radius := _fact(c, "delivery_radius_km")) and radius.sure:
-        used.append(radius)
-    have = set().union(*(_words(f.owner_words) for f in used)) if used else set()
+    used += [f for f in c.profile if f.sure and f.key in ("branches", "delivery_radius_km", "fulfilment")]
+    sources = [f.owner_words for f in used]
+    if not facts_only:
+        sources += [f"{i.text} {i.evidence}" for i in c.requested_items
+                    if not i.retracted and i.resolution not in ("unresolved", "dropped_by_user")]
+    have = set().union(*(_words(s) for s in sources)) if sources else set()
     want = _words(request)
-    return bool(want) and want <= have
+    return bool(want) and len(want & have) >= 0.75 * len(want)

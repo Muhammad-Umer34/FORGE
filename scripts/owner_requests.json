@@ -13,7 +13,7 @@
           {"text": "a form where customers add their reviews", "evidence": "a form for customers where they will add their reviews", "capability": "user-generated-content"},
           {"text": "show the reviews we got so far", "evidence": "show our customers reviews that we got so far", "feature": "testimonials"},
           {"text": "menu in categories with several items each", "evidence": "my menu is based on different categories with multiple items in each category", "feature": "menu-catalog"},
-          {"text": "make a menu item unavailable so it is hidden", "evidence": "an option to make it unavailable so then it will not appear on my site", "capability": "admin-dashboard-cms", "covered_by": "listings.visible"}
+          {"text": "make a menu item unavailable so it is hidden", "evidence": "an option to make it unavailable so then it will not appear on my site", "capability": "admin-dashboard-cms", "covered_by": "catalogue_items.available"}
         ],
         "facts": [
           {"key": "fulfilment", "value": "both", "evidence": "delivery within radius of 5KM and takeaway"},
@@ -26,16 +26,16 @@
         "lines": [
           {"asked": "display my menu", "status": "Included"},
           {"asked": "business hours", "status": "Included"},
-          {"asked": "a form where customers add their reviews", "status": "Your choice"},
+          {"asked": "a form where customers add their reviews", "status": "Not possible"},
           {"asked": "show the reviews we got so far", "status": "Included"},
           {"asked": "menu in categories with several items each", "status": "Included"},
           {"asked": "make a menu item unavailable so it is hidden", "status": "Included"},
           {"asked": "2 branches", "status": "Included"},
           {"asked": "Delivery within 5 km", "status": "Included"},
-          {"asked": "delivery within radius of 5KM and takeaway", "status": "Included"}
+          {"asked": "Delivery and takeaway", "status": "Included"}
         ],
-        "no_question": ["data:orders.fulfilment", "data:catalogue.categories"],
-        "features": ["location-map", "testimonials", "contact-form", "menu-catalog", "opening-hours"]
+        "no_question": ["visitor_actions", "data:orders.fulfilment", "data:orders.pickup_time", "data:catalogue.categories"],
+        "features": ["location-map", "testimonials", "order-request", "menu-catalog", "opening-hours"]
       }
     },
     {
@@ -61,7 +61,7 @@
         "lines": [
           {"asked": "show my best sellers", "status": "Included"},
           {"asked": "customers order cakes", "status": "Included"},
-          {"asked": "I deliver cakes to my customers", "status": "Included"},
+          {"asked": "Delivery", "status": "Included"},
           {"asked": "48 hours notice for an order", "status": "Included"}
         ],
         "no_question": ["purpose", "visitor_actions", "data:orders.fulfilment", "data:orders.prep_hours", "data:orders.item_options"]
@@ -143,7 +143,7 @@
           {"asked": "read about me", "status": "Included"},
           {"asked": "what students say about my lessons", "status": "Included"},
           {"asked": "send me a message", "status": "Included"},
-          {"asked": "students post reviews", "status": "Your choice"}
+          {"asked": "students post reviews", "status": "Not possible"}
         ],
         "no_question": ["purpose", "visitor_actions"]
       }
@@ -193,7 +193,7 @@
         "lines": [
           {"asked": "cakes ka menu", "status": "Included"},
           {"asked": "WhatsApp par order", "status": "Included"},
-          {"asked": "delivery karte hain", "status": "Included"}
+          {"asked": "Delivery", "status": "Included"}
         ],
         "no_question": ["purpose", "visitor_actions", "data:orders.fulfilment"]
       }
@@ -248,7 +248,7 @@
           {"asked": "a map to the shop", "status": "Included"},
           {"asked": "take orders", "status": "Included"},
           {"asked": "Delivery within 10 km", "status": "Included"},
-          {"asked": "I deliver within 10 km", "status": "Included"}
+          {"asked": "Delivery", "status": "Included"}
         ],
         "no_question": ["purpose", "visitor_actions", "data:orders.fulfilment"]
       }

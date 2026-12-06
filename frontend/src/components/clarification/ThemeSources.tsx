@@ -180,8 +180,9 @@ export function ThemeSources({ left, notice, busy, onReadImage, onUse }: ThemeSo
             disabled={disabled || !url.trim()}
             className="rounded-lg bg-ink px-4 py-2 text-[13px] font-medium text-paper transition-all duration-200 hover:bg-ember-strong active:translate-y-px disabled:opacity-50"
           >
-            Read its style
+            {busy ? "Reading the website…" : "Read its style"}
           </button>
+          {busy && <p role="status" className="text-[13px] text-ink-muted sm:self-center">Reading the colours and fonts of the website. This can take about 20 seconds.</p>}
         </form>
       )}
     </div>

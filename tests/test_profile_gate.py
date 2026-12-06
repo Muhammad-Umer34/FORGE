@@ -46,7 +46,7 @@ def test_the_how_do_customers_get_it_question_is_not_asked_when_the_owner_said_i
             break
         asked.append(gap.key)
         c.questions.append(slots.build_question(gap, c, CAT, LIMITS))
-    assert "data:orders.fulfilment" not in asked and "data:orders.pickup_time" in asked
+    assert asked == []                    # how orders go is said, and the safe default for "pick a time" applies
 
 
 def test_it_is_still_asked_when_nothing_was_said():
@@ -120,13 +120,10 @@ def test_the_delivery_radius_is_kept_shown_and_never_checked():
     assert address.label == "Delivery address (we deliver within 5 km)"
 
 
-def test_the_draft_step_tells_the_owner_that_distances_are_not_checked():
+def test_the_owners_own_radius_is_not_a_choice_we_made_for_them():
     c = owner(R1, R1_FACTS)
     update = nodes.draft_brief({"clarification": c, "run_config": RunConfig()})
-    notes = [(a.text, a.reason) for a in update["clarification"].assumptions]
-    assert notes == [("We deliver within 5 km", "Shown on your site and order form. FORGE does not check distances: you decide each order.")]
-    again = nodes.draft_brief({"clarification": update["clarification"], "run_config": RunConfig()})
-    assert len(again["clarification"].assumptions) == 1                    # not added twice
+    assert update["clarification"].assumptions == []       # said by the owner: it is under "What we heard", not "Choices"
 
 
 def test_a_request_the_plan_already_holds_is_not_missing():

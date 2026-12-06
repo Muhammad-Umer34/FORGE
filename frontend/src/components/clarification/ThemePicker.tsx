@@ -25,9 +25,24 @@ interface ThemePickerProps {
   selected: string;
   onSelect: (id: string) => void;
   disabled: boolean;
+  businessType?: string | null;
 }
 
-export function ThemePicker({ themes, selected, onSelect, disabled }: ThemePickerProps) {
+/** The preview sentence in the owner's trade; anything unknown keeps the plain wording. */
+const PREVIEW_WORDS: [RegExp, [string, string]][] = [
+  [/restaurant|cafe|café|bistro|diner|bakery|caterer|food/i, ["Fresh from our kitchen", "Order now"]],
+  [/salon|barber|spa|beauty/i, ["Look and feel your best", "Book a visit"]],
+  [/clinic|dental|doctor|medical/i, ["Care you can trust", "Book a visit"]],
+  [/gym|fitness|yoga/i, ["Train with us", "Join today"]],
+  [/florist|flower|shop|store/i, ["Beautiful things, made for you", "Shop now"]],
+];
+
+function previewWords(businessType?: string | null): [string, string] {
+  return PREVIEW_WORDS.find(([pattern]) => businessType && pattern.test(businessType))?.[1] ?? ["Welcome to our site", "Contact us"];
+}
+
+export function ThemePicker({ themes, selected, onSelect, disabled, businessType }: ThemePickerProps) {
+  const [headline, button] = previewWords(businessType);
   useGoogleFonts(themes.flatMap((t) => [t.fonts.heading, t.fonts.body]));
   // Once a logo, screenshot or website is used, its theme is the one main card; the suggestions wait behind a button.
   const source = themes.find((t) => t.extracted);
@@ -69,13 +84,13 @@ export function ThemePicker({ themes, selected, onSelect, disabled }: ThemePicke
               className="block overflow-hidden rounded-lg bg-[var(--t-bg)] p-3.5 [font-family:var(--t-body)]"
             >
               <span className="block text-[17px] leading-tight text-[var(--t-fg)] [font-family:var(--t-heading)]">
-                Welcome to our site
+                {headline}
               </span>
               <span className="mt-1.5 block h-1.5 w-4/5 rounded-full bg-[var(--t-muted)]" />
               <span className="mt-1 block h-1.5 w-3/5 rounded-full bg-[var(--t-muted)]" />
               <span className="mt-3 flex items-center gap-2">
                 <span className="rounded-[var(--t-radius)] bg-[var(--t-primary)] px-2.5 py-1 text-[11px] font-medium text-[var(--t-on-primary)]">
-                  Contact us
+                  {button}
                 </span>
                 <span className="h-5 w-5 rounded-[var(--t-radius)] bg-[var(--t-accent)]" />
                 <span className="h-5 flex-1 rounded-[var(--t-radius)] bg-[var(--t-card)]" />

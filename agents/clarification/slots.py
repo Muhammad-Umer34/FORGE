@@ -168,6 +168,8 @@ def data_gap(c: ClarificationState, limits: Limits) -> Gap | None:
             continue
         recipe = data_patterns.load()[recipes[0]]
         for s in sorted((s for s in recipe["switches"] if s.get("ask")), key=lambda s: s.get("priority", 9)):
+            if s.get("quiet_when_fact") and any(f.key == s["quiet_when_fact"] and f.sure and f.source == "said" for f in c.profile):
+                continue                  # the owner already described how orders work; the safe default applies
             key = f"data:{recipe['id']}.{s['id']}"
             if key not in asked and f"{recipe['id']}.{s['id']}" not in {**settled, **c.data_choices}:
                 return Gap("F", key, s["question"], extra={"recipe": recipe["id"], "switch": s})
