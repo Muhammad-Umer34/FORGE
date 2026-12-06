@@ -90,6 +90,7 @@ live = the real model (proves the whole), run with `scripts/run_clarification_ev
 |---|---|---|---|---|---|---|
 | C1 | 2026-12-06 | Offline | 12 | 0 | 53 / 53 (100%) | 0 |
 | C2 | 2026-12-06 | Live (OpenRouter, as set in .env) | 12 | 1 (R11, an item question the recorded reading did not need) | 48 / 53 (91%; lines worded and marked as the model chose, 5 differ) | 0 |
+| C3 | 2026-12-06 | Live, R1 only, after fix round 1 (D-293) | 1 | 0 (0 questions asked) | 9 / 9 lines, "Please check" empty | 0 |
 
 ## 2. Issues met and how they were fixed
 
@@ -100,6 +101,7 @@ each row (every try, wrong turns, how it was checked) is in `problem-journal.md`
 |---|---|---|---|---|---|---|
 | 72 | 2026-12-06 | The restaurant request's two branches, review form and hide-an-item wish were dropped or marked "Not included" | Restaurant request complaint | No place for branches; a wish already done by a field matched the admin panel; reviews had no choice | Branches list, covered-by field, two-choice review question (Day 3) | D-290 |
 | 73 | 2026-12-06 | A plan-screen test failed once in five runs | Full suite | The fake graph kept only the last input, so a late first run hid the approval | The fake graph keeps every input; the test waits for the approval | D-292 |
+| 74 | 2026-12-06 | The first studio run of the restaurant request: a review choice the plan could not build, notes contradicting the list, an invented contact form, internal names on the plan screen, 3 questions where 0 were needed | Muhammad's studio run | See D-293 | Fixes and tests for each (fix round 1) | D-293 |
 | 71 | 2026-12-06 | "How do customers get their order?" was asked although the request said delivery and takeaway; "delivery within 5 KM" was reported as not covered | Restaurant request complaint | Questions and the review ignored what the owner said | The profile settles switches and notes (Day 2) | D-289 |
 | 70 | 2026-12-06 | The owner's own words (notice time, radius, branches, dishes) were lost after intake | Restaurant request complaint | Intake kept only features, areas and theme hints | Business profile with evidence, record only (Day 1) | D-288 |
 | 69 | 2026-12-05 | A customised component (and custom parts) had library icons swapped for Sparkles | Day 3 live trials | The icon check treated real alias names (CheckCircle2, HelpCircle) as made up | The check also reads aliases from the package's export list | D-286 |

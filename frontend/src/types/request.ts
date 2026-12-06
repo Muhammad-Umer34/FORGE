@@ -81,6 +81,7 @@ export interface ConfirmationData {
   limits_notice: { asked: string; reason: string; alternative: string }[];
   assumptions: string[];
   please_check: string[];
+  business_type?: string | null;
   business_details_note: string;
   edits_left: number;
   actions: ("confirm" | "edit" | "cancel" | "theme_source")[];

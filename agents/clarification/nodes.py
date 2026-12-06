@@ -302,10 +302,6 @@ def draft_brief(state: GraphState) -> dict:
     c, limits, cat = _ctx(state)
     grounding.add_implied(c, cat)                        # Day 3: a fact the owner gave may need a feature
     grounding.propose_extras(c, cat, limits)
-    if (radius := profile.delivery_radius(c)) and not any(a.default_applied == f"{radius} km" for a in c.assumptions):
-        c.assumptions.append(Assumption(                 # Day 2: said by the owner, shown, but never checked
-            text=f"We deliver within {radius} km", default_applied=f"{radius} km",
-            reason="Shown on your site and order form. FORGE does not check distances: you decide each order."))
     previous = state.get("brief")
     brief = briefs.draft_brief(c, cat, version=previous.version if previous else 1)
     c.status = "checking"
@@ -313,6 +309,8 @@ def draft_brief(state: GraphState) -> dict:
 
 
 def _implied_by_facts(c: ClarificationState, cat: Catalogue, feature_id: str) -> bool:
+    if feature_id == "order-request" and any(grounding.fact_value(c, k) for k in grounding.ORDER_FACTS):
+        return True
     return any((v := grounding.fact_value(c, key)) and v.isdigit() and int(v) >= at_least
                for key, at_least in cat.features[feature_id].implied_by)
 
@@ -335,9 +333,9 @@ def check_brief(state: GraphState) -> dict:
             # Only features read from the request itself can be "invented"; the user chose, delegated or saw the rest (D-148).
             stated = {f.id: f.name for f in brief.features if f.source == "user_stated" and not f.requested_item_id
                       and not _implied_by_facts(c, cat, f.id)}      # Day 4: what the request itself shows is not "added"
-            review_notes += [f'We added "{stated[i]}". Remove it with Edit if you did not want it.'
+            review_notes += [f'We added "{stated[i]}". Remove it with "Change something" if you did not want it.'
                              for i in out.invented_feature_ids if i in stated]
-            review_notes += [f'We may not have covered: "{m}". Use Edit to add it.' for m in out.missed_requests
+            review_notes += [f'We may not have covered: "{m}". Use "Change something" to add it.' for m in out.missed_requests
                              if not profile.covered(c, m)]          # Day 2: what the plan already holds is not missing
         except ModelCallError as error:
             update["usage"] = _spent(error)

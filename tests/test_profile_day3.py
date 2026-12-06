@@ -1,4 +1,5 @@
 """Nothing silently dropped (clarification quality plan, Day 3). Recorded model answers, no paid call."""
+import dataclasses
 import json
 import re
 from pathlib import Path
@@ -169,20 +170,30 @@ def test_the_prompt_lists_the_existing_fields():
 
 
 # ---------------------------------------------------------------- (b) the review form
+# The question kind "R" (a wish met halfway, with two choices) is kept for capabilities that FORGE can really meet
+# in both ways. The review form is not one yet (live fix round 1): it is tested here with a made-up choice.
+OLD_ASK = {"text": "Visitors can't post reviews straight onto your site. How should reviews work?",
+           "options": [{"id": "inbox", "label": "Customers send me a review through a form, and I choose which ones to show",
+                        "recommended": True, "add": ["contact-form", "testimonials"]},
+                       {"id": "owner", "label": "Only reviews I add myself", "add": ["testimonials"]}]}
+ASK_CAT = dataclasses.replace(CAT, capabilities={
+    **CAT.capabilities, "user-generated-content": dataclasses.replace(CAT.capabilities["user-generated-content"], ask=OLD_ASK)})
+
+
 def review_state() -> tuple[ClarificationState, str]:
     c = owner(R1_FACTS)
     c.requested_items = []
     grounding.items_from_model(c, [item("a form where customers add their reviews", "a form for customers where they will add their reviews",
                                         candidate_capability_id="user-generated-content")], R1)
-    grounding.ground_items(c, CAT)
+    grounding.ground_items(c, ASK_CAT)
     return c, c.requested_items[0].item_id
 
 
 def test_the_review_form_becomes_a_question_with_two_plain_choices():
     c, item_id = review_state()
     assert c.requested_items[0].resolution == "unsupported"
-    gap = next(g for g in slots.open_gaps(c, CAT, LIMITS) if g.kind == "R")
-    q = slots.build_question(gap, c, CAT, LIMITS)
+    gap = next(g for g in slots.open_gaps(c, ASK_CAT, LIMITS) if g.kind == "R")
+    q = slots.build_question(gap, c, ASK_CAT, LIMITS)
     assert q.text == "Visitors can't post reviews straight onto your site. How should reviews work?"
     assert [(o.option_id, o.recommended) for o in q.options] == [("inbox", True), ("owner", False)]
     assert q.options[0].label.startswith("Customers send me a review through a form") and q.allow_you_decide
@@ -190,37 +201,50 @@ def test_the_review_form_becomes_a_question_with_two_plain_choices():
 
 def test_choosing_the_inbox_keeps_the_review_form_and_the_testimonials():
     c, _ = review_state()
-    q = slots.build_question(next(g for g in slots.open_gaps(c, CAT, LIMITS) if g.kind == "R"), c, CAT, LIMITS)
+    q = slots.build_question(next(g for g in slots.open_gaps(c, ASK_CAT, LIMITS) if g.kind == "R"), c, ASK_CAT, LIMITS)
     c.questions.append(q)
-    slots.apply_option_answer(c, q, ["inbox"], CAT)
+    slots.apply_option_answer(c, q, ["inbox"], ASK_CAT)
     assert {"contact-form", "testimonials"} <= {m.feature_id for m in c.matches}
-    brief = briefs.draft_brief(c, CAT)
-    assert brief.unsupported == [] and not [g for g in slots.open_gaps(c, CAT, LIMITS) if g.kind == "R"]
+    brief = briefs.draft_brief(c, ASK_CAT)
+    assert brief.unsupported == [] and not [g for g in slots.open_gaps(c, ASK_CAT, LIMITS) if g.kind == "R"]
 
 
 def test_choosing_only_my_own_reviews_keeps_the_testimonials_and_no_form():
     c, _ = review_state()
-    q = slots.build_question(next(g for g in slots.open_gaps(c, CAT, LIMITS) if g.kind == "R"), c, CAT, LIMITS)
+    q = slots.build_question(next(g for g in slots.open_gaps(c, ASK_CAT, LIMITS) if g.kind == "R"), c, ASK_CAT, LIMITS)
     c.questions.append(q)
-    slots.apply_option_answer(c, q, ["owner"], CAT)
+    slots.apply_option_answer(c, q, ["owner"], ASK_CAT)
     assert "testimonials" in {m.feature_id for m in c.matches} and "contact-form" not in {m.feature_id for m in c.matches}
 
 
 def test_you_decide_and_the_question_limit_both_give_the_recommended_choice_with_a_note():
     c, _ = review_state()
-    q = slots.build_question(next(g for g in slots.open_gaps(c, CAT, LIMITS) if g.kind == "R"), c, CAT, LIMITS)
+    q = slots.build_question(next(g for g in slots.open_gaps(c, ASK_CAT, LIMITS) if g.kind == "R"), c, ASK_CAT, LIMITS)
     c.questions.append(q)
-    slots.apply_you_decide(c, q, CAT)
+    slots.apply_you_decide(c, q, ASK_CAT)
     assert {"contact-form", "testimonials"} <= {m.feature_id for m in c.matches}
     assert c.assumptions[0].text.endswith("(chosen for you)")
     c, _ = review_state()
-    slots.apply_defaults(c, CAT, LIMITS)
+    slots.apply_defaults(c, ASK_CAT, LIMITS)
     assert {"contact-form", "testimonials"} <= {m.feature_id for m in c.matches}
-    assert briefs.draft_brief(c, CAT).unsupported == []
+    assert briefs.draft_brief(c, ASK_CAT).unsupported == []
+
+
+def test_the_review_form_is_not_offered_as_a_choice_the_site_cannot_build():
+    c = owner(R1_FACTS)
+    c.requested_items = []
+    grounding.items_from_model(c, [item("a form where customers add their reviews", "a form for customers where they will add their reviews",
+                                        candidate_capability_id="user-generated-content")], R1)
+    grounding.ground_items(c, CAT)
+    assert c.requested_items[0].resolution == "unsupported"
+    assert CAT.capabilities["user-generated-content"].ask is None
+    assert not [g for g in slots.open_gaps(c, CAT, LIMITS) if g.kind == "R"]            # no question about it
+    line = next(h for h in briefs.heard_lines(c, CAT, briefs.draft_brief(c, CAT)) if h.asked.startswith("a form where"))
+    assert line.status == "Not possible" and "planned for later" in line.detail      # said plainly, with what you get
 
 
 def test_the_refusal_reason_is_in_owner_words():
     cap = CAT.capabilities["user-generated-content"]
-    assert cap.reason == "Visitors cannot publish anything straight onto your site, so every review passes through you first."
+    assert cap.reason == "Visitors cannot send reviews or post anything through a form on your site yet."
     assert json.loads((Path(__file__).resolve().parents[1] / "components" / "unsupported_capabilities.json")
                       .read_text(encoding="utf-8"))

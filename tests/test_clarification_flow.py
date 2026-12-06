@@ -512,9 +512,23 @@ def test_an_unlisted_internal_note_is_caught_by_the_measure():
     assert metrics.internal_notes(texts) == [texts[0], texts[2], texts[3]]
 
 
-def test_a_choice_is_shown_in_the_owners_chosen_words(graph, monkeypatch):
-    report, _, screen = run_owner_request(graph, monkeypatch, next(r for r in OWNER_REQUESTS if r["id"] == "R1"))
+def test_the_restaurant_request_is_summed_up_without_contradictions(graph, monkeypatch):
+    """What the live run showed (fix round 1): nothing asked that the owner said, the hide wish covered by the existing
+    field, no "Please check" note that repeats an Included line, no review choice the plan cannot build."""
+    report, asked, screen = run_owner_request(graph, monkeypatch, next(r for r in OWNER_REQUESTS if r["id"] == "R1"))
+    assert asked == []                                                   # not "how do visitors order", not "pick a time"
+    assert [c["asked"] for c in screen["covered_notice"]] == ["make a menu item unavailable so it is hidden"]
+    assert screen["please_check"] == []
     line = next(h for h in screen["heard"] if h["asked"] == "a form where customers add their reviews")
-    assert line["detail"].startswith("Customers send me a review through a form")
+    assert line["status"] == "Not possible" and "planned for later" in line["detail"]
+    assert [h["asked"] for h in screen["heard"]].count("Delivery and takeaway") == 1            # one line for it, not two
+    assert not any("Delivery within 5 km" in a for a in screen["assumptions"])                  # the owner's own fact
+    ids = {f["id"] for f in screen["features"]}
+    assert "order-request" in ids and "contact-form" not in ids and "location-map" in ids       # no invented contact form
+    assert not {"social-links"} & {e["id"] for e in screen["extras"]}
+
+
+def test_a_choice_is_shown_in_the_owners_chosen_words(graph, monkeypatch):
     report, _, screen = run_owner_request(graph, monkeypatch, next(r for r in OWNER_REQUESTS if r["id"] == "R6"))
-    assert "How customers get their order" in [h["asked"] for h in screen["heard"]]       # an answer, not "Both"
+    line = next(h for h in screen["heard"] if h["asked"] == "Delivery and takeaway")
+    assert line["status"] == "Your choice" and line["detail"] == "Customers choose pickup or delivery on the order form."

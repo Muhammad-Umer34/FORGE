@@ -149,8 +149,11 @@ def expand(instances: list[dict], locked: dict[str, str] | None = None) -> tuple
             for key in ("hours", "days_off"):              # params that name record types
                 if isinstance(params.get(key), str):
                     params[key] = rename(params[key])
-            target.rules.append(DataRule(rule_id="", kind=r["kind"], params=params,
-                                         locked=_locked_by(r.get("when"), recipe["id"], locked)))
+            numbers = [v[1:] for v in r["params"].values() if isinstance(v, str) and v.startswith("$")]
+            target.rules.append(DataRule(                      # "(your answer)" only when every part was the owner's
+                rule_id="", kind=r["kind"], params=params,
+                locked=_locked_by(r.get("when"), recipe["id"], locked)
+                and all(f"{recipe['id']}.{n}" in locked for n in numbers)))
         for name, e in made.items():
             if name in entities:
                 old = entities[name]

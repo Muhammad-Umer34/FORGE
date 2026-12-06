@@ -106,6 +106,7 @@ def remove_item_matches(c: ClarificationState, item_id: str) -> None:
 
 def ground_items(c: ClarificationState, cat: Catalogue) -> None:
     """Resolve every 'unresolved' item. Already resolved or answered items are left alone."""
+    add_implied(c, cat)                                  # facts first: they can put a feature on the site (orders)
     on_site = {i.candidate_feature_id for i in c.requested_items if not i.retracted} | {m.feature_id for m in c.matches}
     for item in c.requested_items:
         if item.resolution != "unresolved":
@@ -173,8 +174,14 @@ def fact_value(c: ClarificationState, key: str) -> str | None:
     return fact.value if fact else None
 
 
+ORDER_FACTS = ("fulfilment", "delivery_radius_km")      # said for sure: the owner already takes orders by delivery or pick-up
+
+
 def add_implied(c: ClarificationState, cat: Catalogue) -> None:
-    """A feature that a fact already needs is part of the site, not a suggestion: two branches need the location map."""
+    """A feature that a fact already needs is part of the site, not a suggestion: two branches need the location map,
+    and how orders are delivered or picked up needs the order form (so "how should visitors order?" is not asked)."""
+    if "order-request" in cat.features and any(fact_value(c, key) for key in ORDER_FACTS):
+        add_match(c, cat, "order-request", "user_stated")
     for feature in cat.features.values():
         for key, at_least in feature.implied_by:
             value = fact_value(c, key)

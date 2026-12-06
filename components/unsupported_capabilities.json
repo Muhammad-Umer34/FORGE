@@ -232,20 +232,9 @@
       "user submitted photos",
       "rate and review form"
     ],
-    "reason": "Visitors cannot publish anything straight onto your site, so every review passes through you first.",
-    "ask": {
-      "text": "Visitors can't post reviews straight onto your site. How should reviews work?",
-      "options": [
-        {"id": "inbox", "label": "Customers send me a review through a form, and I choose which ones to show", "recommended": true,
-         "add": ["contact-form", "testimonials"]},
-        {"id": "owner", "label": "Only reviews I add myself", "add": ["testimonials"]}
-      ]
-    },
-    "alternativeComponents": [
-      "testimonials",
-      "contact-form"
-    ],
-    "alternativeText": "Customers send you a review and you choose which ones to show."
+    "reason": "Visitors cannot send reviews or post anything through a form on your site yet.",
+    "alternativeComponents": ["testimonials"],
+    "alternativeText": "You add the reviews you want to show. Reviews sent by visitors are planned for later."
   },
   {
     "capability_id": "social-network",
