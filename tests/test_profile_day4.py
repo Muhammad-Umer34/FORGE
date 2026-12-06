@@ -80,6 +80,10 @@ def test_a_notice_time_the_recipe_cannot_hold_is_said_not_lost():
     c.profile, _ = profile.facts_from_model([fact("notice_hours", "3", "3 days notice")], "I need 3 days notice")
     line = briefs.draft_brief(c, CAT).heard[-1]
     assert (line.asked, line.status) == ("3 hours notice for an order", "Not possible")
+    assert line.detail == "We can set the notice to 2 hours, 1 day or 2 days." and line.fixed_by_change   # D-304
+    for edit_allowed in (True, False):           # the note is the same whether or not the button is left
+        shown = briefs.confirmation_payload(briefs.draft_brief(c, CAT), c, LIMITS, edit_allowed)
+        assert shown["heard"][-1]["detail"] == line.detail and shown["heard"][-1]["fixed_by_change"] is True
 
 
 def test_the_summary_screen_carries_the_list():
@@ -138,7 +142,7 @@ def test_we_added_is_dropped_when_the_request_shows_the_feature(monkeypatch):
 
 
 def test_we_added_stays_for_a_feature_nothing_in_the_request_shows(monkeypatch):
-    assert review_run(monkeypatch, stated_item=False) == ['We added "WhatsApp chat". Remove it with "Change something" if you did not want it.']
+    assert review_run(monkeypatch, stated_item=False) == ['We added "WhatsApp chat". You may not have asked for it.']
 
 
 def test_a_noted_line_the_facts_already_say_is_not_shown_twice():

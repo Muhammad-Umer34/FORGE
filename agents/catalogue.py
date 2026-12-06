@@ -72,6 +72,7 @@ class Capability:
     alternative_feature_ids: tuple[str, ...]
     ask: dict | None = None              # a question with choices that replaces "not included" (Day 3)
     held_ask: dict | None = None         # an ask kept back while the catalogue says "available": false (the feature is not built yet)
+    name_parts: tuple[str, ...] = ()      # words that, as a whole part of a planned record type or route name, mean this capability (D-305)
 
 
 @dataclass(frozen=True)
@@ -174,6 +175,7 @@ def load_catalogue() -> Catalogue:
             alternative_text=u.get("alternativeText", ""),
             ask=u.get("ask") if u.get("available", True) else None,     # the one switch: flip to true when the feature exists
             held_ask=None if u.get("available", True) else u.get("ask"),
+            name_parts=tuple(u.get("nameParts", [])),
             alternative_feature_ids=tuple(
                 dict.fromkeys(component_to_feature[c] for c in u.get("alternativeComponents", [])
                               if c in component_to_feature)

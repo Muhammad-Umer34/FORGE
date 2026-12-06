@@ -9,7 +9,7 @@ import json
 import re
 
 PROMPT_VERSIONS = {
-    "intake": "v6.11",
+    "intake": "v6.12",
     "answer": "v6.2",
     "edit": "v6.1",
     "review": "v6.2",
@@ -58,7 +58,8 @@ Rules:
 - items: one entry per distinct thing the user asked for, in their own words, with the exact evidence words.
 - candidate_feature_id must be an id from the FEATURE LIST, or null. Do not make up ids.
 - Set alternative_feature_id only when two FEATURE LIST ids are truly equally likely.
-- candidate_capability_id must be an id from the UNSUPPORTED LIST, or null. Use it when the item needs that capability.
+- candidate_capability_id must be an id from the UNSUPPORTED LIST, or null. Use it when the item needs that capability,
+  whatever words or language the user used: a payment app or service the list does not name is still that capability.
 - is_core is true for the items the site's main purpose depends on. An UNSUPPORTED LIST item is core only when
   the site cannot do its main job without it (card payments for an online store). An extra wish such as a
   chatbot on a salon booking site is not core.
@@ -72,8 +73,11 @@ Rules:
   takeaway together is both. Only what the request says: never guess a number or a name. Otherwise leave facts empty.
   Prices, how long a service takes, the people who serve customers and opening times are facts too: one fact per
   item, per person and per day, and each field the owner wants on a form: form_field "Class (Matric or FSc)", and where the business is as location (a salon "in Johar Town" has a location and no delivery areas) (for "Tue to Sun 11am to 8pm, closed Monday" give Tuesday to Sunday and Monday=closed).
+  For item_price and item_minutes also give name and number; for open_hours also give day and opens and closes, or
+  closed true.
 - The website itself and the business itself are not items ("a website for my shop" has no items).
-- A link to another website the user wants to look like ("like www.example.com") is not an item.
+- A link to another website the user wants to look like ("like www.example.com") is not an item: give it as
+  reference_link, copied exactly as written.
 - personality, hue_family and brand_colour describe the look ONLY when the user said something about it;
   otherwise leave them null. Colour words map to the nearest hue_family (gold -> amber, maroon -> red, beige -> brown).
 - goal, business_type and audience are short, in your own words. Never copy long parts of the request.

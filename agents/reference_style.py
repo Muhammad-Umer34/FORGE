@@ -47,6 +47,16 @@ def find_url(text: str) -> str | None:
     return match.group(0).rstrip(".,;:!?") if match else None
 
 
+def link_from_model(link: str | None, text: str) -> str | None:
+    """The reference link the intake model gave (D-305), kept only when it is really in the user's words and looks like
+    a website address (a host with a dot, no spaces). Whether it is a public https host is checked when it is read."""
+    link = (link or "").strip().rstrip(".,;:!?")
+    host = link.lower().split("://")[-1].split("/")[0]
+    if not link or any(ch.isspace() for ch in link) or link.lower() not in (text or "").lower():
+        return None
+    return link if "." in host.strip(".") else None
+
+
 def normalise_url(raw: str) -> str:
     raw = (raw or "").strip()
     if not raw:

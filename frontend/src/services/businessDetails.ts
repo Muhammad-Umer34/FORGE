@@ -22,6 +22,7 @@ export interface DetailField {
   items: ItemField[];
   hint: string | number | null;
   networks: string[] | null;
+  network_names?: Record<string, string> | null;   // shown names from components/social_networks.json
 }
 
 export interface DetailGroup {

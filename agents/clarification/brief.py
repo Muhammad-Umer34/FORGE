@@ -11,7 +11,7 @@ from agents.clarification import grounding, profile
 from agents.planning import data_patterns
 from agents.clarification.schemas import NO_VISITOR_ACTION, VISITOR_ACTION_FEATURES
 from agents import theming
-from agents.clarification.slots import get_slot
+from agents.clarification.slots import VISITOR_ACTION_LABELS, get_slot
 from agents.state import (
     BriefFeature, ClarificationState, ClarifiedBrief, CoveredRequest, HeardLine, Limits, UnsupportedItem,
 )
@@ -179,7 +179,7 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
                                        detail="Orders can only be placed that long before they are needed."))
             else:
                 lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status="Not possible",
-                                       detail="We can set the notice to 2 hours, 1 day or 2 days; use Change something to pick one."))
+                                       detail="We can set the notice to 2 hours, 1 day or 2 days.", fixed_by_change=True))
     return lines
 
 
@@ -359,15 +359,13 @@ def brief_view_for_model(brief: ClarifiedBrief) -> dict:
     }
 
 
-_ASKS_FOR_CHANGE = re.compile(r'\s*[^.]*Change something[^.]*(\.|$)')
-
-
-def _without_change_asks(text: str, can_change: bool) -> str:
-    """Once the changes are used up the button is gone: a note must not send the owner to it (friend test B5)."""
-    if can_change:
-        return text
-    text = re.sub(r";\s*use Change something[^.]*", "", text)           # "...2 days; use Change something to pick one."
-    return _ASKS_FOR_CHANGE.sub("", text).strip()
+def theme_preview(brief: ClarifiedBrief, c: ClarificationState) -> dict:
+    """The words on the theme cards (D-304): the owner's own business name and the visitor action the brief holds,
+    not a guess from the trade."""
+    name = next((f.value for f in c.profile if f.key == "business_name" and f.value.strip()), None)
+    action = next((f.id for f in brief.features if f.id in VISITOR_ACTION_FEATURES), None)
+    button = VISITOR_ACTION_LABELS[action] if action and action != "contact-form" else "Contact us"
+    return {"headline": name or "Your business", "button": button}
 
 
 def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: Limits, edit_allowed: bool) -> dict:
@@ -385,16 +383,19 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
         "themes": [_theme_card(t) for t in theme_candidates(c)],
         "theme_selected": selected,
         "covered_notice": [{"asked": x.asked, "how": x.how} for x in brief.covered],
-        "heard": [{"asked": h.asked, "status": h.status, "detail": _without_change_asks(h.detail, can_change)} for h in brief.heard],
+        # Notes carry no screen instructions (D-304): the screen adds the "Change something" hint while changes are left.
+        "heard": [{"asked": h.asked, "status": h.status, "detail": h.detail, "fixed_by_change": h.fixed_by_change}
+                  for h in brief.heard],
         "limits_notice": [{"asked": u.asked, "reason": u.reason, "alternative": u.alternative_text}
                           for u in brief.unsupported],
         "assumptions": [a.text for a in brief.assumptions],
-        "please_check": [t for t in (_without_change_asks(i, can_change) for i in (c.check.issues if c.check and c.check.reviewed_by_model else [])) if t],
+        "please_check": list(c.check.issues) if c.check and c.check.reviewed_by_model else [],
         "business_type": brief.business_type,
+        "theme_preview": theme_preview(brief, c),
         "business_details_note": "Your business details (name, phone, photos) are collected in the next step.",
         "edits_left": max(0, limits.max_confirmation_edits - c.confirmation.edits_used) if edit_allowed else 0,
-        "actions": (["confirm", "edit", "cancel"] if edit_allowed and c.confirmation.edits_used < limits.max_confirmation_edits
-                    else ["confirm", "cancel"]) + (["theme_source"] if any(sources_left(c).values()) else []),
+        "actions": (["confirm", "edit", "cancel"] if can_change else ["confirm", "cancel"])
+                   + (["theme_source"] if any(sources_left(c).values()) else []),
         "theme_notice": c.theme_notice,
         "theme_sources_left": sources_left(c),
     }

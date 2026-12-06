@@ -7,6 +7,7 @@ The model only suggests ids; this module checks every id exists before using it 
 import re
 
 from agents.catalogue import Catalogue
+from agents.fallback_log import differs, fallback_decided
 from agents.clarification.schemas import VISITOR_ACTION_FEATURES, IntakeItem
 from agents.planning import data_patterns
 from agents.state import Assumption, ClarificationState, FeatureMatch, Limits, ProposedExtra, RequestedItem
@@ -114,6 +115,8 @@ def ground_items(c: ClarificationState, cat: Catalogue) -> None:
         feature_id = item.candidate_feature_id if item.candidate_feature_id in cat.features else None
         alternative = item.alternative_feature_id if item.alternative_feature_id in cat.features else None
         capability = item.candidate_capability_id if item.candidate_capability_id in cat.capabilities else None
+        if (feature_id or capability) and not item.retracted and (phrase := _phrase_capability(item.text, cat)) != capability:
+            differs("capability_phrases", f"'{item.text}': model {capability or feature_id}, phrases {phrase}")
 
         if item.retracted:
             item.resolution = "dropped_by_user"
@@ -137,12 +140,14 @@ def ground_items(c: ClarificationState, cat: Catalogue) -> None:
             item.resolution, item.resolved_to = "noted", item.kind
             if item.kind == "style" and not c.style_hint:
                 c.style_hint = item.text
-        elif _restates_purpose(item, c):
+        elif _restates_purpose(item, c):              # the intake prompt says the site is not an item (D-305)
             item.resolution, item.resolved_to = "noted", "purpose"
+            fallback_decided("site_words", f"'{item.text}' kept out as the site itself")
         elif c.reference_url and _mentions_reference(item, c.reference_url):
             item.resolution, item.resolved_to = "noted", "reference"
-        elif (cap := _phrase_capability(item.text, cat)) is not None:
+        elif (cap := _phrase_capability(item.text, cat)) is not None:     # the model gave no id (D-305)
             item.resolution, item.resolved_to = "unsupported", cap
+            fallback_decided("capability_phrases", f"'{item.text}' -> {cap}")
         elif item.kind == "integration":
             item.resolution, item.resolved_to = "unsupported", None   # an outside service not on the list
         else:

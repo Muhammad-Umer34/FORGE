@@ -25,24 +25,12 @@ interface ThemePickerProps {
   selected: string;
   onSelect: (id: string) => void;
   disabled: boolean;
-  businessType?: string | null;
+  /** The sample words, sent by the studio from the brief (business name, visitor action); no guess from the trade. */
+  preview?: { headline: string; button: string };
 }
 
-/** The preview sentence in the owner's trade; anything unknown keeps the plain wording. */
-const PREVIEW_WORDS: [RegExp, [string, string]][] = [
-  [/restaurant|cafe|café|bistro|diner|bakery|caterer|food/i, ["Fresh from our kitchen", "Order now"]],
-  [/salon|barber|spa|beauty/i, ["Look and feel your best", "Book a visit"]],
-  [/clinic|dental|doctor|medical/i, ["Care you can trust", "Book a visit"]],
-  [/gym|fitness|yoga/i, ["Train with us", "Join today"]],
-  [/florist|flower|shop|store/i, ["Beautiful things, made for you", "Shop now"]],
-];
-
-function previewWords(businessType?: string | null): [string, string] {
-  return PREVIEW_WORDS.find(([pattern]) => businessType && pattern.test(businessType))?.[1] ?? ["Welcome to our site", "Contact us"];
-}
-
-export function ThemePicker({ themes, selected, onSelect, disabled, businessType }: ThemePickerProps) {
-  const [headline, button] = previewWords(businessType);
+export function ThemePicker({ themes, selected, onSelect, disabled, preview }: ThemePickerProps) {
+  const { headline, button } = preview ?? { headline: "Your business", button: "Contact us" };
   useGoogleFonts(themes.flatMap((t) => [t.fonts.heading, t.fonts.body]));
   // Once a logo, screenshot or website is used, its theme is the one main card; the suggestions wait behind a button.
   const source = themes.find((t) => t.extracted);
@@ -83,7 +71,7 @@ export function ThemePicker({ themes, selected, onSelect, disabled, businessType
               style={vars}
               className="block overflow-hidden rounded-lg bg-[var(--t-bg)] p-3.5 [font-family:var(--t-body)]"
             >
-              <span className="block text-[17px] leading-tight text-[var(--t-fg)] [font-family:var(--t-heading)]">
+              <span className="line-clamp-2 block text-[17px] leading-tight text-[var(--t-fg)] [font-family:var(--t-heading)]">
                 {headline}
               </span>
               <span className="mt-1.5 block h-1.5 w-4/5 rounded-full bg-[var(--t-muted)]" />

@@ -20,6 +20,7 @@ from agents.clarification.schemas import (
     IntakeOutput, GeneratedTests, UserAnswer,
 )
 from agents import reference_style, theming
+from agents.fallback_log import differs, fallback_decided
 from agents.planning import data_patterns
 from agents.gateway import (
     SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, ModelCallError, call_structured, usage_of,
@@ -168,7 +169,7 @@ def intake(state: GraphState) -> dict:
     # A hex code in the user's own words wins over the model's reading of it (D-158).
     c.brand_colour = theming.find_hex(text) or theming.normalise_hex(out.brand_colour)
     c.prefers_dark = out.prefers_dark
-    c.reference_url = reference_style.find_url(text)     # 'make it look like www.example.com' (D-165)
+    c.reference_url = reference_url(out.reference_link, text)     # 'make it look like www.example.com' (D-165)
     if out.purpose_known and (out.business_type or out.goal):
         purpose = slots.get_slot(c, "purpose")
         purpose.status, purpose.values, purpose.source = "answered", [out.business_type or out.goal], "user_stated"
@@ -180,6 +181,17 @@ def intake(state: GraphState) -> dict:
     if dropped:
         c.risk_flags.append("dropped_unverified_item")
     return {"clarification": c, "usage": usage}
+
+
+def reference_url(model_link: str | None, text: str) -> str | None:
+    """The model's reference link when the user's words hold it (D-305); else the old address pattern decides, and the
+    log says so, so paid runs show whether the pattern is still needed."""
+    found, given = reference_style.find_url(text), reference_style.link_from_model(model_link, text)
+    if given is None and found:
+        fallback_decided("reference_link", found)
+    elif given and given.lower() != (found or "").lower():
+        differs("reference_link", f"model '{given}', pattern '{found}'")
+    return given or found
 
 
 def _read_reference(c: ClarificationState, url: str) -> None:
@@ -341,9 +353,9 @@ def check_brief(state: GraphState) -> dict:
             # Only features read from the request itself can be "invented"; the user chose, delegated or saw the rest (D-148).
             stated = {f.id: f.name for f in brief.features if f.source == "user_stated" and not f.requested_item_id
                       and not _implied_by_facts(c, cat, f.id)}      # Day 4: what the request itself shows is not "added"
-            review_notes += [f'We added "{stated[i]}". Remove it with "Change something" if you did not want it.'
+            review_notes += [f'We added "{stated[i]}". You may not have asked for it.'
                              for i in out.invented_feature_ids if i in stated]
-            review_notes += [f'We may not have covered: "{m}". Use "Change something" to add it.' for m in out.missed_requests
+            review_notes += [f'We may not have covered: "{m}".' for m in out.missed_requests
                              if not profile.covered(c, m)]          # Day 2: what the plan already holds is not missing
         except ModelCallError as error:
             update["usage"] = _spent(error)

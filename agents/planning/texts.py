@@ -7,6 +7,7 @@ sections share a title, and real facts only as allowed placeholders such as {bus
 import re
 from dataclasses import dataclass
 
+from agents.fallback_log import differs, fallback_decided
 from agents.planning.content_schema import needs_of
 from agents.planning.fixed import SEO, SEO_TEXT
 from agents.retrieval.ranker import words
@@ -76,14 +77,56 @@ def check_text(slot: TextSlot, text: str, rules: TextRules) -> list[str]:
         problems.append(f"more than {MAX_HEADLINE_WORDS} words")
     if slot.prop in ("subheadline", "subtitle") and n_words > MAX_SUBHEADLINE_WORDS:
         problems.append(f"more than {MAX_SUBHEADLINE_WORDS} words")
-    problems += [f"generic phrase '{g}'" for g in GENERIC if g in low]
-    problems += [f"invented claim '{c}'" for c in CLAIMS if re.search(rf"(?<!\w){re.escape(c)}(?!\w)", low)]
+    generic = [g for g in GENERIC if g in low]
+    claims = [c for c in CLAIMS if re.search(rf"(?<!\w){re.escape(c)}(?!\w)", low)]
+    problems += [f"generic phrase '{g}'" for g in generic] + [f"invented claim '{c}'" for c in claims]
+    problems += _flagged_by_writer(slot, text, generic + claims)
     if FACT_PATTERN.search(_plain(text)):
         problems.append("a number or price: real facts only as placeholders")
     problems += [f"placeholder {{{p}}} is not allowed" for p in PLACEHOLDER.findall(text) if p not in rules.placeholders]
-    if is_button(slot) and re.sub(r"[^a-z]", "", re.split(r"['’]", low.split()[0])[0]) not in VERBS:   # "Let's" -> let
+    if is_button(slot) and not _starts_with_action(slot, text):
         problems.append("a button must start with a verb")
     return problems
+
+
+def _first_word(text: str) -> str:
+    words = text.lower().split()
+    return re.sub(r"[^a-z]", "", re.split(r"['’]", words[0])[0]) if words else ""      # "Let's" -> let
+
+
+def _starts_with_action(slot: TextSlot, text: str) -> bool:
+    """The writer's action_word when it really is the button's first word (D-305); without one, the old VERBS list
+    decides and the log says so."""
+    by_list = _first_word(text) in VERBS
+    word = _first_word(slot.action_word or "") if text == slot.text else ""
+    if not word or word != _first_word(text):
+        fallback_decided("button_verbs", f"'{text}' {'passed' if by_list else 'refused'} by the list")
+        return by_list
+    if not by_list:
+        differs("button_verbs", f"'{text}': the writer's action word, not in the list")
+    return True
+
+
+def _overlap(a: str, b: str) -> bool:
+    return a.lower() in b.lower() or b.lower() in a.lower()
+
+
+def _flagged_by_writer(slot: TextSlot, text: str, hits: list[str]) -> list[str]:
+    """Claims or generic phrases the writer flagged in its own text that the GENERIC / CLAIMS lists missed (D-305).
+    Only words really in the text count. The lists always run too (a safety check); the log shows where the two differ,
+    so paid runs can tell whether the lists still catch anything the writer does not."""
+    if text != slot.text or slot.flagged is None:
+        if hits:
+            fallback_decided("copy_claims", f"'{text}': {', '.join(hits)}")
+        return []
+    low = _plain(text).lower()
+    flagged = [f.strip() for f in slot.flagged if f.strip() and f.strip().lower() in low]
+    if missed := [h for h in hits if not any(_overlap(h, f) for f in flagged)]:
+        differs("copy_claims", f"'{text}': the lists caught {', '.join(missed)}, the writer did not")
+    new = [f for f in flagged if not any(_overlap(h, f) for h in hits)]
+    if new:
+        differs("copy_claims", f"'{text}': the writer flagged {', '.join(new)}, the lists did not")
+    return [f"invented claim or generic phrase '{f}'" for f in new]
 
 
 def check_all(texts: list[TextSlot], rules: TextRules, relevance: bool = True) -> dict[str, list[str]]:

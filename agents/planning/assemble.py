@@ -211,6 +211,7 @@ def _text_slots(comps: list[PlannedComponent], specs: dict[str, CustomComponentS
                 slot = TextSlot(slot_id=sid, section_id=c.section_id, prop=n["name"], max_length=limit)
                 if sid in kept:
                     slot.text, slot.alternatives = kept[sid].text, kept[sid].alternatives
+                    slot.action_word, slot.flagged = kept[sid].action_word, kept[sid].flagged
                 slots.append(slot)
     return slots
 

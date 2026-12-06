@@ -124,10 +124,12 @@ The text must sell this exact business to its visitors:
   e.g. {business_name}.
 - Never generic: no "Welcome to our website", "Your one-stop shop", "Quality service", "Look no further" or
   "We are the best".
-- Button texts start with a verb ("Book", "Call", "See", "Order").
+- Button texts start with a verb ("Book", "Call", "See", "Order"). For each button give that word as action_word.
 - No two sections share a title. Keep each text within its slot's max length; plain, simple words.
 - Match the theme's personality: elegant themes get calm, refined words; bold themes get short, energetic ones.
 - Write a text for every slot. Optional slots may be "" when the section reads better without them.
+- Then check each text you wrote: in flagged, copy any words in it that still break the claim or generic rules
+  above; [] when none. Code checks what you list.
 Answer in the required JSON format only."""
 
 REWRITE_SYSTEM = TEXT_SYSTEM + """

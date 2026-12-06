@@ -149,3 +149,248 @@ def test_without_any_form_page_there_is_still_no_target():
     plan.components = [c for c in plan.components if c.component_id != "booking-form"]
     next(p for p in plan.pages if p.page_id == "reservations").section_ids.remove("reservations.booking")
     assert Site(plan, "hair salon", "req_x").target is None
+
+
+# ---------------------------------------------------------------- step 7: the form sends the network names to the studio
+def test_the_social_field_carries_the_network_names_from_the_json():
+    from agents.content_merge.form_handler import form_view
+    from agents.state import ContentField
+    fields = [ContentField(key="social_handles", label="Social links", kind="fact", type="text", required=False),
+              ContentField(key="phone", label="Phone", kind="fact", type="phone")]
+    by_key = {f["key"]: f for g in form_view(fields, {}) for f in g["fields"]}
+    names = by_key["social_handles"]["network_names"]
+    assert list(names) == by_key["social_handles"]["networks"]                # one name for every network offered
+    assert names["x"] == "X (Twitter)" and names["tiktok"] == "TikTok" and names["linkedin"] == "LinkedIn"
+    assert by_key["phone"]["network_names"] is None
+
+
+# ---------------------------------------------------------------- step 9: theme card words come from the brief, not the trade
+def test_theme_preview_uses_the_business_name_and_the_visitor_action():
+    from agents.clarification.brief import theme_preview
+    from agents.state import BriefFeature, BusinessFact, ClarificationState, ClarifiedBrief
+    c, brief = ClarificationState(), ClarifiedBrief(business_type="pet grooming")      # a trade no list knows
+    assert theme_preview(brief, c) == {"headline": "Your business", "button": "Contact us"}
+    c.profile = [BusinessFact(key="business_name", value="Paws & Bubbles", owner_words="Paws & Bubbles")]
+    brief.features = [BriefFeature(id="booking", name="Booking", priority="must", source="user_stated")]
+    assert theme_preview(brief, c) == {"headline": "Paws & Bubbles", "button": "Book a time"}
+    brief.features = [BriefFeature(id="contact-form", name="Contact form", priority="must", source="user_stated")]
+    assert theme_preview(brief, c)["button"] == "Contact us"
+
+
+# ---------------------------------------------------------------- step 10: hidden rows and personal fields are marked
+def test_recipes_mark_the_field_that_hides_a_row():
+    from agents.planning import data_patterns
+    marked = {(e.name, f.name) for inst in ({"pattern": "orders"}, {"pattern": "catalogue"},
+                                            {"pattern": "applications", "switches": {"position_list": "yes"}})
+              for e in data_patterns.expand([inst])[0] for f in e.fields if f.hides_row}
+    assert marked == {("catalogue_items", "available"), ("listings", "visible"), ("openings", "open")}
+    # the newsletter's yes/no "consent" is not a hiding field
+    assert not any(f.hides_row for e in data_patterns.expand([{"pattern": "newsletter"}])[0] for f in e.fields)
+
+
+def test_a_field_added_without_a_mark_still_hides_rows_by_its_old_name():
+    from agents.planning import data_patterns
+    from agents.state import DataEntity, DataField
+    e = DataEntity(name="dishes", label="Dishes", role="catalogue", fields=[
+        DataField(name="name", type="text"), DataField(name="visible", type="boolean"),
+        DataField(name="in_stock", type="boolean", hides_row=True), DataField(name="open", type="text")])
+    data_patterns.finish([e])
+    assert [f.name for f in e.fields if f.hides_row] == ["visible", "in_stock"]       # a text "open" is not a flag
+
+
+def test_the_stored_table_carries_the_mark_and_old_tables_are_read_by_name():
+    from agents.database_generator.compile import compile_schema
+    from agents.planning import data_patterns
+    from backend.services.site_data import hiding_columns
+    entities, _ = data_patterns.expand([{"pattern": "orders"}])
+    table = next(t for t in compile_schema(entities, "site_x").schema_json["tables"] if t["name"] == "catalogue_items")
+    assert all("hides_row" in c for c in table["columns"])
+    assert hiding_columns(table) == ["available"]
+    renamed = {**table, "columns": [{**c, "name": "in_stock"} if c["name"] == "available" else c for c in table["columns"]]}
+    assert hiding_columns(renamed) == ["in_stock"]                  # the mark decides, not the name
+    old = {"columns": [{"name": "name", "type": "text"}, {"name": "visible", "type": "boolean"},
+                       {"name": "open", "type": "boolean"}, {"name": "featured", "type": "boolean"}]}
+    assert hiding_columns(old) == ["visible", "open"]               # stored before D-304: same columns as before
+
+
+def test_recipes_mark_personal_fields_themselves():
+    """The name guess only backs up fields the model or the owner adds; no recipe field relies on it."""
+    from agents.planning import data_patterns
+    for recipe in data_patterns.load().values():
+        for spec in recipe["entities"]:
+            for f in spec["fields"]:
+                if spec["role"] == "submission" and data_patterns.personal_name(f["name"], f["type"]):
+                    assert f.get("personal") is True, (recipe["id"], spec["name"], f["name"])
+
+
+# ================================================================ group 3 (D-305): model first, old check as fallback
+def test_forbidden_name_words_come_from_the_capability_catalogue_and_are_the_old_ones():
+    from agents.catalogue import load_catalogue
+    caps = load_catalogue().capabilities
+    assert caps["online-payments"].name_parts == ("payment", "checkout", "card_number")
+    assert caps["user-accounts-login"].name_parts == ("login", "password", "auth", "account")
+    assert {w for c in caps.values() for w in c.name_parts} == {
+        "login", "password", "payment", "checkout", "card_number", "auth", "account"}   # the old _FORBIDDEN, word for word
+
+
+def test_a_name_part_added_to_the_catalogue_is_refused_with_no_code_change():
+    from dataclasses import replace
+    from agents.catalogue import load_catalogue
+    from agents.planning.checks import _forbidden
+    cat = load_catalogue()
+    assert not _forbidden("/api/subscriptions", cat)
+    caps = dict(cat.capabilities)
+    caps["online-payments"] = replace(caps["online-payments"], name_parts=("subscription",))
+    assert _forbidden("/api/subscriptions", replace(cat, capabilities=caps))
+
+
+def _fallback_lines(caplog, item):
+    return [r.getMessage() for r in caplog.records if r.name == "forge.fallback" and f"[{item}]" in r.getMessage()]
+
+
+def test_unsupported_phrases_decide_only_when_the_model_gave_no_id_and_the_log_says_so(caplog):
+    import logging
+    from agents.catalogue import load_catalogue
+    from agents.clarification import grounding, slots
+    from agents.state import ClarificationState, RequestedItem
+    caplog.set_level(logging.INFO, logger="forge.fallback")
+    c = ClarificationState(slots=slots.init_slots(), business_type="shop", requested_items=[
+        RequestedItem(item_id="i1", text="pay with SadaPay", evidence="pay with SadaPay"),                 # no id: phrases
+        RequestedItem(item_id="i2", text="pay with Zindigi", evidence="pay with Zindigi",                  # model: an app
+                      candidate_capability_id="online-payments"),                                         # the list lacks
+        RequestedItem(item_id="i3", text="website for my shop", evidence="website for my shop")])         # the site itself
+    grounding.ground_items(c, load_catalogue())
+    assert [(i.resolution, i.resolved_to) for i in c.requested_items] == [
+        ("unsupported", "online-payments"), ("unsupported", "online-payments"), ("noted", "purpose")]
+    assert _fallback_lines(caplog, "capability_phrases") == [
+        "fallback decided [capability_phrases]: 'pay with SadaPay' -> online-payments",
+        "model and old check differ [capability_phrases]: 'pay with Zindigi': model online-payments, phrases None"]
+    assert _fallback_lines(caplog, "site_words") == [
+        "fallback decided [site_words]: 'website for my shop' kept out as the site itself"]
+
+
+def test_price_minutes_and_hours_come_from_the_models_fields_with_the_old_string_as_fallback(caplog):
+    import logging
+    from agents.clarification import profile
+    from agents.clarification.schemas import IntakeFact
+    caplog.set_level(logging.INFO, logger="forge.fallback")
+    text = "Haircut Rs 1,500, takes 45 minutes. Open Monday 11am to 8pm, closed on Sunday."
+    raw = [IntakeFact(key="item_price", value="", evidence="Haircut Rs 1,500", name="Haircut", number=1500),
+           IntakeFact(key="item_minutes", value="Haircut=45", evidence="takes 45 minutes", name="Haircut", number=45),
+           IntakeFact(key="open_hours", value="", evidence="Open Monday 11am to 8pm", day="Monday", opens="11:00",
+                      closes="20:00"),
+           IntakeFact(key="open_hours", value="Sunday=closed", evidence="closed on Sunday")]              # no fields
+    facts, flags = profile.facts_from_model(raw, text)
+    assert [(f.key, f.value) for f in facts] == [("item_price", "Haircut=1500"), ("item_minutes", "Haircut=45"),
+                                                 ("open_hours", "Monday=11:00-20:00"), ("open_hours", "Sunday=closed")]
+    assert flags == []
+    assert _fallback_lines(caplog, "profile_pairs") == ["fallback decided [profile_pairs]: open_hours read from 'Sunday=closed'"]
+
+
+def test_the_models_fields_are_checked_like_the_string_was():
+    from agents.clarification import profile
+    from agents.clarification.schemas import IntakeFact
+    text = "Haircut Rs 1500, open Monday 11am to 8pm"
+    raw = [IntakeFact(key="item_price", value="", evidence="Haircut Rs 1500", name="Haircut", number=2000),   # not said
+           IntakeFact(key="item_price", value="", evidence="Haircut Rs 1500", name="Facial", number=1500),    # not said
+           IntakeFact(key="open_hours", value="", evidence="open Monday 11am to 8pm", day="Monday", opens="20:00",
+                      closes="11:00")]                                                                       # night shift
+    facts, flags = profile.facts_from_model(raw, text)
+    assert facts == [] and len(flags) == 3
+
+
+def test_the_reference_link_comes_from_the_model_when_the_users_words_hold_it(caplog):
+    import logging
+    from agents.clarification.nodes import reference_url
+    caplog.set_level(logging.INFO, logger="forge.fallback")
+    text = "Make it look like mybrand.ae please"                         # .ae: the old pattern misses it
+    assert reference_url("mybrand.ae", text) == "mybrand.ae"
+    assert reference_url("otherbrand.ae", text) is None                 # not in the user's words: dropped
+    assert reference_url("mybrand", "like mybrand") is None             # not an address
+    old = "like www.example.com and nice colours"
+    assert reference_url(None, old) == "www.example.com"                # no model answer: the pattern decides
+    assert reference_url("www.example.com", old) == "www.example.com"
+    assert _fallback_lines(caplog, "reference_link") == [
+        "model and old check differ [reference_link]: model 'mybrand.ae', pattern 'None'",
+        "fallback decided [reference_link]: www.example.com"]
+
+
+def test_owner_rows_set_the_marked_field_and_old_plans_use_the_old_names(caplog):
+    import logging
+    from agents.database_generator import owner_rows
+    from agents.state import BuildPlan, BusinessFact, DataEntity, DataField
+    caplog.set_level(logging.INFO, logger="forge.fallback")
+    profile = [BusinessFact(key="item", value="chai", owner_words="chai", source="said", sure=True)]
+
+    def plan(*fields):
+        return BuildPlan.model_construct(profile=profile, data_entities=[DataEntity(
+            name="dishes", label="Dishes", role="catalogue", pattern="orders",
+            fields=[DataField(name="name", type="text"), *fields])])
+    renamed = plan(DataField(name="in_stock", type="boolean", hides_row=True))
+    assert owner_rows.rows_from_profile(renamed) == {"dishes": [{"name": "chai", "in_stock": True}]}
+    assert _fallback_lines(caplog, "owner_rows_names") == []
+    old = plan(DataField(name="available", type="boolean"))                   # stored before D-304: no mark
+    assert owner_rows.rows_from_profile(old) == {"dishes": [{"name": "chai", "available": True}]}
+    assert _fallback_lines(caplog, "owner_rows_names") == ["fallback decided [owner_rows_names]: dishes: available"]
+    assert owner_rows.rows_from_profile(plan(DataField(name="featured", type="boolean"))) == {}
+
+
+def _button(text, **check):
+    from agents.state import TextSlot
+    return TextSlot(slot_id="home.x.primaryCtaText", section_id="home.x", prop="primaryCtaText", max_length=40,
+                    text=text, **check)
+
+
+def test_a_button_passes_on_the_writers_action_word_and_the_list_decides_without_one(caplog):
+    import logging
+    from agents.planning import texts
+    caplog.set_level(logging.INFO, logger="forge.fallback")
+    rules = texts.TextRules(relevance=set(), placeholders=set())
+    assert texts.check_text(_button("Unlock your glow", action_word="Unlock"), "Unlock your glow", rules) == []
+    assert texts.check_text(_button("Unlock your glow"), "Unlock your glow", rules) == ["a button must start with a verb"]
+    wrong = _button("Our prices", action_word="See")                       # the word is not the button's first word
+    assert texts.check_text(wrong, "Our prices", rules) == ["a button must start with a verb"]
+    assert texts.check_text(_button("Book now"), "Book now", rules) == []
+    assert _fallback_lines(caplog, "button_verbs") == [
+        "model and old check differ [button_verbs]: 'Unlock your glow': the writer's action word, not in the list",
+        "fallback decided [button_verbs]: 'Unlock your glow' refused by the list",
+        "fallback decided [button_verbs]: 'Our prices' refused by the list",
+        "fallback decided [button_verbs]: 'Book now' passed by the list"]
+
+
+def test_claims_the_writer_flags_are_refused_and_the_lists_still_run(caplog):
+    import logging
+    from agents.planning import texts
+    from agents.state import TextSlot
+    caplog.set_level(logging.INFO, logger="forge.fallback")
+    rules = texts.TextRules(relevance=set(), placeholders=set())
+
+    def title(text, flagged=None):
+        return TextSlot(slot_id="home.x.title", section_id="home.x", prop="title", max_length=70, text=text, flagged=flagged)
+    assert texts.check_text(title("Top pick salon", ["Top pick"]), "Top pick salon", rules) == [
+        "invented claim or generic phrase 'Top pick'"]
+    assert texts.check_text(title("Calm cuts", ["not in the text"]), "Calm cuts", rules) == []    # only words in the text
+    assert texts.check_text(title("Award winning cuts", []), "Award winning cuts", rules) == ["invented claim 'award'"]
+    assert texts.check_text(title("Award winning cuts", ["Award winning"]), "Award winning cuts", rules) == [
+        "invented claim 'award'"]                                       # one problem, not two
+    assert texts.check_text(title("Award winning cuts"), "Award winning cuts", rules) == ["invented claim 'award'"]
+    assert _fallback_lines(caplog, "copy_claims") == [
+        "model and old check differ [copy_claims]: 'Top pick salon': the writer flagged Top pick, the lists did not",
+        "model and old check differ [copy_claims]: 'Award winning cuts': the lists caught award, the writer did not",
+        "fallback decided [copy_claims]: 'Award winning cuts': award"]
+
+
+def test_the_writers_check_reaches_the_plan_and_an_unlisted_action_word_needs_no_rewrite(monkeypatch):
+    from tests.test_planning import FakeModel, good_texts, inner, run_graph, salon_brief
+
+    def unlock(user):
+        out = good_texts(user)
+        for t in out.texts:
+            if t.text == "Book a visit":
+                t.text, t.action_word, t.flagged = "Unlock a fresh look", "Unlock", []
+        return out
+    graph, config, result = run_graph(salon_brief(), FakeModel(texts_fn=unlock), monkeypatch)
+    state = inner(graph, config)
+    buttons = [t for t in state["plan"].texts if t.text == "Unlock a fresh look"]
+    assert "__interrupt__" in result and buttons and state["planning"].text_rewrites_used == 0
+    assert all(t.action_word == "Unlock" and t.flagged == [] for t in buttons)
