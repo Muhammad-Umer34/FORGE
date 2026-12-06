@@ -268,15 +268,17 @@ def _review_wish(cat):
     return c
 
 
-def test_the_switch_is_off_in_the_catalogue_until_the_review_form_is_built():
+def test_the_switch_is_on_in_the_catalogue_now_that_the_review_form_is_built():       # Day 4 flipped it
     cap = CAT.capabilities["visitor-reviews"]
-    assert cap.ask is None and cap.held_ask and [o["id"] for o in cap.held_ask["options"]] == ["approve", "owner"]
+    assert cap.ask and cap.held_ask is None and [o["id"] for o in cap.ask["options"]] == ["approve", "owner"]
 
 
 def test_with_the_switch_off_the_owner_gets_the_honest_wording_and_no_question():
-    c = _review_wish(CAT)
-    assert not [g for g in slots.open_gaps(c, CAT, LIMITS) if g.kind == "R"]
-    line = next(h for h in briefs.heard_lines(c, CAT, briefs.draft_brief(c, CAT)) if h.asked.startswith("a form where"))
+    off = _reviews_cat(False)
+    assert off.capabilities["visitor-reviews"].ask is None
+    c = _review_wish(off)
+    assert not [g for g in slots.open_gaps(c, off, LIMITS) if g.kind == "R"]
+    line = next(h for h in briefs.heard_lines(c, off, briefs.draft_brief(c, off)) if h.asked.startswith("a form where"))
     assert line.status == "Not possible" and "planned for later" in line.detail
 
 

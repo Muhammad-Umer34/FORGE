@@ -104,6 +104,8 @@ def parts_to_write(plan: BuildPlan, site: Site) -> list[Part]:
     style = (f"density {d.density}, corners {d.corners}, type {d.type_scale}, surfaces {d.surfaces}, "
              f"sections {d.rhythm}, images {d.images}, headings {d.headings}")
     for c in plan.components:
+        if c.custom and c.custom_spec_id in site.specs and c.section_id in site.forms:
+            continue                     # a form on a recipe table is drawn by code (D-248): nothing for a model to write
         if c.custom and c.custom_spec_id in site.specs:
             spec = site.specs[c.custom_spec_id]
             props = props_interface(spec.export_name, needs_of(c, site.specs))

@@ -238,7 +238,7 @@
     "capability_id": "visitor-reviews",
     "group": "feature",
     "tier": "unsupported",
-    "available": false,
+    "available": true,
     "phrases": [
       "let visitors post reviews",
       "rate and review form",

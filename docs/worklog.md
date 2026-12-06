@@ -6,6 +6,12 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-06 · Agent plumbing, Day 4: the review form and the switch on (D-297)
+- `assemble.ensure_review_form` adds the form section (code-built `DataForm`) next to Testimonials; no model writes it, and the frontend skips writing custom parts that code draws. Hidden bot field in `DataForm` plus a drop in `app/api/data/[table]/route.ts`; consent and thank-you wording for reviews; the review form is not counted as a custom part.
+- `visitor-reviews` is `available: true`: the whole road works offline: question, fact, recipe, check 33, form, bound Testimonials.
+- Tests: compile (form placed, route made, thank-you text, no model part), the route test on the local database (a visitor cannot publish, hidden until Shown, email never returned, flood refused), site type check and production build with the review form.
+- Paid calls: none (nothing for a model to write). Day 5 (one paid restaurant run) was skipped at Muhammad's request (2026-12-06) and remains open: a real model choosing the reviews recipe is unproven live.
+
 ## 2026-12-06 · Agent plumbing, Day 3: the review question behind a switch (D-296)
 - Catalogue: new capability `visitor-reviews` with its question and `"available": false`; `user-generated-content` keeps forum/comments/photos. `Capability.held_ask` keeps the held question.
 - Clarification: the approval answer records the fact `visitor_reviews = approve`. Planning: the reviews recipe is offered first, call 2 runs for it, check 33.
