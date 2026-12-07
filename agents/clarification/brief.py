@@ -51,10 +51,14 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
             priority="must" if source in _MUST_SOURCES else "should",
             source=source,
             requested_item_id=match.requested_item_id if match else None,
+            adapt_note=_adapt_note(c, match),
         ))
     for item in grounding.custom_items(c):
-        features.append(BriefFeature(
-            id=_custom_id(item, {f.id for f in features}), name=item.text, description="Custom feature: needs generated code",
+        agreed = item.fit if item.fit and item.fit.build == "custom" and item.fit.agreed_description else None
+        features.append(BriefFeature(      # D-307: what the owner and FORGE agreed, not the raw wish words
+            id=_custom_id(item, {f.id for f in features}), name=(agreed.agreed_name or item.text) if agreed else item.text,
+            description=agreed.agreed_description if agreed else "Custom feature: needs generated code",
+            limitation="; ".join(agreed.cannot_promise) or None if agreed else None,
             priority="must", source="user_stated", tier="custom", requested_item_id=item.item_id,
         ))
 
@@ -110,6 +114,13 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
     return brief
 
 
+def _adapt_note(c: ClarificationState, match) -> str | None:
+    """The one agreed change to a library part (build adapt, D-307), or None."""
+    item = next((i for i in c.requested_items if match and i.item_id == match.requested_item_id), None)
+    fit = item.fit if item else None
+    return fit.adapt_change if fit and fit.build == "adapt" and item.resolution == "feature" else None
+
+
 _FACT_LINES = ("branches", "delivery_radius_km", "fulfilment", "notice_hours")
 
 
@@ -136,11 +147,16 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
     lines: list[HeardLine] = []
     covered = {x.asked: x for x in brief.covered}
     matches = {m.requested_item_id: m for m in c.matches if m.requested_item_id}
+    talks = {t.item_id: t for t in c.wish_talks if t.status == "settled"}
     for item in c.requested_items:
-        if item.retracted or item.resolution == "dropped_by_user":
+        talk = talks.get(item.item_id)
+        if item.retracted or (item.resolution == "dropped_by_user" and not talk):
             continue
         match = matches.get(item.item_id)
-        if item.resolution == "covered" and item.text in covered:
+        before = len(lines)
+        if talk and (line := _talk_line(c, cat, item, talk)):           # D-308: what the talk about a wish decided
+            lines.append(line)
+        elif item.resolution == "covered" and item.text in covered:
             lines.append(HeardLine(asked=item.text, status="Included", detail=covered[item.text].how))
         elif item.resolution == "unsupported":
             cap = cat.capabilities.get(item.resolved_to or "")
@@ -148,14 +164,21 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             lines.append(HeardLine(asked=item.text, status="Not possible", detail=note))
         elif item.resolution == "feature" and item.resolved_to in cat.features:
             chosen = item.alternative_accepted or (match is not None and match.source in ("user_confirmed", "user_delegated"))
-            lines.append(HeardLine(asked=item.text, status="Your choice" if chosen else "Included",
-                                   detail=_answer_label(c, item) or cat.features[item.resolved_to].name))
+            detail = _answer_label(c, item) or cat.features[item.resolved_to].name
+            if item.fit and item.fit.build == "adapt" and item.fit.adapt_change:      # D-308 (plan 2.8)
+                detail += f" (changed for you: {item.fit.adapt_change.rstrip('.')})"
+            lines.append(HeardLine(asked=item.text, status="Your choice" if chosen else "Included", detail=detail))
+        elif item.resolution == "custom" and item.fit and item.fit.build == "custom" and item.fit.agreed_description:
+            lines.append(_custom_line(item))                                       # D-308 (plan 2.8, step 3.6)
         elif item.resolution == "custom":
             lines.append(HeardLine(asked=item.text, status="Included", detail="A special feature built for you."))
         elif item.resolution == "noted":
             if profile.covered(c, item.text, facts_only=True):
                 continue                                   # the owner's facts say it better (delivery, branches)
             lines.append(HeardLine(asked=item.text, status="Included", detail="Kept in mind for the look and the words."))
+        if talk and talk.changed_mind and talk.first_said and len(lines) > before:   # D-308: the latest word wins
+            lines[-1].detail = (f'{lines[-1].detail} You first said "{talk.first_said}", then '
+                                f'"{talk.changed_mind}"; we went with "{talk.changed_mind}".').strip()
     locked, _ = profile.locked_choices(c)
     for key in _FACT_LINES:
         fact = next((f for f in c.profile if f.key == key and f.sure), None)
@@ -181,6 +204,38 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
                 lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status="Not possible",
                                        detail="We can set the notice to 2 hours, 1 day or 2 days.", fixed_by_change=True))
     return lines
+
+
+MADE_NEW = "This is made new for your site, not taken from our library, so it is checked when the site is built."
+
+
+def _custom_line(item) -> HeardLine:
+    """A part agreed with the owner that the library does not have (plan 2.8): said honestly, with its limits."""
+    fit = item.fit
+    notes = " ".join(f"It will not: {n.rstrip('.')}." for n in fit.cannot_promise)
+    name = f"{fit.agreed_name}: " if fit.agreed_name else ""
+    return HeardLine(asked=item.text, status="Built specially for you",
+                     detail=f"{name}{fit.agreed_description.strip()} {MADE_NEW} {notes}".strip())
+
+
+def _talk_line(c: ClarificationState, cat: Catalogue, item, talk) -> HeardLine | None:
+    """The line for a wish settled by a talk (D-308). None: the usual line says it (fits, a pressed button, custom)."""
+    reason = f"{talk.reason.rstrip('.')}. " if talk.reason else ""
+    if talk.outcome == "dropped":
+        return HeardLine(asked=item.text, status="Left out", detail="You asked us to leave it out.")
+    if talk.outcome == "left_out":
+        why = next((a.reason for a in c.assumptions if a.default_applied == "left_out"
+                    and a.text == f'"{talk.owner_words}" left out'), "")
+        return HeardLine(asked=item.text, status="Left out",
+                         detail=why or "Use Change to tell us what it is for and we'll add it.")
+    names = ", ".join(cat.features[f].name for f in talk.feature_ids if f in cat.features)
+    if talk.outcome == "accepted" and talk.build in ("library", "adapt") and names:
+        usual = f"Not usual for {_article(c.business_type)} {c.business_type}, " if c.business_type else ""
+        return HeardLine(asked=item.text, status="Added as you asked",
+                         detail=f"{reason}{usual}{'but ' if usual else ''}added because you explained it: {names}.")
+    if talk.outcome == "mapped" and talk.build in ("library", "adapt") and talk.reason and names:
+        return HeardLine(asked=item.text, status="Your choice", detail=f"{reason}So: {names}.")
+    return None
 
 
 def covered_requests(c: ClarificationState) -> list[CoveredRequest]:
@@ -253,7 +308,7 @@ def clarified_text(brief: ClarifiedBrief, c: ClarificationState) -> str:
     if brief.theme:
         parts.append(f"Look: {brief.theme['label']}, with {brief.theme['fonts']['heading']} headings.")
     if brief.service_areas:                              # D-269
-        parts.append("Delivers only to: " + ", ".join(brief.service_areas) + ".")
+        parts.append("Areas you serve: " + ", ".join(brief.service_areas) + ".")   # delivery or home visits (D-308)
     if brief.covered:                                    # Day 3
         parts.append("Already covered by your site: " + "; ".join(x.asked.rstrip(".") for x in brief.covered) + ".")
     if radius := profile.delivery_radius(brief):         # Day 2
@@ -278,9 +333,11 @@ def code_checks(brief: ClarifiedBrief, c: ClarificationState, cat: Catalogue, li
         ClarifiedBrief.model_validate(brief.model_dump())
     except Exception as error:  # pydantic ValidationError
         issues.append(f"schema: {error}")
-    open_items = [i.text for i in c.requested_items if i.resolution in ("unresolved", "ambiguous")]
+    open_items = [i.text for i in c.requested_items if i.resolution in ("unresolved", "ambiguous", "talk")]
     if open_items:
         issues.append("unresolved requested items: " + ", ".join(open_items))
+    if any(t.status == "open" for t in c.wish_talks):                       # D-308: a talk ends before the summary
+        issues.append("open wish talks: " + ", ".join(t.owner_words for t in c.wish_talks if t.status == "open"))
     for f in brief.features:
         if f.tier == "catalogued" and f.id not in cat.features:
             issues.append(f"unknown feature id: {f.id}")
@@ -372,6 +429,8 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
     """The confirmation screen (v6 Section 12). Built by code; shown at the second interrupt."""
     can_change = edit_allowed and c.confirmation.edits_used < limits.max_confirmation_edits
     selected = chosen_theme(c)["theme_id"]
+    # D-309 (KI-67): a left-out wish is told once, by its "Left out" line; its assumption stays in the brief (logged)
+    told = {f'"{t.owner_words}" left out' for t in c.wish_talks if t.outcome == "left_out"}
     return {
         "type": "confirmation",
         "summary": brief.clarified_text,
@@ -388,7 +447,7 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
                   for h in brief.heard],
         "limits_notice": [{"asked": u.asked, "reason": u.reason, "alternative": u.alternative_text}
                           for u in brief.unsupported],
-        "assumptions": [a.text for a in brief.assumptions],
+        "assumptions": [a.text for a in brief.assumptions if not (a.default_applied == "left_out" and a.text in told)],
         "please_check": list(c.check.issues) if c.check and c.check.reviewed_by_model else [],
         "business_type": brief.business_type,
         "theme_preview": theme_preview(brief, c),

@@ -111,10 +111,22 @@ class Catalogue:
             lines.append(f"- {f.feature_id}: {f.name} (e.g. {phrases})")
         return "\n".join(lines)
 
+    def feature_details(self) -> str:
+        """Feature list for a prompt that judges fit (conversational-fit Day 1): id, name, what each of its
+        components does (the catalogue's own plain description) and example phrases. No business types."""
+        lines = []
+        for f in self.features.values():
+            if f.inclusion == "always":
+                continue  # layout parts are added by Planning, never requested
+            does = " ".join(dict.fromkeys(self.components[cid].description.strip() for cid in f.component_ids))
+            phrases = "; ".join(f.user_phrases[:3])
+            lines.append(f"- {f.feature_id}: {f.name}. What it does: {does} (e.g. {phrases})")
+        return "\n".join(lines)
+
     def unsupported_summary(self) -> str:
-        """Compact unsupported list for a model prompt."""
+        """Compact unsupported list for a model prompt, with why FORGE cannot build each one."""
         return "\n".join(
-            f"- {c.capability_id}: {', '.join(c.phrases[:8])}" for c in self.capabilities.values()
+            f"- {c.capability_id}: {', '.join(c.phrases[:8])}. Why not: {c.reason}" for c in self.capabilities.values()
         )
 
 

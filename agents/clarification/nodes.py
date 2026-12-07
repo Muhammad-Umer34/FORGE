@@ -13,10 +13,10 @@ from typing import Any
 from langgraph.types import interrupt
 
 from agents.catalogue import Catalogue, load_catalogue
-from agents.clarification import acceptance, grounding, intent, policy, profile, prompts, slots
+from agents.clarification import acceptance, grounding, intent, policy, profile, prompts, slots, wish
 from agents.clarification import brief as briefs
 from agents.clarification.schemas import (
-    NO_VISITOR_ACTION, AnswerInterpretation, BriefReview, ConfirmationDecision, EditInterpretation,
+    NO_VISITOR_ACTION, AnswerInterpretation, BriefReview, ConfirmationDecision, EditInterpretation, WishTurnDecision,
     IntakeOutput, GeneratedTests, UserAnswer,
 )
 from agents import reference_style, theming
@@ -27,7 +27,7 @@ from agents.gateway import (
 )
 from agents.state import (
     Assumption, BriefCheck, ClarificationState, ClarifiedBrief, FailureInfo, GraphState, Limits,
-    UsageSummary, budget_left, can_freeze, sum_usage,
+    UsageSummary, WishTurn, budget_left, can_freeze, sum_usage,
 )
 
 TASK = "clarification"
@@ -88,8 +88,10 @@ def _pending_question(c: ClarificationState):
 
 
 def question_payload(q, max_questions: int, reask: bool = False) -> dict:
-    """What the client sees for a question (v6 Section 4). `reask`: the last answer did not fill this slot (D-153)."""
-    return {
+    """What the client sees for a question (v6 Section 4). `reask`: the last answer did not fill this slot (D-153).
+    A wish question (kind M) may also carry `context` (FORGE's last question and the owner's reply) and `note` (why
+    the last answer was not enough); both are left out when empty, so other questions look as before (D-308)."""
+    payload = {
         "type": "question",
         "question_id": q.question_id, "number": q.number, "max_questions": max_questions, "reask": reask,
         "kind": q.kind, "slot": q.slot, "text": q.text,
@@ -97,6 +99,11 @@ def question_payload(q, max_questions: int, reask: bool = False) -> dict:
         "multi_select": q.multi_select, "max_selections": q.max_selections,
         "allow_you_decide": q.allow_you_decide, "allow_other_text": q.allow_other_text,
     }
+    if q.context:
+        payload["context"] = q.context
+    if q.note:
+        payload["note"] = q.note
+    return payload
 
 
 def confirmation_view(state: GraphState) -> dict:
@@ -147,9 +154,10 @@ def intake(state: GraphState) -> dict:
     if obvious:
         return {"clarification": _reply(c, obvious, text)}
     try:
+        business, features, unsupported = prompts.fit_blocks(c, cat)                     # D-306
         out, usage = _call(state, c, IntakeOutput, prompts.INTAKE_SYSTEM,
-                           prompts.intake_user(text, cat.feature_summary(), cat.unsupported_summary(), profile.key_help(),
-                                                data_patterns.switch_help()))
+                           prompts.intake_user(text, features, unsupported, profile.key_help(),
+                                                data_patterns.switch_help(), business))
     except InvalidOutputError as error:
         return {"clarification": _fail(c, "intake", "understanding", str(error)), "usage": _spent(error)}
 
@@ -163,6 +171,7 @@ def intake(state: GraphState) -> dict:
     c.visitor_details = [" ".join(d.split())[:60] for d in out.visitor_details if d.strip()][:10]   # D-246
     c.service_areas = areas(out.service_areas)                                                       # D-269
     c.profile, fact_flags = profile.facts_from_model(out.facts, text)                                # Day 1: record only
+    c.business_words, c.core_feature_id = grounding.business_from_model(out, text, cat)               # D-306
     c.input_flags += fact_flags
     c.personality = out.personality if out.personality in theming.PERSONALITIES else None
     c.hue_family = out.hue_family if out.hue_family in theming.HUE_FAMILIES else None
@@ -176,7 +185,7 @@ def intake(state: GraphState) -> dict:
     if out.no_visitor_actions:
         actions = slots.get_slot(c, "visitor_actions")
         actions.status, actions.values, actions.source = "answered", [NO_VISITOR_ACTION], "user_stated"
-    dropped = grounding.items_from_model(c, out.items, text)
+    dropped = grounding.items_from_model(c, out.items, text, cat)                  # D-307: with the fit judgement
     c.input_flags += dropped
     if dropped:
         c.risk_flags.append("dropped_unverified_item")
@@ -217,8 +226,8 @@ def read_reference(state: GraphState) -> dict:
 
 # ---------------------------------------------------------------- N4 - N8
 def ground_items(state: GraphState) -> dict:
-    c, _, cat = _ctx(state)
-    grounding.ground_items(c, cat)
+    c, limits, cat = _ctx(state)
+    grounding.ground_items(c, cat, limits)
     slots.fill_slots_from_items(c)
     c.status = "analysing"
     return {"clarification": c}
@@ -228,6 +237,8 @@ def select_question(state: GraphState) -> dict:
     c, limits, cat = _ctx(state)
     action, value = slots.select_next(c, cat, limits)
     if action == "ask":
+        if value.kind == "M":                                 # one more follow-up used for this wish (D-307)
+            wish.talk_for(c, value.slot.removeprefix("item:")).follow_ups_used += 1
         c.questions.append(value)
         c.pending_question_id = value.question_id
         c.status = "awaiting_answer"
@@ -278,6 +289,13 @@ def interpret_answer(state: GraphState) -> dict:
         clean, flags = prompts.sanitise(answer.text or "", prompts.MAX_ANSWER_CHARS)
         c.input_flags += [f for f in flags if f not in c.input_flags]
         c.risk_flags.append("free_text_answer")
+        talk = wish.talk_for(c, q.slot.removeprefix("item:")) if q.kind == "M" else None
+        if talk and talk.status == "open":
+            # D-308: the typed words are read by the wish call, which sees the whole talk, instead of the answer call
+            talk.turns.append(WishTurn(who="owner", text=" ".join(clean.split()), at=datetime.now(timezone.utc)))
+            if spent := _wish_turn(state, c, talk, clean, cat, limits):
+                update["usage"] = spent
+            return update
         options = [o.model_dump(include={"option_id", "label"}) for o in q.options]
         try:
             out, usage = _call(state, c, AnswerInterpretation, prompts.ANSWER_SYSTEM,
@@ -298,13 +316,14 @@ def interpret_answer(state: GraphState) -> dict:
                 purpose.status, purpose.values, purpose.source = "answered", [c.business_type or c.goal], "user_confirmed"
             elif allowed:
                 slots.apply_option_answer(c, q, allowed if q.multi_select else allowed[:1], cat)
-            if q.kind == "C":
+            if q.kind in ("C", "M"):
                 pass                      # the typed words belong to the item asked about, handled below
             elif out.new_items:
                 c.input_flags += grounding.items_from_model(c, out.new_items, answer.text or "")
             new_facts, fact_flags = profile.facts_from_model(out.facts, clean, source="answered")   # Day 2
             profile.merge(c, new_facts)
             c.input_flags += fact_flags
+            _details_and_areas(c, out.visitor_details, out.service_areas)                         # D-308
         if q.kind == "C":
             # "None of these fit, I'll type my own": the typed words end the question (friend test B6, D-301). They
             # describe the very item asked about, so they are not a new item that would be asked about again.
@@ -318,6 +337,38 @@ def interpret_answer(state: GraphState) -> dict:
     if c.out_of_scope:
         c.status = "out_of_scope"
     return update
+
+
+def _details_and_areas(c: ClarificationState, details: list[str], places: list[str]) -> None:
+    """What visitors must tell the owner and the areas served, from a typed answer: added to what is known, with the
+    same trimming as the first reading (D-246, D-269, D-308)."""
+    c.visitor_details = list(dict.fromkeys(c.visitor_details + [" ".join(d.split())[:60] for d in details
+                                                                  if d.strip()]))[:10]
+    if places:
+        c.service_areas = areas(c.service_areas + places)
+
+
+def _wish_turn(state: GraphState, c: ClarificationState, talk, clean: str, cat: Catalogue,
+               limits: Limits) -> UsageSummary | None:
+    """A typed reply on a wish (kind M, D-308): the model reads the business, the features, the first request and the
+    whole talk and returns a decision; wish.apply_turn checks and applies it. Output broken twice is a "not
+    understood" turn with a fallback question, never a failed run."""
+    business, features, unsupported = prompts.fit_blocks(c, cat)
+    turns = [(t.who, t.text) for t in talk.turns]
+    user = prompts.wish_user(_prompt(state), talk.owner_words, turns, talk.follow_ups_used, limits.max_wish_followups,
+                             talk.feature_ids, business, features, unsupported, profile.key_help())
+    try:
+        out, usage = _call(state, c, WishTurnDecision, prompts.WISH_SYSTEM, user)
+    except InvalidOutputError as error:
+        wish.apply_turn(c, talk.item_id, None, _prompt(state), cat)
+        return _spent(error)
+    new_facts = []
+    if out.understood:
+        new_facts, fact_flags = profile.facts_from_model(out.facts, clean, source="answered")
+        c.input_flags += fact_flags
+        _details_and_areas(c, out.visitor_details, out.service_areas)
+    wish.apply_turn(c, talk.item_id, out, _prompt(state), cat, new_facts)
+    return usage
 
 
 # ---------------------------------------------------------------- N9 - N11
@@ -449,9 +500,10 @@ def apply_confirmation(state: GraphState) -> dict:
         c.input_flags += [f for f in flags if f not in c.input_flags]
         c.risk_flags.append("free_text_edit")
         current = [{"id": f.id, "name": f.name} for f in state["brief"].features]
+        business, features, unsupported = prompts.fit_blocks(c, cat)        # D-309: the same blocks as the intake
         try:
             out, usage = _call(state, c, EditInterpretation, prompts.EDIT_SYSTEM,
-                               prompts.edit_user(current, text, cat.feature_summary()))
+                               prompts.edit_user(current, text, features, unsupported, business))
         except InvalidOutputError as error:
             return {"clarification": _fail(c, "apply_confirmation", "system", str(error)), "usage": _spent(error)}
         update["usage"] = usage
@@ -464,11 +516,14 @@ def apply_confirmation(state: GraphState) -> dict:
                         if item.resolved_to == fid:
                             item.resolution = "dropped_by_user"
                             grounding.remove_item_matches(c, item.item_id)
-            c.input_flags += grounding.items_from_model(c, out.add_items, text)
+            # D-309: with the fit judgement, checked against the change's own words; ground_items opens a talk for a
+            # wish the model doubts (only while Limits.wish_talk is on), so it takes the same path as the first message
+            c.input_flags += grounding.items_from_model(c, out.add_items, text, cat)
             if out.style_hint:
                 c.style_hint = out.style_hint
             if out.service_areas:                              # "I only deliver in DHA and Gulberg" (D-269)
                 c.service_areas = areas(out.service_areas)
+            _details_and_areas(c, out.visitor_details, [])
         c.check = None                       # the brief changes: check it again, including the review
         c.status = "analysing"
         return update

@@ -255,6 +255,22 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver,
         </p>
       )}
 
+      {approved && plan.build?.parts && plan.build.parts.length > 0 && (
+        // each part made for this site: built, or not finished and what shows instead (D-309)
+        <div className="mt-6 rounded-xl border border-line bg-surface px-4 py-3">
+          <p className="text-[12px] font-medium text-ink-muted">Parts made for your site</p>
+          <ul className="mt-2 space-y-1.5 text-[14px] text-ink">
+            {plan.build.parts.map((part) => (
+              <li key={`${part.kind}-${part.name}`}>
+                <span className="font-medium">{part.name}</span>
+                {part.kind === "adapted" ? " (changed for you)" : ""}:{" "}
+                {part.built ? "built" : <span className="text-alert">could not be finished. {part.reason}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="sticky bottom-0 z-10 -mx-5 mt-8 flex flex-wrap items-center gap-x-5 gap-y-3 border-t border-line bg-paper/95 px-5 py-4 backdrop-blur-sm sm:-mx-8 sm:px-8">
         {failed ? (
           <>

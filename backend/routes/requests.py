@@ -90,12 +90,15 @@ def build_outcome(values: dict) -> dict | None:
     final = artifacts.get("integration")
     if final is None or final.status not in ("done", "failed"):
         return None
+    front = artifacts.get("frontend")
+    # D-309: each part made for this site (custom or changed for it), built or not finished; only when there are some
+    parts = {"parts": [p.model_dump() for p in front.parts]} if front is not None and getattr(front, "parts", None) else {}
     if final.status == "done":
-        return {"status": "done", "reason": ""}
+        return {"status": "done", "reason": "", **parts}
     broken = [_PART_WORDS[a] for a in ("database", "backend", "frontend") if a in artifacts and artifacts[a].status == "failed"]
     reason = (f"The step of {' and '.join(broken)} did not finish." if broken
               else "The parts of your site did not fit together.")
-    return {"status": "failed", "reason": reason + " This is a problem on our side, not something you did."}
+    return {"status": "failed", "reason": reason + " This is a problem on our side, not something you did.", **parts}
 
 
 def _envelope(request_id: str, values: dict, interrupts) -> RequestEnvelope:

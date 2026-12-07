@@ -95,7 +95,7 @@ def test_the_prompt_lists_the_keys_and_the_recipe_options():
     assert "- fulfilment: one of pickup, delivery, both" in help_text and "- branches:" in help_text
     user = prompts.intake_user("hello", "", "", help_text)
     assert "FACT KEYS" in user and "FACT KEYS" not in prompts.intake_user("hello", "", "")
-    assert "v6.12" == prompts.PROMPT_VERSIONS["intake"] and "facts:" in prompts.INTAKE_SYSTEM
+    assert "v6.15" == prompts.PROMPT_VERSIONS["intake"] and "facts:" in prompts.INTAKE_SYSTEM
 
 
 # ---------------------------------------------------------------- through the intake step and into the brief and plan

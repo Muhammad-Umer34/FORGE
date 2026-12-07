@@ -7,7 +7,7 @@ missing, what blocks the build, which question comes next, and applies option an
 from dataclasses import dataclass, field
 
 from agents.catalogue import Catalogue
-from agents.clarification import grounding, profile
+from agents.clarification import grounding, profile, wish
 from agents.clarification.schemas import NO_VISITOR_ACTION, VISITOR_ACTION_FEATURES, UserAnswer
 from agents.planning import data_patterns
 from agents.state import Assumption, BusinessFact, ClarificationState, Limits, OutOfScopeInfo, Question, QuestionOption, Slot
@@ -47,7 +47,7 @@ def fill_slots_from_items(c: ClarificationState) -> None:
 
 @dataclass
 class Gap:
-    kind: str            # question kind A-F
+    kind: str            # question kind A-G, R, M
     key: str             # slot name, "item:<id>" or "custom_limit"
     missing: str         # plain words for a missing_info failure
     item_id: str | None = None
@@ -61,6 +61,9 @@ def open_gaps(c: ClarificationState, cat: Catalogue, limits: Limits) -> list[Gap
         gaps.append(Gap("A", "purpose", "what the website is for"))
     for item in grounding.core_unsupported_items(c):
         gaps.append(Gap("D", f"item:{item.item_id}", f"whether to continue without '{item.text}'", item.item_id))
+    for talk in c.wish_talks:                            # D-307: a wish to talk about, in the model's own words
+        if talk.status == "open":
+            gaps.append(Gap("M", f"item:{talk.item_id}", f"what '{talk.owner_words}' should do", talk.item_id))
     if get_slot(c, "visitor_actions").status != "answered":
         gaps.append(Gap("B", "visitor_actions", "how visitors should contact you or order"))
     for item in c.requested_items:
@@ -128,6 +131,19 @@ def build_question(gap: Gap, c: ClarificationState, cat: Catalogue, limits: Limi
                         allow_you_decide=True, allow_other_text=other)
 
     item = next((i for i in c.requested_items if i.item_id == gap.item_id), None)
+    if gap.kind == "M" and (talk := wish.talk_for(c, gap.item_id)):
+        at = max(n for n, t in enumerate(talk.turns) if t.who == "forge")       # the model's question (checked)
+        last, before = talk.turns[at], talk.turns[:at]
+        said = next((t.text for t in reversed(before) if t.who == "owner"), None)
+        asked = next((t.text for t in reversed(before) if t.who == "forge"), None)
+        # D-308: reads like a talk. D-309: only FORGE's last question; the owner's reply is not shown back to them (it
+        # may be rude or off-topic), the screen says a short neutral line instead
+        context = {"asked": asked} if said and asked else None
+        return Question(**common, text=last.text, allow_you_decide=True, allow_other_text=other,
+                        note=last.note, context=context,
+                        options=[QuestionOption(option_id=f, label=cat.features[f].name) for f in talk.feature_ids]
+                        + [QuestionOption(option_id=wish.LEAVE_OUT, label="Leave it out")])
+
     if gap.kind == "C" and item:
         ids = [item.candidate_feature_id, item.alternative_feature_id]
         said = " ".join((item.evidence or item.text).split())          # the owner's own words, not the model's summary
@@ -182,6 +198,7 @@ def select_next(c: ClarificationState, cat: Catalogue, limits: Limits) -> tuple[
     When the questions run out with gaps left, the caller applies stated defaults (D-219, replaces D-112).
     Data questions (kind F) come last and only while questions are left; they never block the draft.
     """
+    wish.close_spent(c, limits.max_wish_followups, cat)  # D-307, D-308: a wish whose follow-ups ran out is settled
     gaps = open_gaps(c, cat, limits)
     if (not gaps or gaps[0].key != "purpose") and c.questions_used < limits.max_questions \
             and (business := business_gap(c, limits)):
@@ -268,6 +285,10 @@ def apply_option_answer(c: ClarificationState, q: Question, option_ids: list[str
         item.resolution, item.resolved_to = "feature", option["add"][0]
         item.alternative_accepted = True
 
+    elif q.kind == "M":                                  # a suggested feature or "Leave it out" (D-307)
+        label = next((o.label for o in q.options if o.option_id == option_ids[0]), option_ids[0])
+        wish.answer_by_button(c, q.slot.removeprefix("item:"), option_ids[0], label, cat, source)
+
     elif q.kind == "G":                                  # the only option: not a business (typed answers: nodes)
         c.is_business = False
 
@@ -316,6 +337,9 @@ def apply_defaults(c: ClarificationState, cat: Catalogue, limits: Limits) -> lis
         gap = gaps[0]
         if gap.kind == "A" and not (c.business_type or c.goal or c.matches):
             return [g.missing for g in gaps]
+        if gap.kind == "M":                              # no question left for this wish: the "ran out" rule (D-307, D-308)
+            wish.run_out(c, gap.item_id, cat, "There were no questions left to ask about it.")
+            continue
         q = build_question(gap, c, cat, limits)
         choice = _default_choice(gap, q, c, cat)
         apply_option_answer(c, q, choice, cat, delegated=True)
@@ -333,6 +357,9 @@ def apply_defaults(c: ClarificationState, cat: Catalogue, limits: Limits) -> lis
 def apply_you_decide(c: ClarificationState, q: Question, cat: Catalogue) -> None:
     """'You decide': pick the default and log it as an Assumption the user will see (source user_delegated)."""
     if q.kind == "F":                                    # nothing stored: the planner chooses (D-244)
+        return
+    if q.kind == "M":                                    # "You decide" on a wish means leave it out (D-307)
+        wish.leave_out(c, q.slot.removeprefix("item:"), "You chose \"You decide\", so we left it out.")
         return
     if q.kind == "R":
         choice = next(o.option_id for o in q.options if o.recommended)

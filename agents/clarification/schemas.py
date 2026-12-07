@@ -16,7 +16,8 @@ NO_VISITOR_ACTION = "none"
 
 
 # ---------------------------------------------------------------- model outputs
-class IntakeItem(BaseModel):
+class RequestItem(BaseModel):
+    """One thing the user asked for. Answers and edits use this; the first reading uses IntakeItem (D-307)."""
     text: str = Field(description="One thing the user asked for, short, in their own words.")
     kind: Literal["feature", "integration", "style", "content", "other"] = Field(
         description="feature: something the site does or shows. integration: a named outside "
@@ -33,6 +34,33 @@ class IntakeItem(BaseModel):
                                   "hiding an item that is not available): that field's id. Otherwise null.")
     is_core: bool = Field(default=False, description="True only if this item is the main purpose of the whole site.")
     retracted: bool = Field(default=False, description="True if the user takes this item back later in the request.")
+
+
+class IntakeItem(RequestItem):
+    """An item of the first reading, with the model's own judgement of whether it fits this business (D-307). Kept
+    off the answer and edit schemas on Day 2, so those stay small enough for the strict structured-output path."""
+    fit_decision: Literal["fits", "ask_what_you_mean", "accept_with_reason", "map_to_feature", "owner_drops"] = Field(
+        default="fits", description="fits: suits this business and is clear. ask_what_you_mean: unusual for this "
+                                    "business or unclear. map_to_feature: the request shows the real need is another "
+                                    "feature. See the rules.")
+    fit_feature_ids: list[str] = Field(
+        default_factory=list, description="map_to_feature: the FEATURE LIST ids that meet the real need. "
+                                          "ask_what_you_mean: the ids the owner might mean. Otherwise empty.")
+    fit_evidence: list[str] = Field(
+        default_factory=list, description="Exact words copied from the request that support the fit decision.")
+    fit_question: Optional[str] = Field(
+        default=None, description="ask_what_you_mean only: ONE short friendly question in your own words, at most "
+                                  "40 words. Otherwise null.")
+    fit_reason: Optional[str] = Field(default=None, description="One short sentence for the owner: why you decided this.")
+    build: Literal["library", "adapt", "custom", "not_possible"] = Field(
+        default="library", description="How the wish is made: library, adapt, custom or not_possible. See the rules.")
+    agreed_name: Optional[str] = Field(default=None, description="adapt or custom: a short name for it. Otherwise null.")
+    agreed_description: Optional[str] = Field(
+        default=None, description="adapt or custom: 1-3 plain sentences of what it does, from what the request "
+                                  "says. Otherwise null.")
+    adapt_change: Optional[str] = Field(default=None, description="adapt only: the ONE change, one sentence.")
+    cannot_promise: list[str] = Field(
+        default_factory=list, description="adapt or custom: short plain notes of what it will not do. Otherwise empty.")
 
 
 class IntakeFact(BaseModel):
@@ -83,6 +111,15 @@ class IntakeOutput(BaseModel):
     reference_link: Optional[str] = Field(
         default=None, description="Only a website address the user wrote and wants their site to look like, copied "
                                   "exactly as written (e.g. \"mybrand.ae\"). Otherwise null.")
+    business_words: list[str] = Field(
+        default_factory=list,
+        description="Short exact quotes copied from the request that say what the business is and what it does "
+                    "(e.g. \"ladies salon in Johar Town\", \"I go to customers' houses\"). At most 5. Otherwise empty.")
+    core_feature_id: Optional[str] = Field(
+        default=None, description="The FEATURE LIST id that is the main point of this site, by your own judgement of "
+                                  "this business, or null if unsure.")
+    core_evidence: Optional[str] = Field(
+        default=None, description="With core_feature_id: the exact words from the request that show it. Otherwise null.")
     items: list[IntakeItem] = Field(default_factory=list)
     visitor_details: list[str] = Field(
         default_factory=list,
@@ -108,12 +145,53 @@ class AnswerInterpretation(BaseModel):
     business_type: Optional[str] = Field(default=None, description="For a purpose question: short business label, or null.")
     goal: Optional[str] = Field(default=None, description="For a purpose question: one short sentence, or null.")
     is_business: Optional[bool] = None
-    new_items: list[IntakeItem] = Field(default_factory=list, description="Extra things the user asked for in this answer.")
+    new_items: list[RequestItem] = Field(default_factory=list, description="Extra things the user asked for in this answer.")
     facts: list[IntakeFact] = Field(default_factory=list, description="Facts about the business the answer states, as in the first reading.")
+    visitor_details: list[str] = Field(   # D-308: an answer can carry them too (plan check gap 7)
+        default_factory=list, description="Details the answer says visitors must give, a few words each (e.g. "
+                                          "\"home address\"). Not the usual name, phone and email. Otherwise empty.")
+    service_areas: list[str] = Field(
+        default_factory=list, description="Only the places the answer says the owner DELIVERS to or travels to. "
+                                          "Otherwise empty.")
+
+
+class WishTurnDecision(BaseModel):
+    """One turn of a talk about one wish (conversational-fit plan 2.4, D-308): the model reads the whole talk and
+    decides. Code only checks ids and quotes, counts follow-ups and writes the values."""
+    fit_decision: Literal["fits", "ask_what_you_mean", "accept_with_reason", "map_to_feature", "owner_drops"] = Field(
+        description="See the rules.")
+    feature_ids: list[str] = Field(
+        default_factory=list, description="FEATURE LIST ids: what meets the real need (map_to_feature), the literal "
+                                          "feature (accept_with_reason, fits) or what the owner might mean (ask).")
+    evidence: list[str] = Field(default_factory=list,
+                                description="Exact words copied from the owner's turns that support the decision.")
+    question: Optional[str] = Field(default=None, description="ask_what_you_mean only: ONE short question in your own "
+                                                              "words, at most 40 words. Otherwise null.")
+    reason: Optional[str] = Field(default=None, description="One short sentence for the owner: why you decided this.")
+    owner_explained: bool = Field(default=False, description="True when the latest reply gives a reason or a "
+                                                             "description, not only the same word again.")
+    understood: bool = Field(default=True, description="False when the latest reply does not answer the question at "
+                                                       "all (off-topic, empty, only insults).")
+    changed_mind: Optional[str] = Field(default=None, description="Exact owner words that take back or contradict "
+                                                                  "something they said earlier in this talk, or null.")
+    build: Literal["library", "adapt", "custom", "not_possible"] = Field(default="library", description="See the rules.")
+    agreed_name: Optional[str] = Field(default=None, description="adapt or custom: a short name. Otherwise null.")
+    agreed_description: Optional[str] = Field(
+        default=None, description="adapt or custom: 1-3 plain sentences of what it does, from what the owner agreed.")
+    adapt_change: Optional[str] = Field(default=None, description="adapt only: the ONE change, one sentence.")
+    cannot_promise: list[str] = Field(default_factory=list, description="adapt or custom: what it will not do.")
+    capability_id: Optional[str] = Field(default=None, description="not_possible: an UNSUPPORTED LIST id.")
+    visitor_details: list[str] = Field(default_factory=list, description="As in the first reading: details visitors "
+                                                                         "must give that the owner names.")
+    service_areas: list[str] = Field(default_factory=list, description="Only places the owner says they deliver to "
+                                                                       "or travel to.")
+    facts: list[IntakeFact] = Field(default_factory=list, description="Facts the owner's latest reply states, with a "
+                                                                      "key from the FACT KEYS list.")
 
 
 class EditInterpretation(BaseModel):
-    """Free-text change requested on the confirmation screen."""
+    """Free-text change requested on the confirmation screen. Its items carry the same fit judgement as the first
+    reading (D-309), so a wish added here goes through the same talk; the schema still fits the strict path."""
     understood: bool
     add_items: list[IntakeItem] = Field(default_factory=list)
     remove_feature_ids: list[str] = Field(default_factory=list, description="Ids from the CURRENT FEATURES to remove.")
@@ -122,6 +200,9 @@ class EditInterpretation(BaseModel):
         default_factory=list,
         description="Only the places the owner says they DELIVER to or travel to (e.g. \"DHA\", \"Gulberg\"). Where "
                     "the business itself is, or a place customers come to, is not a delivery area. Otherwise empty.")
+    visitor_details: list[str] = Field(
+        default_factory=list, description="Details the change says visitors must give, a few words each (e.g. "
+                                          "\"home address\"). Not the usual name, phone and email. Otherwise empty.")
 
 
 class BriefReview(BaseModel):

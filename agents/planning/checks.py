@@ -159,9 +159,17 @@ def _forbidden(name: str, cat: Catalogue | None = None) -> bool:
     """A login or payment word as a whole part of the name ("payments", "/api/auth/x", "card_number"), not letters
     inside another word: "authors" and "accountant" are not logins (hard-coded-fixes plan step 2). The words are the
     `nameParts` of the capabilities in components/unsupported_capabilities.json (D-305), not a list in code."""
+    return forbidden_capability(name, cat) is not None
+
+
+def forbidden_capability(name: str, cat: Catalogue | None = None) -> str | None:
+    """The capability whose `nameParts` the name holds as a whole part, or None (the same rule as _forbidden; D-309
+    uses it on the agreed name and description of a custom part)."""
     parts = "_" + "_".join(re.findall(r"[a-z0-9]+", name.lower())) + "_"
-    words = [w for cap in (cat or load_catalogue()).capabilities.values() for w in cap.name_parts]
-    return any(f"_{w}_" in parts or f"_{w}s_" in parts for w in words)
+    for cap in (cat or load_catalogue()).capabilities.values():
+        if any(f"_{w}_" in parts or f"_{w}s_" in parts for w in cap.name_parts):
+            return cap.capability_id
+    return None
 
 
 def _data_model(plan: BuildPlan, brief: ClarifiedBrief, limits: Limits) -> list[str]:

@@ -27,7 +27,7 @@ export interface QuestionData {
   number: number;
   max_questions: number;
   reask: boolean; // the last answer did not answer this question
-  kind: "A" | "B" | "C" | "D" | "E" | "F" | "G" | "R";
+  kind: "A" | "B" | "C" | "D" | "E" | "F" | "G" | "R" | "M"; // M: a wish to talk about, in the model's words (D-307)
   slot: string;
   text: string;
   options: QuestionOption[];
@@ -35,7 +35,18 @@ export interface QuestionData {
   max_selections: number | null;
   allow_you_decide: boolean;
   allow_other_text: boolean;
+  context?: { asked: string }; // kind M re-ask: FORGE's last question (D-308); the reply is not echoed (D-309)
+  note?: string; // kind M re-ask: why the last answer was not enough (D-308)
 }
+
+// The last three come from a talk about a wish (D-308).
+export type HeardStatus =
+  | "Included"
+  | "Your choice"
+  | "Not possible"
+  | "Left out"
+  | "Added as you asked"
+  | "Built specially for you";
 
 export type FeatureSource =
   | "user_stated"
@@ -77,7 +88,7 @@ export interface ConfirmationData {
   themes: ThemeCard[];
   theme_selected: string;
   covered_notice?: { asked: string; how: string }[];
-  heard?: { asked: string; status: "Included" | "Your choice" | "Not possible"; detail: string; fixed_by_change?: boolean }[];
+  heard?: { asked: string; status: HeardStatus; detail: string; fixed_by_change?: boolean }[];
   limits_notice: { asked: string; reason: string; alternative: string }[];
   assumptions: string[];
   please_check: string[];
@@ -145,7 +156,12 @@ export interface ReplyData {
 
 /** The plan summary the user approves (agents/planning/nodes.py plan_view). */
 export interface PlanData {
-  build?: { status: "done" | "failed"; reason: string };   // how the build ended, once it has (D-298)
+  build?: {
+    status: "done" | "failed";
+    reason: string;
+    // each part made for this site: built, or not finished with a plain reason (D-309)
+    parts?: { name: string; kind: "custom" | "adapted"; built: boolean; reason: string }[];
+  }; // how the build ended, once it has (D-298)
   type: "plan_approval";
   pages: { title: string; route: string; in_menu: boolean; sections: string[] }[];
   site_wide: string[];

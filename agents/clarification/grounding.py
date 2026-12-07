@@ -8,7 +8,7 @@ import re
 
 from agents.catalogue import Catalogue
 from agents.fallback_log import differs, fallback_decided
-from agents.clarification.schemas import VISITOR_ACTION_FEATURES, IntakeItem
+from agents.clarification.schemas import VISITOR_ACTION_FEATURES, IntakeItem, IntakeOutput
 from agents.planning import data_patterns
 from agents.state import Assumption, ClarificationState, FeatureMatch, Limits, ProposedExtra, RequestedItem
 
@@ -30,8 +30,10 @@ def evidence_found(evidence: str, source_text: str) -> bool:
     return bool(words) and all(w in source_words for w in words)
 
 
-def items_from_model(c: ClarificationState, raw: list[IntakeItem], source_text: str) -> list[str]:
-    """Append model-extracted items whose evidence is in the user's text. Returns flags for dropped items."""
+def items_from_model(c: ClarificationState, raw: list[IntakeItem], source_text: str, cat: Catalogue | None = None) -> list[str]:
+    """Append model-extracted items whose evidence is in the user's text. Returns flags for dropped items.
+    With `cat` (the first message, D-307) the model's fit judgement is checked and kept on the item."""
+    from agents.clarification import wish                # here, not at the top: wish uses this module
     flags = []
     for it in raw:
         if not evidence_found(it.evidence, source_text):
@@ -48,8 +50,19 @@ def items_from_model(c: ClarificationState, raw: list[IntakeItem], source_text: 
             covered_by=it.covered_by,
             is_core=it.is_core,
             retracted=it.retracted,
+            fit=wish.from_intake(it, source_text, cat) if cat else None,
         ))
     return flags
+
+
+def business_from_model(out: IntakeOutput, source_text: str, cat: Catalogue) -> tuple[list[str], str | None]:
+    """The owner's quotes about the business and the model's main feature (D-306). Only quotes found in the owner's
+    text are kept (at most 5, 200 characters each); the core id only when it is a real feature and its words are too."""
+    quotes = [" ".join(q.split())[:200] for q in out.business_words if evidence_found(q, source_text)]
+    core = out.core_feature_id
+    if core not in cat.features or not evidence_found(out.core_evidence or "", source_text):
+        core = None
+    return list(dict.fromkeys(quotes))[:5], core
 
 
 _SITE_WORDS = {"website", "site", "web", "page", "pages", "webpage", "online", "presence", "for", "my", "our", "the"}
@@ -105,8 +118,13 @@ def remove_item_matches(c: ClarificationState, item_id: str) -> None:
     c.matches = [m for m in c.matches if m.requested_item_id != item_id]
 
 
-def ground_items(c: ClarificationState, cat: Catalogue) -> None:
+def ground_items(c: ClarificationState, cat: Catalogue, limits: Limits | None = None) -> None:
     """Resolve every 'unresolved' item. Already resolved or answered items are left alone."""
+    from agents.clarification import wish                # here, not at the top: wish uses this module
+    if (limits or Limits()).wish_talk:                   # D-307: a wish the model doubts is talked about first
+        for item in c.requested_items:
+            if item.resolution == "unresolved" and item.fit and not item.retracted:
+                wish.start(c, item, cat)
     add_implied(c, cat)                                  # facts first: they can put a feature on the site (orders)
     on_site = {i.candidate_feature_id for i in c.requested_items if not i.retracted} | {m.feature_id for m in c.matches}
     for item in c.requested_items:
@@ -248,9 +266,13 @@ def _core_candidates(baseline) -> tuple[str, ...]:
 
 def _core_feature(candidates: tuple[str, ...], c: ClarificationState, cat: Catalogue) -> str:
     """
-    A baseline chosen without its main feature still needs one (D-149): the candidate that
-    fits the business, else the first one listed.
+    A baseline chosen without its main feature still needs one (D-149): the model's checked main feature when it is
+    one of the candidates (D-306), else the candidate whose label fits the business, else the first one listed.
+    The label match is the logged fallback.
     """
+    if c.core_feature_id in candidates:
+        return c.core_feature_id
+    fallback_decided("core_feature", f"model gave '{c.core_feature_id}', label '{c.business_type}'")
     business = (c.business_type or "").lower()
     if business:
         for fid in candidates:

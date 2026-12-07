@@ -251,7 +251,7 @@ def covered(c: ClarificationState, request: str, facts_only: bool = False) -> bo
     sources = [f.owner_words for f in used]
     if not facts_only:
         sources += [f"{i.text} {i.evidence}" for i in c.requested_items
-                    if not i.retracted and i.resolution not in ("unresolved", "dropped_by_user")]
+                    if not i.retracted and i.resolution not in ("unresolved", "dropped_by_user", "talk", "left_out")]
     have = set().union(*(_words(s) for s in sources)) if sources else set()
     want = _words(request)
     return bool(want) and len(want & have) >= 0.75 * len(want)
