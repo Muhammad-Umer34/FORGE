@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from agents.catalogue import Catalogue
 from agents.clarification import grounding
 from agents.clarification.schemas import IntakeItem, WishTurnDecision
-from agents.fallback_log import fallback_decided
+from agents.fallback_log import fallback_decided, model_decided
 from agents.state import Assumption, BusinessFact, ClarificationState, RequestedItem, WishFit, WishTalk, WishTurn
 
 MAX_QUESTION_CHARS = 300
@@ -21,7 +21,12 @@ _TAG = re.compile(r"<[^>]*>")
 
 
 def from_intake(it: IntakeItem, owner_text: str, cat: Catalogue) -> WishFit | None:
-    """The checked judgement of a wish from the first message (turn 0). None when it simply fits: today's path."""
+    """The checked judgement of a wish from the first message (turn 0). None when it simply fits: today's path.
+    None too when the model gave no judgement (D-310): needs_judgement sees it, logs it and asks the model again."""
+    if it.fit_decision is None:
+        return None
+    model_decided("wish_fit", f"'{(it.evidence or it.text)[:40]}': {it.fit_decision}, build {it.build}, "
+                              f"ids {it.fit_feature_ids or [it.candidate_feature_id, it.alternative_feature_id]}")
     if it.fit_decision == "fits" and it.build == "library":
         return None
     ids = it.fit_feature_ids or ([it.candidate_feature_id] if it.fit_decision == "fits" and it.candidate_feature_id else [])
@@ -85,6 +90,57 @@ def question_text(text: str | None, owner_words: str) -> str:
     return f'You asked for "{said}". What should it do on your site?'
 
 
+# ---------------------------------------------------------------- a wish without a usable judgement (D-310)
+def needs_judgement(item: RequestedItem, cat: Catalogue) -> str | None:
+    """
+    Why the model must judge this wish (again) before it is grounded, or None. Seen by code from the model's own
+    fields, no words read: (1) "fits" (or no judgement) while two different features are equally likely, which used to
+    become the old fixed "Which of these did you mean?" question; (2) no fit judgement at all for an item the
+    catalogue matched, which used to count as "fits" silently.
+    """
+    if item.resolution != "unresolved" or item.retracted or item.fit is not None or item.covered_by:
+        return None
+    if item.candidate_capability_id in cat.capabilities:
+        return None                                                     # the "Not possible" way, as today
+    feature = item.candidate_feature_id if item.candidate_feature_id in cat.features else None
+    other = item.alternative_feature_id if item.alternative_feature_id in cat.features else None
+    if feature and other and other != feature and not grounding.same_kind(feature, other, cat):
+        return f"two features equally likely ({feature}, {other})"
+    if item.fit_missing and feature:
+        return "no fit judgement from the model"
+    return None
+
+
+def suggested(item: RequestedItem, cat: Catalogue) -> list[str]:
+    """The features the owner might mean, from the model's own ids (the buttons of the question)."""
+    return [f for f in dict.fromkeys([item.candidate_feature_id, item.alternative_feature_id]) if f in cat.features]
+
+
+def from_decision(out: WishTurnDecision, item: RequestedItem, owner_turns: list[str], cat: Catalogue) -> WishFit:
+    """The model's first look at a wish that had no usable judgement (D-310), checked like any other (turn 0: an
+    accept becomes a question). "fits" without ids means the one feature the model matched, when there was only one."""
+    ids = out.feature_ids
+    if out.fit_decision == "fits" and not ids and not item.alternative_feature_id and item.candidate_feature_id:
+        ids = [item.candidate_feature_id]
+    raw = WishFit(decision=out.fit_decision, feature_ids=ids, evidence=out.evidence, question=out.question,
+                  reason=_plain(out.reason), build=out.build, agreed_name=_plain(out.agreed_name, 80),
+                  agreed_description=_plain(out.agreed_description, 400), adapt_change=_plain(out.adapt_change),
+                  cannot_promise=out.cannot_promise, capability_id=out.capability_id)
+    fit = check(raw, item.evidence or item.text, owner_turns, [], cat)
+    if fit.decision == "ask_what_you_mean" and not fit.feature_ids:
+        fit.feature_ids = suggested(item, cat)
+    model_decided("wish_fit", f"'{(item.evidence or item.text)[:40]}': judged again: {fit.decision}, ids {fit.feature_ids}")
+    return fit
+
+
+def unjudged(item: RequestedItem, cat: Catalogue, why: str) -> WishFit:
+    """No judgement could be had (no call left, or the output was broken twice): unsure, so ask, never "fits" by
+    default. The question is the short fixed one, logged by question_text."""
+    fallback_decided("wish_fit", f"'{(item.evidence or item.text)[:40]}': {why}, asked")
+    return WishFit(decision="ask_what_you_mean", feature_ids=suggested(item, cat),
+                   question=question_text(None, item.evidence or item.text))
+
+
 # ---------------------------------------------------------------- applying a judgement
 def start(c: ClarificationState, item: RequestedItem, cat: Catalogue) -> None:
     """Called by grounding.ground_items for an item with a fit judgement, before the old branches: either open a talk
@@ -101,6 +157,8 @@ def start(c: ClarificationState, item: RequestedItem, cat: Catalogue) -> None:
         talk.turns.append(WishTurn(who="forge", text=fit.question, decision=fit.decision, at=datetime.now(timezone.utc)))
         item.resolution = "talk"
         hold_facts(c, item, talk)
+        if "wish_talk" not in c.risk_flags:                      # D-310: the review rewrites the goal afterwards
+            c.risk_flags.append("wish_talk")
         return
     settle(c, item, talk, fit.decision, cat)
 

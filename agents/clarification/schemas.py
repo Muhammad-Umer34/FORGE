@@ -6,7 +6,7 @@ State models live in agents/state.py; these never go into the graph state.
 """
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from agents.clarification.prompts import MAX_ANSWER_CHARS
 
@@ -36,13 +36,23 @@ class RequestItem(BaseModel):
     retracted: bool = Field(default=False, description="True if the user takes this item back later in the request.")
 
 
+def _fit_required(schema: dict) -> None:
+    """D-310: the model must give fit_decision for every item: required in the schema it is sent, with no default
+    shown. In Python it stays None when missing, so code can see that the model gave no judgement."""
+    schema["properties"]["fit_decision"].pop("default", None)
+    if "fit_decision" not in schema.setdefault("required", []):
+        schema["required"].append("fit_decision")
+
+
 class IntakeItem(RequestItem):
     """An item of the first reading, with the model's own judgement of whether it fits this business (D-307). Kept
-    off the answer and edit schemas on Day 2, so those stay small enough for the strict structured-output path."""
+    off the answer schema, so it stays small enough for the strict structured-output path."""
+    model_config = ConfigDict(json_schema_extra=_fit_required)
     fit_decision: Literal["fits", "ask_what_you_mean", "accept_with_reason", "map_to_feature", "owner_drops"] = Field(
-        default="fits", description="fits: suits this business and is clear. ask_what_you_mean: unusual for this "
-                                    "business or unclear. map_to_feature: the request shows the real need is another "
-                                    "feature. See the rules.")
+        default=None, description="Required for every item. fits: suits this business and it is clear which feature "
+                                  "is meant. ask_what_you_mean: unusual for this business or unclear (also when two "
+                                  "features are equally likely). map_to_feature: the request shows the real need is "
+                                  "another feature. See the rules.")
     fit_feature_ids: list[str] = Field(
         default_factory=list, description="map_to_feature: the FEATURE LIST ids that meet the real need. "
                                           "ask_what_you_mean: the ids the owner might mean. Otherwise empty.")
@@ -211,6 +221,9 @@ class BriefReview(BaseModel):
         default_factory=list, description="Feature ids in the brief that the user did not ask for and did not choose.")
     missed_requests: list[str] = Field(
         default_factory=list, description="Things the user asked for that the brief does not cover, in the user's words.")
+    goal: Optional[str] = Field(   # D-310: the goal line is rewritten from what was settled, not the first message
+        default=None, description="The site's goal in one short sentence, written from the BRIEF as it is now. Never "
+                                  "mention anything under LEFT OUT or NOT INCLUDED.")
 
 
 class GeneratedTest(BaseModel):

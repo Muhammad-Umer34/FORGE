@@ -51,6 +51,7 @@ def items_from_model(c: ClarificationState, raw: list[IntakeItem], source_text: 
             is_core=it.is_core,
             retracted=it.retracted,
             fit=wish.from_intake(it, source_text, cat) if cat else None,
+            fit_missing=bool(cat) and it.fit_decision is None,      # D-310: seen and logged by wish.needs_judgement
         ))
     return flags
 
@@ -121,7 +122,8 @@ def remove_item_matches(c: ClarificationState, item_id: str) -> None:
 def ground_items(c: ClarificationState, cat: Catalogue, limits: Limits | None = None) -> None:
     """Resolve every 'unresolved' item. Already resolved or answered items are left alone."""
     from agents.clarification import wish                # here, not at the top: wish uses this module
-    if (limits or Limits()).wish_talk:                   # D-307: a wish the model doubts is talked about first
+    wish_on = (limits or Limits()).wish_talk
+    if wish_on:                                          # D-307: a wish the model doubts is talked about first
         for item in c.requested_items:
             if item.resolution == "unresolved" and item.fit and not item.retracted:
                 wish.start(c, item, cat)
@@ -149,6 +151,11 @@ def ground_items(c: ClarificationState, cat: Catalogue, limits: Limits | None = 
                 text=f'"{item.text}": {cat.features[feature_id].name}',
                 reason=f"{cat.features[alternative].name} would show the same kind of section.",
                 default_applied=feature_id))
+        elif feature_id and alternative and alternative != feature_id and wish_on:
+            # D-310: while a wish talk is available the old fixed "Which of these did you mean?" never asks; the node
+            # normally had the model judge it first (wish.needs_judgement), this is the safety net
+            item.fit = wish.unjudged(item, cat, "two features equally likely and no judgement")
+            wish.start(c, item, cat)
         elif feature_id and alternative and alternative != feature_id:
             item.resolution = "ambiguous"            # becomes a question of kind C
         elif feature_id:

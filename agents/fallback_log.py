@@ -29,3 +29,9 @@ def fallback_decided(item: str, detail: str) -> None:
 
 def differs(item: str, detail: str) -> None:
     logger.warning("model and old check differ [%s]: %s", item, _short(detail))
+
+
+def model_decided(item: str, detail: str) -> None:
+    """D-310: what the model itself judged (no fallback), so a paid run's log shows every judgement, not only the
+    ones a fallback replaced."""
+    logger.warning("model decided [%s]: %s", item, _short(detail))

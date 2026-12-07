@@ -24,8 +24,8 @@ def test_evidence_must_appear_in_user_text():
 
 def test_items_without_evidence_are_dropped():
     c = state()
-    raw = [IntakeItem(text="menu", kind="feature", evidence="our menu", candidate_feature_id="menu-catalog"),
-           IntakeItem(text="booking", kind="feature", evidence="book a table", candidate_feature_id="booking")]
+    raw = [IntakeItem(fit_decision="fits", text="menu", kind="feature", evidence="our menu", candidate_feature_id="menu-catalog"),
+           IntakeItem(fit_decision="fits", text="booking", kind="feature", evidence="book a table", candidate_feature_id="booking")]
     flags = grounding.items_from_model(c, raw, "a bakery site with our menu")
     assert [i.text for i in c.requested_items] == ["menu"]
     assert flags and flags[0].startswith("dropped_unverified_item")
@@ -42,7 +42,7 @@ def test_each_item_gets_one_resolution():
         item("i7", "a cake designer tool"),
         item("i8", "fake id", candidate_feature_id="not-a-real-feature"),
     ])
-    grounding.ground_items(c, CAT)
+    grounding.ground_items(c, CAT, Limits(wish_talk=False))      # the old path; with the talk on see D-310 tests
     res = {i.item_id: (i.resolution, i.resolved_to) for i in c.requested_items}
     assert res["i1"] == ("feature", "menu-catalog")
     assert res["i2"] == ("unsupported", "online-payments")

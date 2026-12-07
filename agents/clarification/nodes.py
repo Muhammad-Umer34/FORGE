@@ -227,10 +227,42 @@ def read_reference(state: GraphState) -> dict:
 # ---------------------------------------------------------------- N4 - N8
 def ground_items(state: GraphState) -> dict:
     c, limits, cat = _ctx(state)
+    spent = _judge_wishes(state, c, cat, limits)
     grounding.ground_items(c, cat, limits)
     slots.fill_slots_from_items(c)
     c.status = "analysing"
-    return {"clarification": c}
+    return {"clarification": c, "usage": spent} if spent else {"clarification": c}
+
+
+def _judge_wishes(state: GraphState, c: ClarificationState, cat: Catalogue, limits: Limits) -> UsageSummary | None:
+    """
+    D-310: a wish with no usable fit judgement (none given, or "fits" while two features are equally likely) is not
+    taken as "fits" and never goes to the old fixed question: the model takes one more look with the wish call (the
+    first turn of a talk, so its question is in its own words). No call left or output broken twice: unsure, so ask.
+    Only while Limits.wish_talk is on.
+    """
+    if not limits.wish_talk:
+        return None
+    total = None
+    for item in c.requested_items:
+        why = wish.needs_judgement(item, cat)
+        if not why:
+            continue
+        fallback_decided("wish_fit", f"'{(item.evidence or item.text)[:40]}': {why}, the model judges it again")
+        if not slots.free_text_allowed(c, limits):
+            item.fit = wish.unjudged(item, cat, "no model call left")
+            continue
+        business, features, unsupported = prompts.fit_blocks(c, cat)
+        user = prompts.wish_user(_prompt(state), item.evidence or item.text, [], 0, limits.max_wish_followups,
+                                 wish.suggested(item, cat), business, features, unsupported, profile.key_help())
+        try:
+            out, usage = _call(state, c, WishTurnDecision, prompts.WISH_SYSTEM, user)
+            item.fit = wish.from_decision(out, item, [_prompt(state), item.evidence or item.text], cat)
+        except InvalidOutputError as error:
+            item.fit = wish.unjudged(item, cat, "no usable output")
+            usage = _spent(error)
+        total = sum_usage(total, usage)
+    return total
 
 
 def select_question(state: GraphState) -> dict:
@@ -406,8 +438,14 @@ def check_brief(state: GraphState) -> dict:
                       and not _implied_by_facts(c, cat, f.id)}      # Day 4: what the request itself shows is not "added"
             review_notes += [f'We added "{stated[i]}". You may not have asked for it.'
                              for i in out.invented_feature_ids if i in stated]
-            review_notes += [f'We may not have covered: "{m}".' for m in out.missed_requests
-                             if not profile.covered(c, m)]          # Day 2: what the plan already holds is not missing
+            review_notes += [f'We may not have covered: "{m}".' for m in out.missed_requests   # Day 2, D-310
+                             if not profile.covered(c, m, told=limits.wish_talk)]
+            if limits.wish_talk and c.wish_talks and (goal := _goal(out.goal)) and goal != c.goal:
+                # D-310: the goal line is rewritten from what was settled, not left as the first message said it
+                c.goal = goal
+                brief = brief.model_copy(update={"goal": goal})
+                brief.clarified_text = briefs.clarified_text(brief, c)
+                update["brief"] = brief
         except ModelCallError as error:
             update["usage"] = _spent(error)
 
@@ -416,6 +454,12 @@ def check_brief(state: GraphState) -> dict:
     if issues and c.repairs_used >= limits.max_repairs:
         _fail(c, "check_brief", "system", "brief failed code checks: " + "; ".join(issues))
     return update
+
+
+def _goal(text: str | None) -> str | None:
+    """The review's goal sentence when it is plain, short text (D-310); else None and the goal is kept."""
+    clean = " ".join((text or "").split())
+    return clean if clean and len(clean) <= 200 and "<" not in clean else None
 
 
 def repair(state: GraphState) -> dict:

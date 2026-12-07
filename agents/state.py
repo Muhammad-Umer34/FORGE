@@ -131,6 +131,7 @@ class RequestedItem(BaseModel):
     resolved_to: Optional[str] = None          # feature_id, capability_id or "style"/"content"
     alternative_accepted: bool = False         # core unsupported item: the user accepted the alternative
     fit: Optional[WishFit] = None              # the model's checked fit judgement (D-307); None = fits, today's path
+    fit_missing: bool = False                  # D-310: the model gave no fit judgement for this item (judged again)
 
 
 class FeatureMatch(BaseModel):

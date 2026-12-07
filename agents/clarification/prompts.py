@@ -9,11 +9,11 @@ import json
 import re
 
 PROMPT_VERSIONS = {
-    "intake": "v6.15",
+    "intake": "v6.16",
     "answer": "v6.3",
-    "wish": "v1.1",
-    "edit": "v6.2",
-    "review": "v6.2",
+    "wish": "v1.2",
+    "edit": "v6.3",
+    "review": "v6.3",
     "tests": "v6.1",
 }
 
@@ -54,9 +54,11 @@ _DATA_RULE = (
 # The fit and build rule, the same words for every call that judges fit: intake and edit (D-307, D-309).
 _FIT_RULE = """- Judge from this owner's own words and what each feature does. A business type that a feature's description does
   not name is not a reason to leave that feature out.
-- fit_decision, for each item: judge from what this owner told you about the business and what each feature does.
-  fits: it suits this business and is clear enough (the usual case; leave the other fit fields empty).
-  ask_what_you_mean: it is unusual for this business or unclear what it should do; write fit_question, ONE friendly
+- fit_decision is required for EVERY item; think about each one: does this feature, as its description says, suit
+  what this owner told you about the business, and is it clear which feature they mean?
+  fits: yes to both; leave the other fit fields empty.
+  ask_what_you_mean: it is unusual for this business, or unclear what it should do, or two features are equally
+  likely (when you set alternative_feature_id, the meaning is unclear: ask). Write fit_question, ONE friendly
   question in your own words fitted to this owner (at most 40 words), and put the ids it might mean in
   fit_feature_ids. A business type that a feature's description does not name is not a reason to ask.
   map_to_feature: the request already explains the real need and another feature meets it; give those ids.
@@ -75,7 +77,8 @@ Read one website request and extract what the user asked for. Do not invent anyt
 Rules:
 - items: one entry per distinct thing the user asked for, in their own words, with the exact evidence words.
 - candidate_feature_id must be an id from the FEATURE LIST, or null. Do not make up ids.
-- Set alternative_feature_id only when two FEATURE LIST ids are truly equally likely.
+- Set alternative_feature_id only when two FEATURE LIST ids are truly equally likely; that item is then unclear
+  (fit_decision ask_what_you_mean, see the fit rule below).
 - candidate_capability_id must be an id from the UNSUPPORTED LIST, or null. Use it when the item needs that capability,
   whatever words or language the user used: a payment app or service the list does not name is still that capability.
 - is_core is true for the items the site's main purpose depends on. An UNSUPPORTED LIST item is core only when
@@ -99,7 +102,7 @@ Rules:
 - personality, hue_family and brand_colour describe the look ONLY when the user said something about it;
   otherwise leave them null. Colour words map to the nearest hue_family (gold -> amber, maroon -> red, beige -> brown).
 - goal, business_type and audience are short, in your own words. Never copy long parts of the request.
-  The goal never mentions anything from the UNSUPPORTED LIST.
+  The goal never mentions anything from the UNSUPPORTED LIST, nor an item you ask about (ask_what_you_mean).
 - message_kind: decide first whether the user wants a website. A greeting together with a website request is
   website_request. Questions about FORGE itself are about_forge. Maths, science, general knowledge, writing
   tasks and other unrelated questions are off_topic: do not answer them. When message_kind is not
@@ -200,8 +203,9 @@ Rules:
   owner agreed, not the raw wish word, and only what it does; cannot_promise: what it will not do, for example no
   online payment).
   not_possible: it needs something from the UNSUPPORTED LIST (capability_id). When too little is known, ask instead.
-- visitor_details: details the owner says visitors must give (for example "home address"). service_areas: only places
-  the owner says they deliver to or travel to. facts: facts the latest reply states, with a key from the FACT KEYS
+- visitor_details: details the owner says visitors must give (for example "home address"). When the settled need
+  means the owner goes to the customer or delivers to them, visitors must say where: put that in visitor_details
+  unless the owner says otherwise. service_areas: only places the owner says they deliver to or travel to. facts: facts the latest reply states, with a key from the FACT KEYS
   list and the exact words. Otherwise leave them empty."""
 
 
@@ -227,7 +231,9 @@ def wish_user(request_text: str, owner_words: str, turns: list[tuple[str, str]],
         f"THE WISH WE ARE TALKING ABOUT:\n<user_text>\n{owner_words}\n</user_text>\n"
         f"Features suggested so far: {', '.join(suggested) or 'none'}\n"
         f"Follow-up questions used: {follow_ups_used} of {max_follow_ups}\n\n"
-        "THE TALK SO FAR (numbered, oldest first):\n" + "\n".join(talk)
+        + ("THE TALK SO FAR (numbered, oldest first):\n" + "\n".join(talk) if talk else
+           "THE TALK SO FAR: nothing yet. This is your first look at the wish, from the first request alone: decide "
+           "fits, map_to_feature or ask_what_you_mean.")
     )
 
 
@@ -275,7 +281,11 @@ List feature ids in the brief that the user neither asked for nor chose (invente
 excluding features marked source=user_confirmed, user_delegated, baseline_default or proposed_accepted:
 the user chose those, left them to FORGE, or saw and kept them.
 List things the user asked for that the brief does not cover (missed_requests), in the user's words.
-Unsupported items listed under NOT INCLUDED count as covered. Return empty lists when everything matches.
+Unsupported items listed under NOT INCLUDED and wishes listed under LEFT OUT count as covered: the user was already
+told about them. Words that only say what the business is or where it is are not requests. An answer the user gave
+that the brief already reflects is not missed. Return empty lists when everything matches.
+goal: the site's goal in one short sentence, in your own words, from the brief as it is now (what it includes and who
+it is for). Never mention anything under LEFT OUT or NOT INCLUDED.
 {_DATA_RULE}"""
 
 

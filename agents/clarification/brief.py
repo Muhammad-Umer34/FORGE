@@ -409,6 +409,7 @@ def brief_view_for_model(brief: ClarifiedBrief) -> dict:
         "features": [{"id": f.id, "name": f.name, "priority": f.priority, "source": f.source, "tier": f.tier}
                      for f in brief.features],
         "NOT INCLUDED": [u.asked for u in brief.unsupported],
+        "LEFT OUT": [h.asked for h in brief.heard if h.status == "Left out"],     # D-310: the owner was told
         "ALREADY COVERED": [x.asked for x in brief.covered],
         # what the site's data will enforce, so the review does not report it as missed (Round 4, H10)
         "owner answers": brief.data_choices, "delivery areas": brief.service_areas,

@@ -98,7 +98,7 @@ def test_gaps_left_after_the_questions_get_stated_defaults():              # D-2
     c = state(questions_used=LIMITS.max_questions, business_type="bakery",
               requested_items=[RequestedItem(item_id="i1", text="our team", candidate_feature_id="team",
                                              alternative_feature_id="faq")])      # two different sections (menu and product grid are one kind, Day 4)
-    grounding.ground_items(c, CAT)
+    grounding.ground_items(c, CAT, Limits(wish_talk=False))      # the old kind C default; with the talk on: D-310
     assert {g.key for g in slots.open_gaps(c, CAT, LIMITS)} >= {"purpose", "visitor_actions", "item:i1"}
     assert slots.apply_defaults(c, CAT, LIMITS) == []
     assert slots.open_gaps(c, CAT, LIMITS) == []
