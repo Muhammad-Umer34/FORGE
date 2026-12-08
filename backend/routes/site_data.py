@@ -19,9 +19,10 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.config import settings
+from agents.database_generator.routes import allows
 from backend.db.session import get_session
 from backend.db.tables import SiteAsset, SiteStorage
-from backend.services.site_data import SiteDataError, Storage, availability, list_public, submit
+from backend.services.site_data import SiteDataError, Storage, availability, list_public, lookup, submit
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/site-data", tags=["Site data"])
@@ -70,6 +71,12 @@ def _limited(storage: Storage, kind: str, limit: int) -> JSONResponse | None:
     return None
 
 
+def _not_listed(storage: Storage, kind: str, table: str | None, message: str) -> JSONResponse | None:
+    """Deny by default: a call that is not in this site's own route list is refused, with the same plain message the
+    site always got for a call it cannot make (a site stored before the list existed is judged by its tables)."""
+    return None if allows(storage.contract, kind, table) else _answer(404, ok=False, message=message)
+
+
 _NO_KEY = SiteDataError(401, "This site is not connected to FORGE.")
 
 
@@ -83,6 +90,8 @@ async def upload_visitor_file(file: UploadFile = File(...), x_forge_site_key: st
     storage = await _storage(session, x_forge_site_key)
     if not storage:
         return _refused(_NO_KEY)
+    if refused := _not_listed(storage, "upload", None, "This site does not take photos."):
+        return refused
     if busy := _limited(storage, "upload", settings.LIMIT_SITE_UPLOADS_PER_10MIN):
         return busy
     data = await file.read(settings.MAX_IMAGE_UPLOAD_BYTES + 1)
@@ -105,6 +114,8 @@ async def post_row(table: str, request: Request, x_forge_site_key: str | None = 
     storage = await _storage(session, x_forge_site_key)
     if not storage:
         return _refused(_NO_KEY)
+    if refused := _not_listed(storage, "submit", table, "This site does not take that form."):
+        return refused
     if busy := _limited(storage, "write", settings.LIMIT_SITE_WRITES_PER_10MIN):
         return busy
     if (t := storage.table(table)) and t.get("public_status") and (
@@ -123,6 +134,28 @@ async def post_row(table: str, request: Request, x_forge_site_key: str | None = 
     return _answer(201, ok=True, **saved)
 
 
+@router.post("/{table}/lookup")
+async def check_status(table: str, request: Request, x_forge_site_key: str | None = Header(default=None),
+                       session: AsyncSession = Depends(get_session)):
+    """A visitor checks their own order or booking (D-324): the code they were given and their phone number."""
+    storage = await _storage(session, x_forge_site_key)
+    if not storage:
+        return _refused(_NO_KEY)
+    if refused := _not_listed(storage, "lookup", table, "This site has no way to check that."):
+        return refused
+    if busy := _limited(storage, "lookup", settings.LIMIT_SITE_LOOKUPS_PER_10MIN):
+        return busy
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _refused(SiteDataError(422, "Please type the code you were given and the phone number you used."))
+    try:
+        found = await asyncio.to_thread(lookup, storage, table, payload)
+    except SiteDataError as error:
+        return _refused(error)
+    return _answer(200, ok=True, **found)
+
+
 @router.get("/{table}/availability")
 async def get_free_times(table: str, request: Request, x_forge_site_key: str | None = Header(default=None),
                          session: AsyncSession = Depends(get_session)):
@@ -131,6 +164,8 @@ async def get_free_times(table: str, request: Request, x_forge_site_key: str | N
     storage = await _storage(session, x_forge_site_key)
     if not storage:
         return _refused(_NO_KEY)
+    if refused := _not_listed(storage, "times", table, "This form has no times to choose from."):
+        return refused
     if busy := _limited(storage, "read", settings.LIMIT_SITE_READS_PER_10MIN):
         return busy
     picks = {k: v for k, v in request.query_params.items() if k != "date"}
@@ -149,6 +184,8 @@ async def get_photo(photo_id: uuid.UUID, x_forge_site_key: str | None = Header(d
     storage = await _storage(session, x_forge_site_key)
     if not storage:
         return _refused(_NO_KEY)
+    if refused := _not_listed(storage, "photo", None, "Photo not found."):
+        return refused
     if busy := _limited(storage, "read", settings.LIMIT_SITE_READS_PER_10MIN):
         return busy
     asset = await session.get(SiteAsset, photo_id)
@@ -169,6 +206,8 @@ async def get_rows(table: str, x_forge_site_key: str | None = Header(default=Non
     storage = await _storage(session, x_forge_site_key)
     if not storage:
         return _refused(_NO_KEY)
+    if refused := _not_listed(storage, "list", table, "This site has no such list."):
+        return refused
     if busy := _limited(storage, "read", settings.LIMIT_SITE_READS_PER_10MIN):
         return busy
     try:

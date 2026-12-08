@@ -317,3 +317,32 @@ def test_reviews_through_the_routes_hidden_until_shown_then_a_flood_gets_a_plain
     assert any(r["comment"] == "Great" and "email" not in r for r in rows)
     assert second.status_code == 201 and third.status_code == 429
     assert "Too many requests" in third.json()["message"]
+
+
+def test_a_visitor_can_track_their_booking_with_the_code_and_the_phone_only(site):
+    s = site["storage"]
+    saved = site_data.submit(s, "appointments", _booking(s, start_at=_slot(8, 10), phone="0300 7654321"))
+    assert saved["code"] == saved["id"].replace("-", "")[:8].upper()
+    found = site_data.lookup(s, "appointments", {"code": saved["code"].lower(), "phone": "+92 300 7654321"})
+    assert found["status"] == "New" and found["code"] == saved["code"] and "New" in found["steps"]
+    assert set(found) == {"code", "status", "placed_at", "steps"}      # no name, phone, notes or address ever comes back
+    for wrong in ({"code": saved["code"], "phone": "0311 0000000"},          # right code, someone else's phone
+                  {"code": "ffffffff", "phone": "0300 7654321"},             # right phone, a code that is not theirs
+                  {"code": saved["code"][:4], "phone": "0300 7654321"}):      # too short to be a code
+        with pytest.raises(SiteDataError) as refused:
+            site_data.lookup(s, "appointments", wrong)
+        assert refused.value.status in (404, 422)
+    with pytest.raises(SiteDataError, match="no way to check"):                # a public list has no owner to check for
+        site_data.lookup(s, "stylists", {"code": saved["code"], "phone": "0300 7654321"})
+
+
+def test_a_tracked_status_follows_the_owners_change(site):
+    s = site["storage"]
+    items = _ids(s, "catalogue_items")
+    saved = site_data.submit(s, "orders", {"customer_name": "Sana", "phone": "0333 1112223", "fulfilment": "Pickup",
+                                           "needed_at": _slot(7, 12), "items": [{"item_id": items[0], "quantity": 1}]})
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        conn.execute(f'UPDATE "{s.schema}"."orders" SET status = %s WHERE id = %s', ("Confirmed", saved["id"]))
+    assert site_data.lookup(s, "orders", {"code": saved["code"], "phone": "03331112223"})["status"] == "Confirmed"
+    with pytest.raises(SiteDataError, match="no way to check"):                # an order's items are part of the order
+        site_data.lookup(s, "order_items", {"code": saved["code"], "phone": "03331112223"})

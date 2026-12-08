@@ -19,6 +19,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agents.database_generator.compile import FORMAT_CHECKS, ident
+from agents.database_generator.routes import can_lookup, phone_column
 from agents.planning.data_patterns import HIDES_ROW_NAMES
 
 MAX_TEXT = 10_000
@@ -292,7 +293,7 @@ def submit(storage: Storage, table_name: str, payload: Any, conn=None) -> dict:
         raise friendly(error, table, storage.contract) from error
     status = row.get("status")
     message = "You're on the waitlist; we'll let you know." if status == "Waitlist" else None
-    return {"id": str(row["id"]), "status": status, "message": message}
+    return {"id": str(row["id"]), "code": order_code(row["id"]), "status": status, "message": message}
 
 
 def _insert(conn, storage: Storage, table: dict, values: dict, returning: list[str]) -> dict:
@@ -334,6 +335,39 @@ def hiding_columns(table: dict) -> list[str]:
     if any("hides_row" in c for c in table["columns"]):
         return [c["name"] for c in booleans if c["hides_row"]]
     return [c["name"] for c in booleans if c["name"] in HIDES_ROW_NAMES]
+
+
+def order_code(row_id) -> str:
+    """The short code a visitor keeps to track their order or booking: the first 8 characters of its id."""
+    return str(row_id).replace("-", "")[:8].upper()
+
+
+_NOT_FOUND = "We could not find that. Please check the code and the phone number."
+
+
+def lookup(storage: Storage, table_name: str, payload: Any, conn=None) -> dict:
+    """A visitor checks the status of their own order or booking (D-324): the code they were given plus the phone number
+    they gave. Nothing else about the row is returned, and every miss gets the same answer, so it cannot be used to
+    find out who ordered."""
+    table = storage.table(table_name)
+    if not table or table["role"] != "submission" or _is_child(storage, table) or not can_lookup(table):
+        raise SiteDataError(404, "This site has no way to check that.")
+    code = re.sub(r"[^0-9a-f]", "", str(payload.get("code", "")).lower()) if isinstance(payload, dict) else ""
+    digits = re.sub(r"\D", "", str(payload.get("phone", ""))) if isinstance(payload, dict) else ""
+    if not (6 <= len(code) <= 12 and len(digits) >= 7):
+        raise SiteDataError(422, "Please type the code you were given and the phone number you used.")
+    phone = phone_column(table)
+    status = next(c for c in table["columns"] if c["name"] == "status")
+    with _site_tx(storage, conn) as conn:
+        rows = conn.execute(
+            f"SELECT id, status, created_at FROM {ident(storage.schema)}.{ident(table['name'])} "
+            f"WHERE replace(id::text, '-', '') LIKE %s AND right(regexp_replace({ident(phone)}, '\\D', '', 'g'), 9) = %s "
+            f"LIMIT 2", (code + "%", digits[-9:])).fetchall()
+    if len(rows) != 1:
+        raise SiteDataError(404, _NOT_FOUND)
+    row_id, current, placed = rows[0]
+    steps = [o for o in (status.get("options") or []) if o != "Cancelled"]
+    return {"code": order_code(row_id), "status": current, "placed_at": _json(placed), "steps": steps}
 
 
 def list_public(storage: Storage, table_name: str, conn=None) -> list[dict]:

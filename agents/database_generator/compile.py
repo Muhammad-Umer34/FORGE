@@ -11,6 +11,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from agents.database_generator.routes import build_routes
 from agents.planning.data_patterns import NAME, RESERVED
 from agents.state import DataEntity, DataField, DataRule
 
@@ -396,7 +397,7 @@ def _contract(entities: list[DataEntity], schema: str, made: list[dict], tz: str
     def worked_out(e: DataEntity) -> set[str]:          # filled by code or a trigger, never sent by a visitor
         return {"status"} | {r.params.get("end") for r in e.rules if r.kind == "end_from_duration" and r.enabled}
 
-    return {"schema": schema, "time_zone": tz, "tables": [{
+    tables = [{
         "name": e.name, "label": e.label, "role": e.role, "pattern": e.pattern,
         "public_status": e.public_status, "public_columns": e.public_columns,
         "columns": [{"name": f.name, "label": f.label, "type": f.type, "required": f.required, "personal": f.personal,
@@ -404,7 +405,8 @@ def _contract(entities: list[DataEntity], schema: str, made: list[dict], tz: str
                      "min": f.min, "max": f.max, "max_length": f.max_length,
                      "visitor": f.name not in worked_out(e)} for f in e.fields],
         "rules": [{**by_rule[r.rule_id], "params": r.params} for r in e.rules if r.rule_id in by_rule]}
-        for e in entities]}
+        for e in entities]
+    return {"schema": schema, "time_zone": tz, "tables": tables, "routes": build_routes(tables)}
 
 
 def er_diagram(entities: list[DataEntity]) -> str:

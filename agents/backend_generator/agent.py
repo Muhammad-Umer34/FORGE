@@ -4,6 +4,7 @@ The Backend Agent (D-247, D-248): code only, no model call. From the plan's data
 - lib/forms.json: one form spec per form section (fields, links to lists, consent, order items, free times), read by
   the template's DataForm;
 - lib/schemas.ts: a zod schema per form, the site's first check before anything reaches FORGE;
+- lib/routes.json: the calls the site may make (its route list); anything not listed is refused;
 - api/contract.json: the routes the site uses, for the Integration Agent and the report;
 and runs the backend gate: through FORGE's real data service, a valid submission is saved, one missing a required
 field and one with an unknown field are refused, and public lists hold no personal data (all rolled back).
@@ -171,6 +172,15 @@ def contract_json(plan: BuildPlan, specs: dict[str, dict]) -> str:
                        "forms": {sid: s["table"] for sid, s in specs.items()}}, indent=2)
 
 
+def routes_json(plan: BuildPlan) -> str:
+    """lib/routes.json: the calls this site may make (the same list FORGE keeps in the site's contract), so the site
+    can refuse an unlisted call before it reaches FORGE. Made from the plan's record types by the SQL compiler's own
+    rules, so the two lists cannot differ."""
+    from agents.database_generator.compile import compile_schema
+    routes = compile_schema(plan.data_entities, "check_routes").schema_json["routes"] if plan.data_entities else []
+    return json.dumps({"routes": routes}, indent=2) + "\n"
+
+
 # ---------------------------------------------------------------- the build step
 def run(plan: BuildPlan, request_id: str, project_id: str, config: RunConfig, progress: Callable[[dict], None],
         storage=None) -> AgentArtifacts:
@@ -181,11 +191,14 @@ def run(plan: BuildPlan, request_id: str, project_id: str, config: RunConfig, pr
     specs = form_specs(plan)
     if not specs:
         say("Backend: no forms send anything; nothing to connect")
-        return AgentArtifacts(agent="backend", status="done")
+        if not plan.data_entities:
+            return AgentArtifacts(agent="backend", status="done")
+        refs = active_store().put(request_id, {"lib/routes.json": routes_json(plan)}, "code", kind="backend")
+        return AgentArtifacts(agent="backend", status="done", files=refs)
     say(f"Backend: {len(specs)} form{'s' if len(specs) != 1 else ''} on {len(plan.api_routes)} route"
         f"{'s' if len(plan.api_routes) != 1 else ''}")
     files = {"lib/forms.json": json.dumps(specs, indent=2, ensure_ascii=False), "lib/schemas.ts": schemas_ts(specs),
-             "api/contract.json": contract_json(plan, specs)}
+             "api/contract.json": contract_json(plan, specs), "lib/routes.json": routes_json(plan)}
     if storage is not None:
         from agents.backend_generator.gate import run_gate
         passed, total, failures = run_gate(storage, plan, specs)
