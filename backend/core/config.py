@@ -18,6 +18,8 @@ class Settings:
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "").strip().lower()
     STUDIO_API_KEY: str = os.getenv("STUDIO_API_KEY", "")   # not GEMINI_API_KEY: see agents/gateway.py
     VERTEX_API_KEY: str = os.getenv("VERTEX_API_KEY", "")
+    VERTEX_PROJECT: str = os.getenv("VERTEX_PROJECT", "")     # Vertex AI with your Google login (ADC) instead of a key
+    VERTEX_LOCATION: str = os.getenv("VERTEX_LOCATION", "global")
     CLAUDE_API_KEY: str = os.getenv("CLAUDE_API_KEY", "")   # LLM_PROVIDER=claude (D-258)
     # LLM_PROVIDER=openrouter (D-272); either spelling of the name works
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPEN_ROUTER_API_KEY", "")
@@ -113,6 +115,6 @@ if settings.LLM_PROVIDER == "claude" and not settings.CLAUDE_API_KEY:
     raise ValueError("LLM_PROVIDER=claude needs CLAUDE_API_KEY in FORGE-1/.env.")
 if settings.LLM_PROVIDER == "openrouter" and not settings.OPENROUTER_API_KEY:
     raise ValueError("LLM_PROVIDER=openrouter needs OPENROUTER_API_KEY in FORGE-1/.env.")
-if not (settings.VERTEX_API_KEY or settings.STUDIO_API_KEY or settings.CLAUDE_API_KEY or settings.OPENROUTER_API_KEY):
-    raise ValueError("No model key: set OPENROUTER_API_KEY (OpenRouter), VERTEX_API_KEY (Vertex AI), STUDIO_API_KEY "
+if not (settings.VERTEX_API_KEY or settings.VERTEX_PROJECT or settings.STUDIO_API_KEY or settings.CLAUDE_API_KEY or settings.OPENROUTER_API_KEY):
+    raise ValueError("No model key: set OPENROUTER_API_KEY (OpenRouter), VERTEX_API_KEY or VERTEX_PROJECT (Vertex AI), STUDIO_API_KEY "
                      "(AI Studio) or CLAUDE_API_KEY (Claude) in FORGE-1/.env.")

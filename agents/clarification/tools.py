@@ -156,6 +156,8 @@ class NoteNotIncluded(BaseModel):
     owner_words: str
     offer_taken: bool = Field(default=False, description="True when the owner accepted the closest alternative.")
     is_core: bool = Field(default=False, description="True when this was the main purpose of the site.")
+    reason: str = Field(default="", description="Why FORGE cannot do it, one plain sentence, the same as you told the owner. Always give it: the summary shows this, not the list entry's wording.")
+    alternative: str = Field(default="", description="The closest thing FORGE can do, one plain sentence, as you told the owner. Empty if none.")
 
 
 class NoteAssumption(BaseModel):
@@ -459,8 +461,11 @@ class Toolbox:
         cap = self._cannot(a.owner_words)
         if cap and a.feature_id not in cap.alternative_feature_ids:
             return self._no(self._cannot_text(cap) + " If the owner's words hold two wishes, pass only the words for this one.")
-        if a.feature_id in self._on_site() and a.feature_id not in self.c.removed_feature_ids:
+        site = dict(grounding.site_feature_ids(self.c, self.cat))
+        if site.get(a.feature_id, "baseline_default") != "baseline_default":      # on the site because someone asked for it
             return ToolResult(f"{f.name} is already on the site.")
+        # a baseline default is only there by default: when the owner asks for it, it becomes their choice (and answers
+        # "what do visitors do"), otherwise the summary is refused for ever though the feature shows on the site
         item = RequestedItem(item_id=f"i{len(self.c.requested_items) + 1}", text=_line(a.reason, 120) or f.name,
                              kind="feature", evidence=_line(a.owner_words, 200), candidate_feature_id=f.feature_id,
                              resolution="feature", resolved_to=f.feature_id)
@@ -644,7 +649,7 @@ class Toolbox:
                              kind="feature" if cap and cap.group == "feature" else "integration",
                              evidence=_line(a.owner_words, 200), candidate_capability_id=cap.capability_id if cap else None,
                              is_core=a.is_core, resolution="unsupported", resolved_to=cap.capability_id if cap else None,
-                             alternative_accepted=a.offer_taken)
+                             alternative_accepted=a.offer_taken, own_reason=_line(a.reason, 200), own_alternative=_line(a.alternative, 200))
         c.requested_items.append(item)
         if a.offer_taken and cap and cap.alternative_feature_ids:
             grounding.add_match(c, self.cat, cap.alternative_feature_ids[0], "user_confirmed", item)

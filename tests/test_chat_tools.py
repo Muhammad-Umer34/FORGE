@@ -265,6 +265,40 @@ def test_note_not_included_saves_one_unsupported_item_and_adds_the_offer_when_ta
                                                   owner_words="online card payments").content
 
 
+def test_the_summary_shows_the_reason_and_offer_the_agent_gave_not_the_nearest_entrys_wording():
+    from agents.clarification import brief as briefs
+    b = box("Customers should upload a photo of their prescription in a form")
+    out = call(b, "note_not_included", capability_id="online-payments", asked="Prescription photo upload",
+               owner_words="upload a photo of their prescription", reason="The site cannot take file uploads in a form.",
+               alternative="Customers send the photo to you on WhatsApp.")
+    assert not refused(out)
+    unsupported = briefs.draft_brief(b.c, CAT).unsupported[0]
+    assert unsupported.reason == "The site cannot take file uploads in a form."
+    assert unsupported.alternative_text == "Customers send the photo to you on WhatsApp."
+    brief = briefs.draft_brief(b.c, CAT)
+    line = next(h for h in briefs.heard_lines(b.c, CAT, brief) if h.asked == "Prescription photo upload")
+    assert line.status == "Not possible" and line.detail == "Customers send the photo to you on WhatsApp."
+    # without its own words the entry's wording is still used
+    b2 = box("I want online card payments for the cake orders")
+    call(b2, "note_not_included", capability_id="online-payments", asked="card payments", owner_words="online card payments")
+    assert briefs.draft_brief(b2.c, CAT).unsupported[0].reason == CAT.capabilities["online-payments"].reason
+
+
+def test_a_feature_that_is_on_the_site_only_by_default_is_saved_when_the_owner_asks_for_it():
+    b = box("We are a small charity. We want to show our team and our projects and people can message us.")
+    call(b, "set_business", business_type="charity", goal="Show our work", owner_words="small charity")
+    for fid, words in (("team", "show our team"), ("portfolio", "our projects")):
+        call(b, "add_feature", feature_id=fid, owner_words=words, reason=fid)
+    by_default = {f for f, src in tools.grounding.site_feature_ids(b.c, CAT) if src == "baseline_default"}
+    pick = next((f for f in ("contact-form", "whatsapp-chat") if f in by_default), None)
+    if pick is None:                                       # the catalogue's defaults changed: nothing to prove here
+        pytest.skip("no visitor-action feature is a baseline default for this draft")
+    out = call(b, "add_feature", feature_id=pick, owner_words="people can message us", reason="visitors message")
+    assert out.content.startswith("Saved") and any(m.feature_id == pick for m in b.c.matches)
+    assert tools.slots.get_slot(b.c, "visitor_actions").status == "answered"
+    assert "already on the site" in call(b, "add_feature", feature_id=pick, owner_words="people can message us", reason="again").content
+
+
 def test_note_assumption_is_capped():
     b = box()
     for n in range(tools.MAX_ASSUMPTIONS):

@@ -67,7 +67,9 @@ MAX_OUTPUT_TOKENS = 32_768
 PRICES = {
     "gemini-2.5-pro": (1.25, 10.00),
     "gemini-3.8-flash": (0.75, 3.75),          # introductory price until 2026-12-31
-    "gemini-3.1-flash-lite": (0.75, 3.75),     # not listed: priced as Flash so the estimate is never low
+    "gemini-3.1-flash-lite": (0.25, 1.50),     # Vertex price list, global location, read 2026-12-08 (gemini-provider plan)
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-4-hydrogen": (1.50, 7.50),
     # Claude, Anthropic API list prices (platform.claude.com pricing, checked 2026-11-27), D-258. Haiku 5.5 is
     # priced for prompts under 100K tokens; FORGE's are far below.
     "claude-opus-5-5": (4.00, 20.00),
@@ -284,12 +286,18 @@ def effort_for(task: str) -> str:
 
 def provider() -> str:
     """'openrouter', 'vertex', 'studio' or 'claude' (D-258, D-272). LLM_PROVIDER decides; if it is not set, Vertex AI is used whenever
-    VERTEX_API_KEY exists. Primary and fallback model always use the same provider, so all spending
+    VERTEX_API_KEY or VERTEX_PROJECT exists. Primary and fallback model always use the same provider, so all spending
     lands on one bill (D-184)."""
     chosen = os.getenv("LLM_PROVIDER", "").strip().lower()
     if chosen in ("openrouter", "vertex", "studio", "claude"):
         return chosen
-    return "vertex" if os.getenv("VERTEX_API_KEY") else "studio"
+    return "vertex" if os.getenv("VERTEX_API_KEY") or os.getenv("VERTEX_PROJECT") else "studio"
+
+
+def vertex_adc_project() -> str:
+    """The Google Cloud project when Vertex AI is used with Application Default Credentials (`gcloud auth
+    application-default login`): VERTEX_PROJECT is set and there is no VERTEX_API_KEY. "" otherwise."""
+    return "" if os.getenv("VERTEX_API_KEY") else os.getenv("VERTEX_PROJECT", "").strip()
 
 
 # The Google SDK reads these two by itself and, in Vertex mode, prefers them over the key we pass,
@@ -314,8 +322,9 @@ def _check_vertex_environment() -> None:
     found = [name for name in _SDK_KEY_VARIABLES if os.getenv(name)]
     if found:
         raise ModelCallError(
-            f"{' and '.join(found)} is set, so the Google SDK would use it instead of VERTEX_API_KEY. "
-            "Rename it to STUDIO_API_KEY in FORGE-1/.env."
+            f"{' and '.join(found)} is set, so the Google SDK would use it instead of "
+            f"{'your Google login (ADC)' if vertex_adc_project() else 'VERTEX_API_KEY'}. "
+            "Rename it to STUDIO_API_KEY in FORGE-1/.env (or remove it)."
         )
 
 
@@ -372,6 +381,19 @@ def _google_client(model: str):
     # Imported here so modules that never call a model (and unit tests) do not need the provider package.
     from langchain_google_genai import ChatGoogleGenerativeAI
 
+    if provider() == "vertex" and vertex_adc_project():
+        # Vertex AI with Application Default Credentials: project and location instead of a key (no key is read).
+        # "global" is priced like AI Studio; a regional location costs 10% more.
+        return ChatGoogleGenerativeAI(
+            model=model,
+            project=vertex_adc_project(),
+            location=os.getenv("VERTEX_LOCATION", "global").strip() or "global",
+            vertexai=True,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+            temperature=0,
+            max_retries=0,
+            timeout=60,
+        )
     return ChatGoogleGenerativeAI(
         model=model,
         google_api_key=api_key(),

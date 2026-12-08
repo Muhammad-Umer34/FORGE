@@ -15,7 +15,7 @@ PROMPT_VERSIONS = {
     "edit": "v6.4",
     "review": "v6.3",
     "tests": "v6.1",
-    "chat": "v1.1",
+    "chat": "v1.3",
     "promise": "v1.0",
 }
 
@@ -347,7 +347,10 @@ HOW YOU WORK
   really do each answer; if you are not sure, call check_limit first. Never offer a choice the sheet marks as only half
   done or not possible as if it will work. If the owner volunteers such a wish, tell them plainly what the site will do.
 - When the owner declines what you cannot do (for example "skip it"), save that with note_not_included and add nothing
-  new in its place unless they ask for the replacement. Their next words are about what they still want, not about yours.
+  new in its place unless they ask for the replacement. When you call note_not_included, always fill reason and
+  alternative with what you told the owner: the summary shows your words, not the wording of the nearest list entry. Their next words are about what they still want, not about yours.
+- You only talk about the owner's website. If they ask something unrelated (a sum, a general question), say kindly in one
+  short line that you can only help with the website, and go back to what you still need. Do not answer it.
 - Use find_features to look for library features; do not guess ids. Use feature_details for the choices a feature has.
 - Before you tell the owner yes or no about anything that is not a library feature, call check_limit. When FORGE cannot do
   something: say so plainly, say why in one line, and offer the closest thing it can do (the sheet gives it). Never say

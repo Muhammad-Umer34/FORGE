@@ -81,8 +81,8 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
             asked=item.text,
             capability_id=cap.capability_id if cap else None,
             group=cap.group if cap else "unknown",
-            reason=cap.reason if cap else "This outside service is not something FORGE can connect to.",
-            alternative_text=cap.alternative_text if cap else "",
+            reason=item.own_reason or (cap.reason if cap else "This outside service is not something FORGE can connect to."),
+            alternative_text=item.own_alternative or (cap.alternative_text if cap else ""),
             alternative_feature_ids=list(cap.alternative_feature_ids) if cap else [],
             acknowledged_by_user=item.alternative_accepted,
         ))
@@ -161,7 +161,8 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             lines.append(HeardLine(asked=item.text, status="Included", detail=covered[item.text].how))
         elif item.resolution == "unsupported":
             cap = cat.capabilities.get(item.resolved_to or "")
-            note = (cap.alternative_text or cap.reason) if cap else "This is not something FORGE can connect to."
+            note = (item.own_alternative or item.own_reason or (cap.alternative_text or cap.reason if cap else "")
+                    or "This is not something FORGE can connect to.")
             lines.append(HeardLine(asked=item.text, status="Not possible", detail=note))
         elif item.resolution == "feature" and item.resolved_to in cat.features:
             chosen = item.alternative_accepted or (match is not None and match.source in ("user_confirmed", "user_delegated"))

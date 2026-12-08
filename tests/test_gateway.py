@@ -6,7 +6,7 @@ from agents import gateway
 
 @pytest.fixture
 def env(monkeypatch):
-    for name in ("LLM_PROVIDER", "VERTEX_API_KEY", "STUDIO_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "CLAUDE_API_KEY",
+    for name in ("LLM_PROVIDER", "VERTEX_API_KEY", "VERTEX_PROJECT", "VERTEX_LOCATION", "STUDIO_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "CLAUDE_API_KEY",
                  "CLAUDE_PLANNING_MODEL", "CLAUDE_PLANNING_EFFORT", "CLAUDE_FALLBACK_MODEL", "OPENROUTER_API_KEY",
                  "OPEN_ROUTER_API_KEY", "OPENROUTER_PLANNING_MODEL", "OPENROUTER_CLARIFICATION_FALLBACK",
                  "OPENROUTER_FRONTEND_CUSTOM_EFFORT"):
@@ -64,6 +64,79 @@ def test_vertex_client_uses_the_vertex_key(env):
     client = gateway._llm("gemini-3.1-flash-lite")
     assert client.client._api_client.vertexai is True
     assert client.client._api_client.api_key == "vertex-key"  # what the SDK really sends
+
+
+# ---------------------------------------------------------------- Vertex AI with Google login (ADC)
+def test_vertex_with_adc_is_used_when_a_project_is_set_and_there_is_no_key(env):
+    env.setenv("VERTEX_PROJECT", "my-project")
+    assert gateway.provider() == "vertex" and gateway.vertex_adc_project() == "my-project"
+    env.setenv("VERTEX_API_KEY", "vertex-key")            # a key wins: the old express mode
+    assert gateway.vertex_adc_project() == ""
+
+
+def test_adc_client_gets_project_and_location_and_no_key(env, monkeypatch):
+    import langchain_google_genai
+    seen = {}
+    monkeypatch.setattr(langchain_google_genai, "ChatGoogleGenerativeAI", lambda **kw: seen.update(kw) or object())
+    env.setenv("VERTEX_PROJECT", "my-project")
+    gateway._llm("gemini-4-hydrogen")
+    assert seen["project"] == "my-project" and seen["location"] == "global" and seen["vertexai"] is True
+    assert "google_api_key" not in seen and seen["model"] == "gemini-4-hydrogen"
+    env.setenv("VERTEX_LOCATION", "us-central1")
+    gateway._llm("gemini-4-hydrogen")
+    assert seen["location"] == "us-central1"
+
+
+def test_adc_refuses_a_key_the_sdk_would_pick_up_instead(env):
+    env.setenv("VERTEX_PROJECT", "my-project")
+    env.setenv("GEMINI_API_KEY", "old-studio-key")
+    with pytest.raises(gateway.ModelCallError, match="Google login"):
+        gateway._llm("gemini-4-hydrogen")
+
+
+def test_the_chat_agent_step_runs_on_vertex_with_adc(env, monkeypatch):
+    """Function calling goes through LangChain's bind_tools for every Gemini provider: the tool calls come back as ToolCalls."""
+    from langchain_core.messages import AIMessage
+    from pydantic import BaseModel
+
+    class Say(BaseModel):
+        message: str
+
+    class Fake:
+        def bind_tools(self, tools):
+            assert tools[0]["function"]["name"] == "say"
+            return self
+
+        def invoke(self, messages):
+            return AIMessage(content="", tool_calls=[{"id": "c1", "name": "say", "args": {"message": "hi"}, "type": "tool_call"}],
+                             usage_metadata={"input_tokens": 10, "output_tokens": 5, "total_tokens": 15})
+
+    monkeypatch.setattr(gateway, "_llm", lambda model, task="planning": Fake())
+    env.setenv("VERTEX_PROJECT", "my-project")
+    turn = gateway.run_agent_turn("clarification_chat", "sys", [gateway.AgentMessage(role="user", content="hello")],
+                                  [gateway.ToolSpec("say", "Say something.", Say)],
+                                  lambda name, args: gateway.ToolResult("sent", ends_turn=True), max_steps=2)
+    assert turn.stopped_by == "tool" and turn.ender == "say" and turn.usage.calls == 1
+
+
+def test_all_chat_tools_convert_to_gemini_function_declarations():
+    """Gemini is strict about JSON schemas (no $defs, no free anyOf): the chat's 22 tools must convert without a call."""
+    from langchain_google_genai import _function_utils as fu
+    from agents.catalogue import load_catalogue
+    from agents.clarification.slots import init_slots
+    from agents.clarification.tools import Toolbox
+    from agents.state import ClarificationState, Limits
+    box = Toolbox(ClarificationState(slots=init_slots()), load_catalogue(), Limits(), "x")
+    tools = [{"type": "function", "function": {"name": t.name, "description": t.description, "parameters": gateway._tool_schema(t)}}
+             for t in box.specs()]
+    declared = fu.convert_to_genai_function_declarations(tools)[0].function_declarations
+    assert [d.name for d in declared] == [t["function"]["name"] for t in tools] and len(declared) == 22
+
+
+def test_the_new_gemini_models_have_their_own_prices():
+    assert gateway.cost_of("gemini-4-hydrogen", 1_000_000, 100_000) == pytest.approx(1.50 + 0.75)
+    assert gateway.cost_of("gemini-3.5-flash-lite", 1_000_000, 100_000) == pytest.approx(0.30 + 0.25)
+    assert gateway.cost_of("gemini-3.1-flash-lite", 1_000_000, 0) == pytest.approx(0.25)
 
 
 # ---------------------------------------------------------------- cost and budget (D-216)
