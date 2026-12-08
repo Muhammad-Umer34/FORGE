@@ -14,13 +14,13 @@ from typing import Callable
 
 from agents import preview
 from agents.file_store import active_store
-from agents.frontend_generator.compiler import Site, compile_site, input_summary
+from agents.frontend_generator.compiler import Site, _name, compile_site, input_summary
 from agents.frontend_generator.custom_writer import Part, parts_to_write, write_parts
-from agents.frontend_generator.gate import run_gate
+from agents.frontend_generator.gate import GateResult, run_gate
 from agents.frontend_generator.variant_writer import write_variant
 from agents.frontend_generator.postprocess import postprocess
 from agents.gateway import CallUsage
-from agents.state import AgentArtifacts, BuildPlan, RunConfig, UsageSummary
+from agents.state import AgentArtifacts, BuildPlan, PartOutcome, RunConfig, UsageSummary
 
 BUILDING_PAGE = ('export default function Page() {\n  return (\n    <section className="mx-auto max-w-2xl px-6 py-24 '
                  'text-center">\n      <p className="text-sm text-muted-foreground">FORGE is writing your site…</p>\n'
@@ -54,6 +54,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
 
     usages: list[CallUsage] = []
     part_files: dict[str, dict[str, str]] = {}
+    not_written: set[str] = set()                   # section ids of model parts that could not be written (D-309)
     if parts:
         say(f"Writing {len(parts)} custom part{'s' if len(parts) > 1 else ''} with AI, up to 3 at a time")
         for part, accepted, why, usage in write_parts(parts, budget_usd):
@@ -62,6 +63,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
                 part_files[part.section_id], fixes, _ = postprocess(accepted, part.folder)
                 say(f"Wrote {part.name} (AI)" + (f", {len(fixes)} small fixes by code" if fixes else ""))
             else:
+                not_written.add(part.section_id)
                 say(f"Could not write {part.name} ({why}); a plain section takes its place")
     customised = [c for c in plan.components if c.customise] if config.build_gate else []
     failed_variants = 0
@@ -76,6 +78,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
                 say(f"Customised {part.name}: {c.customise.change[:80]}")
             else:
                 failed_variants += 1
+                not_written.add(c.section_id)
                 say(f"Could not customise {c.section_id} ({why[:120]}); the standard part is used")
     written = {p.section_id: p for p in parts if p.section_id in part_files}
     stats = report if report is not None else {}
@@ -92,7 +95,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
         live.write({**files, **{p: c for f in part_files.values() for p, c in f.items()}})
         say("Custom parts added to the live preview")
 
-    status, model_paths = "done", set()
+    status, model_paths, outcomes = "done", set(), []
     if config.build_gate:
         say("Checking the site: type check, then a production build")
         spent = sum(u.cost_usd for u in usages)
@@ -103,6 +106,8 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
         stats.update(rounds=g.rounds, check_rounds=g.check_rounds, code_fixes=g.code_fixes, builds=g.builds, gate_message=g.message,
                      fallbacks=[f"{name}: {why}" for name, why in g.fallbacks])
         model_paths = {p for sid in g.written for p in files if p.startswith(g.written[sid].folder)}
+        model_parts = {p.section_id for p in parts} | {c.section_id for c in customised}
+        outcomes = part_outcomes(plan, model_parts, not_written, g)              # D-309: told to the owner
         if g.ok:
             say(f"Type check and production build passed ({g.builds} build{'s' if g.builds > 1 else ''}"
                 + (f", {g.rounds} fix round{'s' if g.rounds > 1 else ''}" if g.rounds else "")
@@ -123,7 +128,40 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
     stats.update(status=status, model_files=len(model_paths), code_files=len(files) - len(model_paths),
                  in_site=sum(1 for p in written.values() if any(m.startswith(p.folder) for m in model_paths)))
     say("Frontend: done" if status == "done" else "Frontend: stopped")   # "ready" comes after integration
-    return AgentArtifacts(agent="frontend", status=status, files=refs), _total(usages)
+    return AgentArtifacts(agent="frontend", status=status, files=refs, parts=outcomes), _total(usages)
+
+
+_SPENT = "the spending limit was reached"           # the gate's own reason when it drops a part for the budget
+
+
+def part_outcomes(plan: BuildPlan, model_parts: set[str], not_written: set[str], gate: GateResult) -> list[PartOutcome]:
+    """Per custom part and per customised library part (D-309, conversational-fit plan 2.8): built, or could not be
+    finished with a plain reason and what shows instead. model_parts: section ids a model wrote (a custom form drawn by
+    code is not one); not_written: those whose writing failed; gate: what the build gate kept and dropped."""
+    specs = {s.spec_id: s.name for s in plan.custom_specs}
+    dropped = dict(gate.fallbacks)                   # part name -> why
+    out = []
+    for c in plan.components:
+        if c.custom:
+            name, kind, instead = specs.get(c.custom_spec_id or "", c.section_id), "custom", "A plain section shows instead."
+        elif c.customise:
+            name, kind, instead = _name(c.component_id), "adapted", "The usual version shows instead."
+        else:
+            continue
+        if c.section_id not in model_parts:
+            reason = ""                              # drawn by code (a custom form on a recipe table)
+        elif c.section_id in not_written:
+            reason = f"It could not be written. {instead}"
+        elif c.section_id not in gate.written:
+            why = dropped.get(name if kind == "custom" else f"{name} (customised)", "")   # the gate's name for it
+            reason = ("The spending limit for this site was reached. " if why == _SPENT
+                      else "Its code did not pass our checks. ") + instead
+        elif not gate.ok:
+            reason = "The site did not build."
+        else:
+            reason = ""
+        out.append(PartOutcome(name=name, kind=kind, built=not reason, reason=reason))
+    return out
 
 
 def _preview(plan: BuildPlan, files: dict[str, str], request_id: str, say: Callable) -> "preview.Preview | None":

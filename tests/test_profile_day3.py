@@ -29,7 +29,7 @@ def owner(raw, text=R1, business="restaurant") -> ClarificationState:
 
 
 def item(text, evidence, **kw) -> IntakeItem:
-    return IntakeItem(text=text, kind="feature", evidence=evidence, **kw)
+    return IntakeItem(text=text, kind="feature", evidence=evidence, **{"fit_decision": "fits", **kw})
 
 
 # ---------------------------------------------------------------- (c) branches

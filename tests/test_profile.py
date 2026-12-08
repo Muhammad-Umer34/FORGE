@@ -95,14 +95,14 @@ def test_the_prompt_lists_the_keys_and_the_recipe_options():
     assert "- fulfilment: one of pickup, delivery, both" in help_text and "- branches:" in help_text
     user = prompts.intake_user("hello", "", "", help_text)
     assert "FACT KEYS" in user and "FACT KEYS" not in prompts.intake_user("hello", "", "")
-    assert "v6.12" == prompts.PROMPT_VERSIONS["intake"] and "facts:" in prompts.INTAKE_SYSTEM
+    assert "v6.17" == prompts.PROMPT_VERSIONS["intake"] and "facts:" in prompts.INTAKE_SYSTEM
 
 
 # ---------------------------------------------------------------- through the intake step and into the brief and plan
 def run_intake(monkeypatch, text, facts):
     out = IntakeOutput(message_kind="website_request", detected_language="en", romanized=False, purpose_known=True,
                        is_business=True, business_type="restaurant", goal="Show the menu",
-                       items=[IntakeItem(text="menu", kind="feature", evidence="display my menu", candidate_feature_id="menu-catalog")],
+                       items=[IntakeItem(fit_decision="fits", text="menu", kind="feature", evidence="display my menu", candidate_feature_id="menu-catalog")],
                        facts=facts)
     asked = []
 

@@ -260,6 +260,9 @@ class PlanPatch(BaseModel):
     add_fields: list[FieldRequest] = Field(default_factory=list)
     form_rules: list[FormRule] = Field(default_factory=list)          # added or changed, by section_id
     dashboard_views: list[DashboardView] = Field(default_factory=list)   # added or changed, by entity
+    # D-309: a user's change that was not made (it does not fit the business), one plain sentence each; shown on the
+    # plan screen with the site's other "unsure" notes
+    unsure: list[str] = Field(default_factory=list)
 
 
 class TextOut(BaseModel):

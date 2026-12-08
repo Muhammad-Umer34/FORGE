@@ -474,7 +474,9 @@ def apply_change(state: GraphState) -> dict:
                        "data_base": p.data_base, "data_edits": list(p.data_edits)}
     tables = [{"name": e.name, "label": e.label, "fields": [f.label or f.name for f in e.fields]}
               for e in state["plan"].data_entities]
-    return _redesign(state, p, "apply_change", prompts.fix_user(_design(p), [], change, tables))
+    brief = state["brief"]
+    business = {"business_type": brief.business_type, "goal": brief.goal, "audience": brief.audience}   # D-309
+    return _redesign(state, p, "apply_change", prompts.fix_user(_design(p), [], change, tables, business))
 
 
 # ---------------------------------------------------------------- step 10

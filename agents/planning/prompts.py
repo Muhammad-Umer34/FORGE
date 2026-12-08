@@ -57,6 +57,8 @@ How to design:
   copy of that component for this site. Do not use it for a change bigger than about a third of the component (use a
   custom part), for anything that must be stored or sent to the server (the data design handles that: also say so in
   unsure), or together with showcase. Otherwise null.
+- adapt_note: a brief feature with an adapt_note carries ONE change the owner agreed to. Use customise on its section
+  with that change, or a custom part for that feature if the change is bigger than customise allows.
 - unsure: list any choice you made without enough information, in one plain sentence each.
 {_RULES_SHARED}"""
 
@@ -109,6 +111,9 @@ If a change request from the user is given instead, patch only what that change 
 acceptance test possible, and change nothing else. When the user asks for new things to fill in or keep (a form
 field such as "cake flavour", "size", "message on the cake"), put each in add_fields on the record type from SITE
 DATA that holds it, and never change entities, recipes or extra_fields for it.
+A change that does not fit the business in BUSINESS (food delivery on a hair salon's site, for example) is not
+added: judge it from what the business is and does, leave the design as it is for that part, and say in unsure, in
+one plain sentence for the owner, what was not added and why.
 {_RULES_SHARED}"""
 
 TEXT_SYSTEM = """You are the copywriter of FORGE. Write every piece of text on this small-business website, in
@@ -167,10 +172,14 @@ def data_user(brief: dict, sections: list[dict], recipes: list[dict], others: li
             f"Other recipes you may use:\n{_dump(others)}")
 
 
-def fix_user(design: dict, problems: list[str], change: str | None = None, site_data: list[dict] | None = None) -> str:
+def fix_user(design: dict, problems: list[str], change: str | None = None, site_data: list[dict] | None = None,
+             business: dict | None = None) -> str:
+    """business (a user's change only, D-309): the brief's business type, goal and audience, so the model can judge
+    whether the change fits this business."""
     asked = f"Change requested by the user:\n{change}" if change else "Problems found:\n- " + "\n- ".join(problems)
     tables = f"\n\nSITE DATA (record types the site keeps):\n{_dump(site_data)}" if site_data else ""
-    return f"Current design:\n{_dump(design)}{tables}\n\n{asked}"
+    who = f"BUSINESS:\n{_dump(business)}\n\n" if business else ""
+    return f"{who}Current design:\n{_dump(design)}{tables}\n\n{asked}"
 
 
 def text_user(context: dict, slots: list[dict], placeholders: list[str]) -> str:

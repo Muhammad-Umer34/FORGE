@@ -15,7 +15,7 @@ LIMITS = Limits()
 
 
 def item(text, evidence, **kw) -> IntakeItem:
-    return IntakeItem(text=text, kind="feature", evidence=evidence, **kw)
+    return IntakeItem(text=text, kind="feature", evidence=evidence, **{"fit_decision": "fits", **kw})
 
 
 # R1's requests as the intake step would record them, the words copied from the request
@@ -110,7 +110,7 @@ def test_two_different_features_are_still_asked_with_the_owners_own_words():
     text = "a page where people can see our team and the questions we get"
     grounding.items_from_model(c, [item("our team", "see our team and the questions we get", candidate_feature_id="team",
                                         alternative_feature_id="faq")], text)
-    grounding.ground_items(c, CAT)
+    grounding.ground_items(c, CAT, Limits(wish_talk=False))      # the old fixed question asks only with the talk off
     gap = next(g for g in slots.open_gaps(c, CAT, LIMITS) if g.kind == "C")
     q = slots.build_question(gap, c, CAT, LIMITS)
     assert q.text == 'You wrote "see our team and the questions we get". Which of these did you mean?'

@@ -19,21 +19,22 @@ from langgraph.types import Command
 from agents import file_store
 from agents.clarification import nodes
 from agents.clarification.schemas import (
-    AnswerInterpretation, BriefReview, GeneratedTest, GeneratedTests, IntakeItem, IntakeOutput,
+    AnswerInterpretation, BriefReview, GeneratedTest, GeneratedTests, IntakeItem, IntakeOutput, WishTurnDecision,
 )
 from agents.gateway import CallUsage, InvalidOutputError, ModelCallError
 from agents.orchestrator import build_forge_graph
 from agents.planning import nodes as planning_nodes
 from agents.planning.schemas import SiteDesign
-from agents.state import RequestInfo, Stage, initial_state, msgpack_allowlist
+from agents.state import Limits, RequestInfo, RunConfig, Stage, initial_state, msgpack_allowlist
 from test_planning import any_brief_planner
 
 
-def start(graph, prompt: str):
+def start(graph, prompt: str, limits: Limits | None = None):
     rid = f"req_{uuid.uuid4().hex[:8]}"
     config = {"configurable": {"thread_id": rid}}
     state = initial_state(RequestInfo(request_id=rid, user_id="test", project_id="test", prompt=prompt,
-                                      created_at=datetime.now(timezone.utc)))
+                                      created_at=datetime.now(timezone.utc)),
+                          RunConfig(limits=limits) if limits else None)
     return graph.invoke(state, config), config
 
 
@@ -76,7 +77,7 @@ def bakery_tests(_user):
 BAKERY_INTAKE = IntakeOutput(
     message_kind="website_request", detected_language="en", romanized=False, purpose_known=True, is_business=True,
     business_type="bakery", goal="Show the menu", items=[
-        IntakeItem(text="our menu", kind="feature", evidence="our menu", candidate_feature_id="menu-catalog")],
+        IntakeItem(fit_decision="fits", text="our menu", kind="feature", evidence="our menu", candidate_feature_id="menu-catalog")],
 )
 
 
@@ -213,7 +214,7 @@ def test_provider_failure_pauses_the_run_and_it_continues_later(graph, monkeypat
 def test_declining_the_alternative_ends_out_of_scope(graph, monkeypatch):
     monkeypatch.setattr(nodes, "call_structured", fake_model({IntakeOutput: IntakeOutput(
         message_kind="website_request", detected_language="en", romanized=False, purpose_known=True, is_business=True,
-        business_type="clothing shop", items=[IntakeItem(
+        business_type="clothing shop", items=[IntakeItem(fit_decision="fits", 
             text="online store with card payments", kind="feature", evidence="online store with card payments",
             candidate_capability_id="online-payments", is_core=True)])}))
     result, config = start(graph, "an online store with card payments for my clothing shop")
@@ -464,7 +465,7 @@ def recorded_intake(request: dict) -> IntakeOutput:
         message_kind="website_request", detected_language=spec.get("language", "en"), romanized=spec.get("romanized", False),
         purpose_known=True, is_business=True, business_type=spec["business_type"], goal=spec["goal"],
         service_areas=spec.get("service_areas", []),
-        items=[IntakeItem(text=i["text"], kind="feature", evidence=i["evidence"], candidate_feature_id=i.get("feature"),
+        items=[IntakeItem(fit_decision="fits", text=i["text"], kind="feature", evidence=i["evidence"], candidate_feature_id=i.get("feature"),
                           alternative_feature_id=i.get("alternative"), candidate_capability_id=i.get("capability"),
                           covered_by=i.get("covered_by")) for i in spec["items"]],
         facts=[IntakeFact(key=f["key"], value=f["value"], evidence=f["evidence"]) for f in spec["facts"]],
@@ -479,9 +480,16 @@ def generated_tests_for_every_feature(user: str) -> GeneratedTests:
         for i in ids for kind in ("happy_path", "negative")])
 
 
+# D-310: a wish read as "fits" while two features are equally likely (R12) is looked at again by the wish call; this
+# fake model asks in its own words and leaves the buttons to code (the two features it first named).
+OWN_WORDS_ASK = WishTurnDecision(fit_decision="ask_what_you_mean", reason="Two parts could show this.",
+                                 question="Should this be a page about your team, or answers to the questions you get?")
+
+
 def run_owner_request(graph, monkeypatch, request: dict):
     monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: recorded_intake(request), GeneratedTests: generated_tests_for_every_feature, BriefReview: BriefReview()}))
+        IntakeOutput: recorded_intake(request), GeneratedTests: generated_tests_for_every_feature, BriefReview: BriefReview(),
+        WishTurnDecision: OWN_WORDS_ASK}))
     result, config = start(graph, request["text"])
     asked, screen = metrics.drive(graph, config, result)
     return metrics.measure(request, asked, screen), asked, screen
@@ -563,16 +571,18 @@ def test_a_typed_answer_to_which_did_you_mean_ends_the_question(graph, monkeypat
     two_ways = IntakeOutput(
         message_kind="website_request", detected_language="en", romanized=False, purpose_known=True, is_business=True,
         business_type="academy", goal="Show subjects and fees", items=[
-            IntakeItem(text="a table of subjects with monthly fees", kind="feature",
+            IntakeItem(fit_decision="fits", text="a table of subjects with monthly fees", kind="feature",
                        evidence="a table of subjects with monthly fees", candidate_feature_id="menu-catalog",
                        alternative_feature_id="services-price-list")])
     typed = AnswerInterpretation(understood=True, new_items=[
-        IntakeItem(text="A table of subjects with monthly fees", kind="feature",
+        IntakeItem(fit_decision="fits", text="A table of subjects with monthly fees", kind="feature",
                    evidence="subjects with monthly fees", candidate_feature_id="menu-catalog",
                    alternative_feature_id="services-price-list")])
     monkeypatch.setattr(nodes, "call_structured", fake_model({
         IntakeOutput: two_ways, AnswerInterpretation: typed, GeneratedTests: bakery_tests, BriefReview: BriefReview()}))
-    result, config = start(graph, "a website for my academy with a table of subjects with monthly fees")
+    # the old fixed question only asks with the wish talk off (D-310)
+    result, config = start(graph, "a website for my academy with a table of subjects with monthly fees",
+                           Limits(wish_talk=False))
     q = pending(result)
     if q["kind"] == "B":                                              # how visitors contact: not the point of this test
         from agents.clarification.slots import NO_VISITOR_ACTION

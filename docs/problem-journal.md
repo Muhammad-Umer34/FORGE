@@ -29,6 +29,15 @@ Each entry:
 
 ---
 
+## 92. "Status updates from a dashboard" and "order tracking" were told as not included
+**Symptom** The restaurant test listed both under "Not included", with the reasons "a separate admin panel is not built" and "order tracking is not available". The owner does change the status of orders in the FORGE dashboard.
+**Steps**
+1. Read the unsupported list: "manage orders in a dashboard" was a phrase of the admin-panel entry, and "track my order" and "order status page" sat in one entry with stock counts and live delivery.
+2. Read the prompts: no text said the owner dashboard exists, so the model could only match the cannot list or make a special feature.
+3. Wrote one sheet (gives, half, cannot), fixed the two entries and let a request for exactly what FORGE gives be "covered".
+**Fix** D-311. **Checked** `tests/test_capability_sheet.py` (19 tests, several business types); a paid run on the restaurant prompt is still to do.
+**Status** Fixed offline. The status steps themselves are still fixed per record type (KI-70).
+
 ## 53. The hide-an-item wish was never recognised as covered
 **Symptom** In the live run the wish "make a menu item unavailable" became a custom feature, not "already covered by the Available field".
 **Cause** Not the prompt: the model named a real field (`catalogue_items.available`), but that field belongs to the order recipe, and the order form was only added after the question "how do visitors order?", so the check ran too early, said no, and the item was settled as custom for good.

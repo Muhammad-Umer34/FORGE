@@ -91,7 +91,18 @@ def apply_patch(site: dict, data: dict | None, patch: PlanPatch) -> tuple[SiteDe
     d.routes = _merge(d.routes, patch.routes, lambda r: r.route_id, patch.remove_route_ids)
     d.form_rules = _merge(d.form_rules, patch.form_rules, lambda r: r.section_id)
     d.dashboard_views = _merge(d.dashboard_views, patch.dashboard_views, lambda v: v.entity)
+    s.unsure = list(dict.fromkeys(s.unsure + [" ".join(u.split())[:300] for u in patch.unsure if u.strip()]))  # D-309
     return tidy(s), (d if d.recipes or d.entities or d.routes else None)
+
+
+def unplanned_changes(brief: ClarifiedBrief, comps: list[PlannedComponent]) -> list[Assumption]:
+    """D-309 (plan 4.4): a feature with an agreed change (adapt_note) whose section has neither a customise nor a
+    custom part gets a plain note on the plan screen, so the change is not lost without a word."""
+    done = {c.feature_id for c in comps if c.customise or c.custom}
+    return [Assumption(text=f'"{f.name}": the change you agreed ("{f.adapt_note.rstrip(".")}") is not in this plan '
+                            "yet; the usual version is used. Ask for it with Change.",
+                       reason="Planned without the agreed change")
+            for f in brief.features if f.adapt_note and f.id not in done]
 
 
 def form_sections(plan: BuildPlan) -> list[str]:
@@ -470,10 +481,11 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
         not_built=[NotBuilt(asked=u.asked, reason=u.reason, alternative=u.alternative_text) for u in brief.unsupported],
         direction=site.direction or DesignDirection(),
         assumptions=list(brief.assumptions)            # what was decided for the user before planning (D-219)
-        + [Assumption(text=u, reason="Chosen while planning the site") for u in site.unsure],
+        + [Assumption(text=u, reason="Chosen while planning the site") for u in site.unsure]
+        + unplanned_changes(brief, comps),
         accessibility=list(fixed.ACCESSIBILITY_RULES),
     )
-    plan.data_entities, plan.data_recipes, plan.data_problems = data_patterns.build(data, brief.data_choices)
+    plan.data_entities, plan.data_recipes, plan.data_problems = data_patterns.build(data, brief.data_choices, brief.status_steps)
     if start:                                            # code dealt the direction; the model only repaired fit (D-239)
         model = (site.direction or DesignDirection()).model_dump()
         chosen, plan.direction_changes = direction.settle(

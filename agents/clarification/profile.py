@@ -36,6 +36,8 @@ FACT_KEYS: dict[str, tuple[str, bool, tuple[str, str] | None]] = {
     "fulfilment": ("choice", False, ("orders", "fulfilment")),   # "takeaway" means pick up
     "delivery_radius_km": ("number:0.1:500", False, None),
     "branches": ("int:1:20", False, None),
+    "order_timing": ("enum:asap,later,both", False, None),  # when an order is for: right away, a later date, or the customer chooses (D-313)
+    "ready_in": ("text", False, None),                      # how long an order takes, in the owner's words: "about 45 minutes" (D-313)
     "item_options": ("choice", False, ("orders", "item_options")),
     "item_option": ("text", True, None),                    # a kind of option: size, flavour
     # Day 2 of the friend-test plan (D-299): what a salon, clinic or school owner typed, kept as real rows at build.
@@ -52,7 +54,7 @@ def key_help() -> str:
     """The FACT KEYS list for the intake prompt, with the allowed values of each choice read from the recipes."""
     lines = []
     for key, (kind, repeatable, switch) in FACT_KEYS.items():
-        allowed = _options(switch)
+        allowed = kind.removeprefix("enum:").split(",") if kind.startswith("enum:") else _options(switch)
         what = ("one of " + ", ".join(allowed)) if allowed else \
             {"text": "short text, words from the request", "phone": "the number as written",
              "pair:price": "name=price in rupees, e.g. Haircut=1500", "pair:minutes": "name=minutes, e.g. Haircut=45",
@@ -117,6 +119,8 @@ def _checked(fact: IntakeFact, source_text: str) -> str | None:
         return None
     if kind == "choice":
         return value.lower() if value.lower() in _options(switch) else None
+    if kind.startswith("enum:"):
+        return value.lower() if value.lower() in kind.removeprefix("enum:").split(",") else None
     if kind.startswith(("number", "int")):
         return _number(kind, value)
     if kind.startswith("pair"):
@@ -241,17 +245,34 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z]+|[0-9]+", (text or "").lower()) if w not in _STOP}
 
 
-def covered(c: ClarificationState, request: str, facts_only: bool = False) -> bool:
+def covered(c: ClarificationState, request: str, facts_only: bool = False, told: bool = False) -> bool:
     """True when a "we may not have covered" request is already on the summary: its words are (nearly all) in the
     owner's words for a fact the plan uses, or in a request item the summary lists (included, chosen or not
     possible). The model words these notes its own way, so three quarters of the words are enough. Then the note
-    would only contradict "What we heard from you"."""
+    would only contradict "What we heard from you".
+    told (D-310, with the wish talk on): also a wish settled by a talk and shown as "Left out" (told once, not again
+    under "Please check"), the owner's checked words about what and where the business is (not a request), and a
+    typed answer whose question is settled (already applied)."""
     _, used = locked_choices(c)
     used += [f for f in c.profile if f.sure and f.key in ("branches", "delivery_radius_km", "fulfilment")]
     sources = [f.owner_words for f in used]
     if not facts_only:
         sources += [f"{i.text} {i.evidence}" for i in c.requested_items
-                    if not i.retracted and i.resolution not in ("unresolved", "dropped_by_user")]
+                    if not i.retracted and i.resolution not in ("unresolved", "dropped_by_user", "talk", "left_out")]
+    if told and not facts_only:
+        settled = {t.item_id for t in c.wish_talks if t.status == "settled"}
+        sources += [f"{i.text} {i.evidence}" for i in c.requested_items if i.item_id in settled]
+        sources += list(c.business_words) + [f.owner_words for f in c.profile if f.key == "location" and f.sure]
+        sources += [q.answer_text for q in c.questions if q.answer_text and _settled(c, q.slot)]
     have = set().union(*(_words(s) for s in sources)) if sources else set()
     want = _words(request)
     return bool(want) and len(want & have) >= 0.75 * len(want)
+
+
+def _settled(c: ClarificationState, slot: str) -> bool:
+    """The question's gap is closed: its item is no longer open, or its slot is answered (D-310)."""
+    if slot.startswith("item:"):
+        item = next((i for i in c.requested_items if i.item_id == slot.removeprefix("item:")), None)
+        return item is not None and item.resolution not in ("unresolved", "ambiguous", "talk")
+    named = next((s for s in c.slots if s.name == slot), None)
+    return named is not None and named.status == "answered"

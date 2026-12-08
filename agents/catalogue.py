@@ -18,6 +18,7 @@ COMPONENTS_DIR = Path(__file__).resolve().parents[1] / "components"
 CATALOG_FILE = COMPONENTS_DIR / "components_catalog.json"
 UNSUPPORTED_FILE = COMPONENTS_DIR / "unsupported_capabilities.json"
 BASELINES_FILE = COMPONENTS_DIR / "site_baselines.json"
+SHEET_FILE = COMPONENTS_DIR / "forge_capabilities.json"
 EMBEDDINGS_FILE = COMPONENTS_DIR / "component_embeddings.json"
 
 # Stronger inclusion wins when components of one feature disagree.
@@ -76,6 +77,23 @@ class Capability:
 
 
 @dataclass(frozen=True)
+class Provided:
+    """Something FORGE gives every site that is not a feature of the list (for example the owner dashboard)."""
+    provided_id: str
+    name: str
+    what: str
+    covers: bool                         # True: a request for exactly this is already done; False: information only
+
+
+@dataclass(frozen=True)
+class Halfway:
+    """Something FORGE cannot do exactly as asked, with the closest thing it can do."""
+    halfway_id: str
+    need: str
+    offer: str
+
+
+@dataclass(frozen=True)
 class Baseline:
     baseline_id: str
     label: str
@@ -91,15 +109,18 @@ class Catalogue:
     components: dict[str, Component]
     capabilities: dict[str, Capability]
     baselines: tuple[Baseline, ...]      # sorted by priority
+    provided: dict[str, Provided]        # what FORGE gives every site besides the features (forge_capabilities.json)
+    halfway: tuple[Halfway, ...]
     page_kinds: tuple[str, ...]
     content_keys: tuple[str, ...]
     catalogue_hash: str
     unsupported_list_hash: str
     baselines_hash: str
+    sheet_hash: str = ""
 
     @property
     def version(self) -> str:
-        return f"{self.catalogue_hash}.{self.unsupported_list_hash}.{self.baselines_hash}"
+        return f"{self.catalogue_hash}.{self.unsupported_list_hash}.{self.baselines_hash}.{self.sheet_hash}"
 
     def feature_summary(self) -> str:
         """Compact feature list for a model prompt: id, name and example user phrases."""
@@ -111,10 +132,43 @@ class Catalogue:
             lines.append(f"- {f.feature_id}: {f.name} (e.g. {phrases})")
         return "\n".join(lines)
 
+    def feature_details(self) -> str:
+        """Feature list for a prompt that judges fit (conversational-fit Day 1): id, name, what each of its
+        components does (the catalogue's own plain description) and example phrases. No business types."""
+        lines = []
+        for f in self.features.values():
+            if f.inclusion == "always":
+                continue  # layout parts are added by Planning, never requested
+            does = " ".join(dict.fromkeys(self.components[cid].description.strip() for cid in f.component_ids))
+            phrases = "; ".join(f.user_phrases[:3])
+            lines.append(f"- {f.feature_id}: {f.name}. What it does: {does} (e.g. {phrases})")
+        return "\n".join(lines)
+
     def unsupported_summary(self) -> str:
-        """Compact unsupported list for a model prompt."""
+        """Compact unsupported list for a model prompt, with why FORGE cannot build each one."""
         return "\n".join(
-            f"- {c.capability_id}: {', '.join(c.phrases[:8])}" for c in self.capabilities.values()
+            f"- {c.capability_id}: {', '.join(c.phrases[:8])}. Why not: {c.reason}" for c in self.capabilities.values()
+        )
+
+    def provided_summary(self) -> str:
+        return "\n".join(f"- {p.provided_id}: {p.name}. {p.what}" + ("" if p.covers else " (information only)")
+                         for p in self.provided.values())
+
+    def halfway_summary(self) -> str:
+        return "\n".join(f"- {h.need} -> {h.offer}" for h in self.halfway)
+
+    def capability_sheet(self) -> str:
+        """The one honest sheet of what FORGE can and cannot do, for every prompt that judges fit and for the chat
+        agent (forge-chatbot plan 5.2): what FORGE gives every site, what it can only half do (with the closest
+        thing it offers), and what it cannot do. The last block keeps its old heading, which the prompt rules name."""
+        return (
+            "FORGE ALSO GIVES EVERY SITE (id: what it does). A request for exactly one of these, unless marked "
+            "(information only), is already done: nothing to build, never a special feature:\n"
+            f"{self.provided_summary()}\n\n"
+            "HALFWAY (what FORGE cannot do exactly as asked -> the closest thing it does):\n"
+            f"{self.halfway_summary()}\n\n"
+            "UNSUPPORTED LIST (id: example phrases. Why FORGE cannot build it):\n"
+            f"{self.unsupported_summary()}"
         )
 
 
@@ -162,6 +216,7 @@ def load_catalogue() -> Catalogue:
     components, catalogue_hash = _read(CATALOG_FILE)
     unsupported, unsupported_hash = _read(UNSUPPORTED_FILE)
     baselines_raw, baselines_hash = _read(BASELINES_FILE)
+    sheet, sheet_hash = _read(SHEET_FILE)
 
     features = _build_features(components)
     component_to_feature = {c["component_id"]: c["featureId"] for c in components}
@@ -196,6 +251,12 @@ def load_catalogue() -> Catalogue:
         key=lambda b: b.priority,
     ))
 
+    provided = {p["id"]: Provided(provided_id=p["id"], name=p["name"], what=p["what"], covers=bool(p.get("covers"))) for p in sheet["provided"]}
+    halfway = tuple(Halfway(halfway_id=h["id"], need=h["need"], offer=h["offer"]) for h in sheet["halfway"])
+    clash = (set(provided) | {h.halfway_id for h in halfway}) & set(capabilities)
+    if clash or len(provided) != len(sheet["provided"]):
+        raise ValueError(f"forge_capabilities.json: ids repeated or also on the unsupported list: {sorted(clash)}")
+
     page_kinds = tuple(sorted({p for c in components for p in c["pages"]} - {"all"}))
     content_keys = tuple(sorted({k for c in components for k in c["contentNeeds"]}))
 
@@ -229,9 +290,12 @@ def load_catalogue() -> Catalogue:
         components=components_by_id,
         capabilities=capabilities,
         baselines=baselines,
+        provided=provided,
+        halfway=halfway,
         page_kinds=page_kinds,
         content_keys=content_keys,
         catalogue_hash=catalogue_hash,
         unsupported_list_hash=unsupported_hash,
         baselines_hash=baselines_hash,
+        sheet_hash=sheet_hash,
     )

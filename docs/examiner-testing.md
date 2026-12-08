@@ -302,3 +302,22 @@ The patch applier and its checks run only in the tests for now (`tests/test_patc
 
 ## Customising a library component (D-285), Day 2: wait for the live trials
 The planner can now ask for a customisation and a model writes the patch, but only the offline tests have run it. Nothing to try in the studio until the three live trials are approved and run; then ask for a small change (e.g. a size list next to each price) and check the section changes while the rest of the site is untouched.
+
+## FORGE chatbot (D-311), Day 1: what the summary says about the dashboard
+Start a request for a business that takes orders or bookings and write "I want to update the status of each order from a dashboard". Pass: the summary line for it says "Already part of your site" and it is not under "Not included". Then write "I want an admin panel": it is "Not possible" and the note says you manage orders, bookings and messages in your FORGE dashboard. Write "customers should track my order on a page": it is "Not possible" with the offer to change the status in the dashboard and tell the customer by phone or WhatsApp. Needs a paid model call.
+
+
+## FORGE chatbot (D-313), Day 3: nothing to click yet
+The tools of the chat agent exist and are tested offline (`tests/test_chat_tools.py`), but no screen or endpoint uses them until Days 5 to 7. An examiner can only read the tests: each tool has a case that is saved and a case that is refused (words the owner never wrote, a feature that is not in the list, a payment request, a custom part over the limit).
+
+## FORGE chatbot (D-314), Day 4: status steps in the dashboard
+Build a site that takes orders and delivers them, open its Site data screen and look at an order: the status menu offers New, Confirmed, Preparing, Out for delivery, Delivered and Cancelled, and each order can only move one step forward (or be cancelled). A pick-up site offers New, Confirmed, Ready for pickup, Collected and Cancelled. The owner's own step names only reach the site once the chat screen exists (Days 5 to 7); until then `tests/test_status_steps.py` shows it.
+
+## FORGE chatbot (D-315), Day 5: the chat is in the graph but switched off
+With `Limits.chat_agent` off (the default) the old questions run exactly as before. The chat can only be seen in `tests/test_chat_agent_graph.py` until the backend and the screen exist (Days 6 and 7): it shows the agent asking with buttons, the owner answering, the summary opening, a change on the summary going back to the chat, and the limits.
+
+## FORGE chatbot (D-316), Day 6: the chat through the API
+Set `FORGE_CHAT_AGENT=on` in `.env`, restart the backend, and start a request with a tool such as the API docs page (`/docs`): `POST .../requests` returns `status` `needs_clarification` and `data.type` `chat` with FORGE's message and buttons; `POST .../requests/{id}/message` with `{"text": "..."}` returns the next message or the confirmation screen. Restart the backend while a chat waits: `GET .../requests/{id}` returns the same chat. With the setting off, the old questions appear. Needs a paid model call; the screen for it comes on Day 7.
+
+## FORGE chatbot (D-317), Day 7: the chat screen
+Set `FORGE_CHAT_AGENT=on`, restart the backend, open a project and describe a business. The studio shows your message and FORGE's reply as a chat. Tap a quick reply or type; while FORGE works the last line shows "Checking: ..." or "Saved: ...". The counter says how many messages are left; at the end the summary opens. On the summary, "Change something" sends your words back to the chat. Order timing and your own status steps appear under "What we heard from you".
