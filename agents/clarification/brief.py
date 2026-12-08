@@ -81,14 +81,14 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
             asked=item.text,
             capability_id=cap.capability_id if cap else None,
             group=cap.group if cap else "unknown",
-            reason=cap.reason if cap else "This outside service is not something FORGE can connect to.",
-            alternative_text=cap.alternative_text if cap else "",
+            reason=item.own_reason or (cap.reason if cap else "This outside service is not something FORGE can connect to."),
+            alternative_text=item.own_alternative or (cap.alternative_text if cap else ""),
             alternative_feature_ids=list(cap.alternative_feature_ids) if cap else [],
             acknowledged_by_user=item.alternative_accepted,
         ))
 
     brief = ClarifiedBrief(
-        covered=covered_requests(c),
+        covered=covered_requests(c, cat),
         version=version,
         baseline=grounding.choose_baseline(c, cat),
         business_type=c.business_type,
@@ -107,6 +107,7 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
         data_choices={**profile.locked_choices(c)[0], **c.data_choices},      # the owner's own answers win
         visitor_details=list(c.visitor_details),
         service_areas=list(c.service_areas),
+        status_steps={k: list(v) for k, v in c.status_steps.items()},
         profile=[f.model_copy() for f in c.profile],
     )
     brief.heard = heard_lines(c, cat, brief)
@@ -121,7 +122,7 @@ def _adapt_note(c: ClarificationState, match) -> str | None:
     return fit.adapt_change if fit and fit.build == "adapt" and item.resolution == "feature" else None
 
 
-_FACT_LINES = ("branches", "delivery_radius_km", "fulfilment", "notice_hours")
+_FACT_LINES = ("branches", "delivery_radius_km", "fulfilment", "notice_hours", "order_timing", "ready_in")
 
 
 def _option_label(recipe: str, switch: str, value: str) -> str:
@@ -196,6 +197,11 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             value = locked["orders.fulfilment"]               # own words: the owner's text may repeat the radius line
             lines.append(HeardLine(asked=_FULFILMENT_WORDS.get(value, "How customers get their order"), status=status,
                                    detail=_FULFILMENT_DETAIL.get(value) or _option_label("orders", "fulfilment", value)))
+        elif key == "order_timing":                           # D-313: saved by the chat agent; the order form is built later
+            lines.append(_timing_line(fact, status))
+        elif key == "ready_in":
+            lines.append(HeardLine(asked=f"Ready in {fact.value}", status="Not possible",
+                                   detail="We saved it, but the site cannot show it yet. FORGE would never time an order."))
         elif key == "notice_hours":
             if "orders.prep_hours" in locked:
                 lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status=status,
@@ -203,7 +209,20 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             else:
                 lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status="Not possible",
                                        detail="We can set the notice to 2 hours, 1 day or 2 days.", fixed_by_change=True))
+    for kind, steps in c.status_steps.items():                # D-313: the owner's own steps, built into the dashboard
+        lines.append(HeardLine(asked=f"{kind.capitalize()} steps: " + " → ".join(steps), status="Your choice",
+                               detail="These are the steps you move each one through in your dashboard."))
     return lines
+
+
+def _timing_line(fact, status: str) -> HeardLine:
+    """When an order is for (D-313). Only "for a later date" is what the order form does today."""
+    if fact.value == "later":
+        return HeardLine(asked="Orders for a later date", status=status,
+                         detail="Customers choose the date they need the order.")
+    return HeardLine(asked="Orders placed right away" if fact.value == "asap" else "Orders right away or for later",
+                     status="Not possible",
+                     detail="We saved your choice, but the order form still asks every customer for a date.")
 
 
 MADE_NEW = "This is made new for your site, not taken from our library, so it is checked when the site is built."
@@ -238,17 +257,24 @@ def _talk_line(c: ClarificationState, cat: Catalogue, item, talk) -> HeardLine |
     return None
 
 
-def covered_requests(c: ClarificationState) -> list[CoveredRequest]:
-    """Requests an existing field already does, said in plain words (Day 3)."""
+def covered_requests(c: ClarificationState, cat: Catalogue) -> list[CoveredRequest]:
+    """Requests the site already does, said in plain words: a field of the owner's lists (Day 3) or something FORGE
+    gives every site, such as the owner dashboard (forge-chatbot Day 1)."""
     fields = data_patterns.switch_fields()
     out = []
     for item in c.requested_items:
         known = fields.get(item.resolved_to or "")
-        if item.resolution == "covered" and known:
+        provided = cat.provided.get(item.resolved_to or "")
+        if item.resolution != "covered":
+            continue
+        if known:
             out.append(CoveredRequest(
                 asked=item.text, field=item.resolved_to or "",
                 how=f'Already part of your site: in Site data, turn "{known["label"]}" off for a row of '
                     f'"{known["entity_label"]}" and it disappears from your site.'))
+        elif provided and provided.covers:
+            out.append(CoveredRequest(asked=item.text, field=provided.provided_id,
+                                      how=f"Already part of your site: {provided.name[0].lower()}{provided.name[1:]}."))
     return out
 
 
@@ -428,7 +454,7 @@ def theme_preview(brief: ClarifiedBrief, c: ClarificationState) -> dict:
 
 def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: Limits, edit_allowed: bool) -> dict:
     """The confirmation screen (v6 Section 12). Built by code; shown at the second interrupt."""
-    can_change = edit_allowed and c.confirmation.edits_used < limits.max_confirmation_edits
+    can_change = edit_allowed and (limits.chat_agent or c.confirmation.edits_used < limits.max_confirmation_edits)   # D-315: the chat has its own limit
     selected = chosen_theme(c)["theme_id"]
     # D-309 (KI-67): a left-out wish is told once, by its "Left out" line; its assumption stays in the brief (logged)
     told = {f'"{t.owner_words}" left out' for t in c.wish_talks if t.outcome == "left_out"}
@@ -453,7 +479,8 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
         "business_type": brief.business_type,
         "theme_preview": theme_preview(brief, c),
         "business_details_note": "Your business details (name, phone, photos) are collected in the next step.",
-        "edits_left": max(0, limits.max_confirmation_edits - c.confirmation.edits_used) if edit_allowed else 0,
+        "edits_left": (max(0, limits.max_chat_messages - 1 - sum(1 for t in c.chat if t.who == "owner")) if limits.chat_agent
+                       else max(0, limits.max_confirmation_edits - c.confirmation.edits_used)) if edit_allowed else 0,
         "actions": (["confirm", "edit", "cancel"] if can_change else ["confirm", "cancel"])
                    + (["theme_source"] if any(sources_left(c).values()) else []),
         "theme_notice": c.theme_notice,

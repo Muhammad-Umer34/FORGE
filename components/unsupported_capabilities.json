@@ -100,13 +100,13 @@
       "content management system",
       "CMS",
       "edit the site myself",
-      "back office",
-      "manage orders in a dashboard",
-      "staff login"
+      "staff login",
+      "separate admin area",
+      "log in to edit the website"
     ],
-    "reason": "A separate admin panel is not built. You keep your items, orders and messages in FORGE's Site data screen.",
+    "reason": "There is no admin panel inside the website. You manage your orders, bookings and messages, and change their status, in your FORGE dashboard.",
     "alternativeComponents": [],
-    "alternativeText": "Changes are requested through FORGE as a revision."
+    "alternativeText": "Use your FORGE dashboard for orders, bookings, messages and your own lists. Other changes to the site are requested through FORGE as a revision."
   },
   {
     "capability_id": "ai-chatbot-live-chat",
@@ -293,17 +293,35 @@
     "phrases": [
       "stock levels",
       "real-time inventory",
-      "track my order",
-      "delivery tracking",
-      "order status page",
-      "out of stock indicator"
+      "out of stock indicator",
+      "live delivery tracking",
+      "track the rider on a map",
+      "live location of the delivery"
     ],
-    "reason": "Order tracking and stock counts are not available.",
+    "reason": "Stock counts and live delivery location are not available.",
     "alternativeComponents": [
       "order-request-form",
       "whatsapp-button"
     ],
-    "alternativeText": "Orders are confirmed and updated by the owner through phone or WhatsApp."
+    "alternativeText": "You mark an item as not available in your dashboard, and you change each order's status there (for example Out for delivery)."
+  },
+  {
+    "capability_id": "customer-order-status-page",
+    "group": "feature",
+    "tier": "partial",
+    "phrases": [
+      "track my order",
+      "order status page",
+      "customers check their order status",
+      "customer can see where their order is",
+      "track your order page"
+    ],
+    "reason": "A page where a customer looks up their own order is not available yet. You can change the status of every order in your dashboard.",
+    "alternativeComponents": [
+      "order-request-form",
+      "whatsapp-button"
+    ],
+    "alternativeText": "You change each order's status in your dashboard and tell the customer by phone or WhatsApp."
   },
   {
     "capability_id": "multi-language-switch",

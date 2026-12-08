@@ -36,6 +36,8 @@ FACT_KEYS: dict[str, tuple[str, bool, tuple[str, str] | None]] = {
     "fulfilment": ("choice", False, ("orders", "fulfilment")),   # "takeaway" means pick up
     "delivery_radius_km": ("number:0.1:500", False, None),
     "branches": ("int:1:20", False, None),
+    "order_timing": ("enum:asap,later,both", False, None),  # when an order is for: right away, a later date, or the customer chooses (D-313)
+    "ready_in": ("text", False, None),                      # how long an order takes, in the owner's words: "about 45 minutes" (D-313)
     "item_options": ("choice", False, ("orders", "item_options")),
     "item_option": ("text", True, None),                    # a kind of option: size, flavour
     # Day 2 of the friend-test plan (D-299): what a salon, clinic or school owner typed, kept as real rows at build.
@@ -52,7 +54,7 @@ def key_help() -> str:
     """The FACT KEYS list for the intake prompt, with the allowed values of each choice read from the recipes."""
     lines = []
     for key, (kind, repeatable, switch) in FACT_KEYS.items():
-        allowed = _options(switch)
+        allowed = kind.removeprefix("enum:").split(",") if kind.startswith("enum:") else _options(switch)
         what = ("one of " + ", ".join(allowed)) if allowed else \
             {"text": "short text, words from the request", "phone": "the number as written",
              "pair:price": "name=price in rupees, e.g. Haircut=1500", "pair:minutes": "name=minutes, e.g. Haircut=45",
@@ -117,6 +119,8 @@ def _checked(fact: IntakeFact, source_text: str) -> str | None:
         return None
     if kind == "choice":
         return value.lower() if value.lower() in _options(switch) else None
+    if kind.startswith("enum:"):
+        return value.lower() if value.lower() in kind.removeprefix("enum:").split(",") else None
     if kind.startswith(("number", "int")):
         return _number(kind, value)
     if kind.startswith("pair"):

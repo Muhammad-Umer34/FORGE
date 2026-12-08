@@ -1,0 +1,51 @@
+{
+  "_about": "What FORGE gives every site besides the feature list, and what it can only half do. The third group, what FORGE cannot do, is unsupported_capabilities.json. The chat agent and the fit prompts read all three through agents/catalogue.py (capability_sheet). Plain words for the owner: no part names, no ids in the text. covers: true means a request for exactly this is already done (the owner asks for it; nothing to build); false means information only.",
+  "provided": [
+    {
+      "id": "owner-dashboard-status",
+      "name": "Orders, bookings and messages in your dashboard, with a status you change",
+      "what": "Every order, booking, enquiry and message the site receives appears in the owner's FORGE dashboard (the Site data screen). The owner moves each one along its status steps. Each kind of record has sensible steps by default (orders that are delivered go New, Confirmed, Preparing, Out for delivery, Delivered or Cancelled; orders that are picked up go New, Confirmed, Ready for pickup, Collected or Cancelled), and the owner can have steps of their own, 2 to 8 short names starting with New, saved with set_status_steps: the dashboard shows exactly those and only lets a row move one step forward (or be cancelled).",
+      "covers": true
+    },
+    {
+      "id": "owner-dashboard-lists",
+      "name": "Your own lists in your dashboard",
+      "what": "The owner keeps their own lists in the dashboard: menu or product items, services, staff, opening hours and similar. They add, edit and remove rows, and switch a row off (for example not available today) so it disappears from the site.",
+      "covers": true
+    },
+    {
+      "id": "no-admin-panel",
+      "name": "No admin panel inside the website",
+      "what": "The website has no admin area or login of its own. The owner manages everything in the FORGE dashboard. Changes to the pages, design and words of the site are requested through FORGE as a revision.",
+      "covers": false
+    },
+    {
+      "id": "special-part",
+      "name": "A small special part made for this site",
+      "what": "When nothing in the feature list does what the owner wants and it is not on the cannot list, FORGE can make one small special part for the site (for example a stamp card). It is checked when the site is built and can fail; it never takes payments, logins or outside services.",
+      "covers": false
+    }
+  ],
+  "halfway": [
+    {
+      "id": "delivery-time-promise",
+      "need": "A promise such as \"delivered in 45 minutes\" or \"ready in 20 minutes\"",
+      "offer": "Shown as plain text on the site and the order form. FORGE does not time the order or enforce the promise."
+    },
+    {
+      "id": "delivery-radius",
+      "need": "A delivery radius or a distance check, such as \"within 5 km\"",
+      "offer": "The distance is shown as text, and the owner can list the areas they deliver to. FORGE does not check a customer's address against the distance."
+    },
+    {
+      "id": "customer-order-updates",
+      "need": "Customers seeing the status of their own order",
+      "offer": "The owner changes each order's status in the dashboard and tells the customer by phone or WhatsApp. There is no page where a customer looks up an order yet."
+    },
+    {
+      "id": "owner-notifications",
+      "need": "The owner being told straight away when an order or booking arrives",
+      "offer": "New orders, bookings and messages are waiting in the dashboard. FORGE does not send the owner an email, SMS or WhatsApp message when something arrives."
+    }
+  ]
+}

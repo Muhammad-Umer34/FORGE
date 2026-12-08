@@ -485,7 +485,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
         + unplanned_changes(brief, comps),
         accessibility=list(fixed.ACCESSIBILITY_RULES),
     )
-    plan.data_entities, plan.data_recipes, plan.data_problems = data_patterns.build(data, brief.data_choices)
+    plan.data_entities, plan.data_recipes, plan.data_problems = data_patterns.build(data, brief.data_choices, brief.status_steps)
     if start:                                            # code dealt the direction; the model only repaired fit (D-239)
         model = (site.direction or DesignDirection()).model_dump()
         chosen, plan.direction_changes = direction.settle(

@@ -360,7 +360,8 @@
            {"name": "address", "type": "long_text", "label": "Delivery address", "personal": true, "max_length": 500, "when": {"fulfilment": "delivery"}},
            {"name": "needed_at", "type": "datetime", "label": "Needed on", "when": {"pickup_time": "yes"}},
            {"name": "notes", "type": "long_text", "label": "Notes", "required": false, "max_length": 1000},
-           {"name": "status", "type": "choice", "label": "Status", "options": ["New", "Confirmed", "Ready", "Done", "Cancelled"], "default": "New"}
+           {"name": "status", "type": "choice", "label": "Status", "options": ["New", "Confirmed", "Preparing", "Out for delivery", "Delivered", "Cancelled"], "default": "New", "when": {"fulfilment": ["delivery", "both"]}},
+           {"name": "status", "type": "choice", "label": "Status", "options": ["New", "Confirmed", "Ready for pickup", "Collected", "Cancelled"], "default": "New", "when": {"fulfilment": "pickup"}}
          ]},
         {"name": "order_items", "label": "Items in an order", "role": "submission", "purpose": "Each item and how many",
          "fields": [
@@ -373,7 +374,8 @@
       "rules": [
         {"entity": "orders", "kind": "required_if", "when": {"fulfilment": "both"}, "params": {"field": "address", "when_field": "fulfilment", "when_value": "Delivery"}},
         {"entity": "orders", "kind": "lead_time", "when": {"pickup_time": "yes"}, "params": {"start": "needed_at", "hours": "$prep_hours"}},
-        {"entity": "orders", "kind": "status_flow", "params": {"field": "status", "moves": {"New": ["Confirmed", "Cancelled"], "Confirmed": ["Ready", "Cancelled"], "Ready": ["Done"]}}},
+        {"entity": "orders", "kind": "status_flow", "when": {"fulfilment": ["delivery", "both"]}, "params": {"field": "status", "moves": {"New": ["Confirmed", "Cancelled"], "Confirmed": ["Preparing", "Cancelled"], "Preparing": ["Out for delivery", "Cancelled"], "Out for delivery": ["Delivered"]}}},
+        {"entity": "orders", "kind": "status_flow", "when": {"fulfilment": "pickup"}, "params": {"field": "status", "moves": {"New": ["Confirmed", "Cancelled"], "Confirmed": ["Ready for pickup", "Cancelled"], "Ready for pickup": ["Collected"]}}},
         {"entity": "order_items", "kind": "unique_together", "params": {"fields": ["order_id", "item_id"]}, "when": {"item_options": "no"}}
       ]
     },

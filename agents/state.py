@@ -130,6 +130,8 @@ class RequestedItem(BaseModel):
     ] = "unresolved"
     resolved_to: Optional[str] = None          # feature_id, capability_id or "style"/"content"
     alternative_accepted: bool = False         # core unsupported item: the user accepted the alternative
+    own_reason: str = ""                       # chat agent: why not, in the words the owner was told (D-319); replaces the entry's text
+    own_alternative: str = ""                  # chat agent: the closest thing it offered, same words
     fit: Optional[WishFit] = None              # the model's checked fit judgement (D-307); None = fits, today's path
     fit_missing: bool = False                  # D-310: the model gave no fit judgement for this item (judged again)
 
@@ -269,6 +271,14 @@ class WishTalk(BaseModel):
     held_facts: list[str] = Field(default_factory=list)   # fact keys kept not sure while the wish is open (D-307)
 
 
+class ChatTurn(BaseModel):
+    """One message of the chat with the owner (forge-chatbot plan 5.4): what the owner wrote, or what FORGE said."""
+    who: Literal["owner", "forge"]
+    text: str
+    at: Optional[datetime] = None
+    quick_replies: list[str] = Field(default_factory=list)       # forge turns: the buttons shown under the message
+
+
 class ClarificationState(BaseModel):
     """Working data of the Clarification Agent. No other agent reads this."""
     status: Literal[
@@ -312,6 +322,9 @@ class ClarificationState(BaseModel):
     business_words: list[str] = Field(default_factory=list)      # owner's own quotes about the business, checked (D-306)
     core_feature_id: Optional[str] = None      # the model's main feature for the site, id and words checked (D-306)
     wish_talks: list[WishTalk] = Field(default_factory=list)     # talks about wishes that may not fit (D-306; empty on Day 1)
+    chat: list[ChatTurn] = Field(default_factory=list)           # the chat with the owner (chat agent, D-313; empty on the old path)
+    status_steps: dict[str, list[str]] = Field(default_factory=dict)   # "orders" -> ["New", "Confirmed", ...] the owner moves a row through (D-313)
+    promise_checks: int = 0                    # times the promise check ran before the summary (D-315)
     repairs_used: int = 0
     calls_used: int = 0                        # model calls made by this agent, checked against call_hard_cap
     risk_flags: list[str] = Field(default_factory=list)   # triggers for the model review (D-126)
@@ -406,6 +419,7 @@ class ClarifiedBrief(BaseModel):
     visitor_details: list[str] = Field(default_factory=list)  # what visitors must give, in the user's words; each
     # becomes a field in the plan's data (D-246, plan check 30)
     service_areas: list[str] = Field(default_factory=list)    # places the owner delivers to; a required choice (D-269)
+    status_steps: dict[str, list[str]] = Field(default_factory=dict)   # the owner's own status steps per kind of record (D-313)
     profile: list[BusinessFact] = Field(default_factory=list)  # exact copy of the clarification profile (never sent to a model)
     covered: list[CoveredRequest] = Field(default_factory=list)   # requests an existing field already does (Day 3)
     heard: list[HeardLine] = Field(default_factory=list)          # "What we heard from you", one line per request (Day 4)
@@ -811,6 +825,10 @@ class Limits(BaseModel):
     max_data_edits: int = 15                   # structured edits on the review screen, no model call (D-244)
     max_wish_followups: int = 2                # follow-up questions per wish talk, inside max_questions (D-306)
     wish_talk: bool = True                     # False: wishes take the old path exactly (D-306; nothing reads it on Day 1)
+    chat_agent: bool = False                   # True: the clarification is a chat with tools (forge-chatbot, D-315); False: the old graph
+    max_chat_steps: int = 8                    # tool steps per owner message
+    max_chat_messages: int = 20                # owner messages per chat, the first request included
+    max_promise_checks: int = 2                # promise checks before the summary; later findings are shown as "please check"
     max_run_cost_usd: float = 1.00             # PLACEHOLDER: spending cap per run, checked before each call (D-216)
 
 

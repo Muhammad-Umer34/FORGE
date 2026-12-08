@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 # task -> environment variable holding its model id
 _TASK_MODEL_ENV = {
     "clarification": "CLARIFICATION_MODEL",
+    "clarification_chat": "CLARIFICATION_CHAT_MODEL",   # the chat agent (forge-chatbot plan): judgement and tools
     "planning": "PLANNING_MODEL",            # design and text calls: the strongest model (plan v2 §1)
     "planning_fix": "PLANNING_FIX_MODEL",    # fix rounds and plan changes: a faster model
     "frontend_custom": "FRONTEND_MODEL",     # custom parts, the only model-written code (D-228)
@@ -66,7 +67,9 @@ MAX_OUTPUT_TOKENS = 32_768
 PRICES = {
     "gemini-2.5-pro": (1.25, 10.00),
     "gemini-3.8-flash": (0.75, 3.75),          # introductory price until 2026-12-31
-    "gemini-3.1-flash-lite": (0.75, 3.75),     # not listed: priced as Flash so the estimate is never low
+    "gemini-3.1-flash-lite": (0.25, 1.50),     # Vertex price list, global location, read 2026-12-08 (gemini-provider plan)
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-4-hydrogen": (1.50, 7.50),
     # Claude, Anthropic API list prices (platform.claude.com pricing, checked 2026-11-27), D-258. Haiku 5.5 is
     # priced for prompts under 100K tokens; FORGE's are far below.
     "claude-opus-5-5": (4.00, 20.00),
@@ -113,7 +116,7 @@ class BudgetExceededError(InvalidOutputError):
 
 
 # ---------------------------------------------------------------- one record per attempt (D-273)
-AGENT_OF_TASK = {"clarification": "clarification", "planning": "planning", "planning_fix": "planning",
+AGENT_OF_TASK = {"clarification": "clarification", "clarification_chat": "clarification", "planning": "planning", "planning_fix": "planning",
                  "frontend_custom": "frontend", "frontend_fix": "frontend", "frontend_variant": "frontend"}
 
 
@@ -233,6 +236,7 @@ def cost_of(model: str, prompt_tokens: int, completion_tokens: int, cache_read: 
 # included), thinking off. Each can be overridden in .env: CLAUDE_<TASK>_MODEL, CLAUDE_<TASK>_EFFORT.
 CLAUDE_TASKS = {
     "clarification": ("claude-sonnet-5-5", "low", 8_000, True),       # short extraction: speed matters most
+    "clarification_chat": ("claude-sonnet-5-5", "low", 8_000, True),  # the chat agent: one message plus its tool calls
     "planning": ("claude-sonnet-5-5", "medium", 16_000, False),
     "planning_fix": ("claude-sonnet-5-5", "medium", 16_000, False),
     "frontend_custom": ("claude-sonnet-5-5", "high", 16_000, False),  # the only model-written code
@@ -248,6 +252,8 @@ CLAUDE_TIMEOUT_SECONDS = 120          # a high-effort code call can pass Gemini'
 # OPENROUTER_<TASK>_FALLBACK, OPENROUTER_<TASK>_EFFORT.
 OPENROUTER_TASKS = {
     "clarification": ("openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "low"),   # short extraction (D-218)
+    # the chat agent judges and uses tools: the stronger model first (forge-chatbot Day 2; Muhammad: cost is no reason)
+    "clarification_chat": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "low"),
     "planning": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
     "planning_fix": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
     "frontend_custom": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "high"),
@@ -280,12 +286,18 @@ def effort_for(task: str) -> str:
 
 def provider() -> str:
     """'openrouter', 'vertex', 'studio' or 'claude' (D-258, D-272). LLM_PROVIDER decides; if it is not set, Vertex AI is used whenever
-    VERTEX_API_KEY exists. Primary and fallback model always use the same provider, so all spending
+    VERTEX_API_KEY or VERTEX_PROJECT exists. Primary and fallback model always use the same provider, so all spending
     lands on one bill (D-184)."""
     chosen = os.getenv("LLM_PROVIDER", "").strip().lower()
     if chosen in ("openrouter", "vertex", "studio", "claude"):
         return chosen
-    return "vertex" if os.getenv("VERTEX_API_KEY") else "studio"
+    return "vertex" if os.getenv("VERTEX_API_KEY") or os.getenv("VERTEX_PROJECT") else "studio"
+
+
+def vertex_adc_project() -> str:
+    """The Google Cloud project when Vertex AI is used with Application Default Credentials (`gcloud auth
+    application-default login`): VERTEX_PROJECT is set and there is no VERTEX_API_KEY. "" otherwise."""
+    return "" if os.getenv("VERTEX_API_KEY") else os.getenv("VERTEX_PROJECT", "").strip()
 
 
 # The Google SDK reads these two by itself and, in Vertex mode, prefers them over the key we pass,
@@ -310,8 +322,9 @@ def _check_vertex_environment() -> None:
     found = [name for name in _SDK_KEY_VARIABLES if os.getenv(name)]
     if found:
         raise ModelCallError(
-            f"{' and '.join(found)} is set, so the Google SDK would use it instead of VERTEX_API_KEY. "
-            "Rename it to STUDIO_API_KEY in FORGE-1/.env."
+            f"{' and '.join(found)} is set, so the Google SDK would use it instead of "
+            f"{'your Google login (ADC)' if vertex_adc_project() else 'VERTEX_API_KEY'}. "
+            "Rename it to STUDIO_API_KEY in FORGE-1/.env (or remove it)."
         )
 
 
@@ -368,6 +381,19 @@ def _google_client(model: str):
     # Imported here so modules that never call a model (and unit tests) do not need the provider package.
     from langchain_google_genai import ChatGoogleGenerativeAI
 
+    if provider() == "vertex" and vertex_adc_project():
+        # Vertex AI with Application Default Credentials: project and location instead of a key (no key is read).
+        # "global" is priced like AI Studio; a regional location costs 10% more.
+        return ChatGoogleGenerativeAI(
+            model=model,
+            project=vertex_adc_project(),
+            location=os.getenv("VERTEX_LOCATION", "global").strip() or "global",
+            vertexai=True,
+            max_output_tokens=MAX_OUTPUT_TOKENS,
+            temperature=0,
+            max_retries=0,
+            timeout=60,
+        )
     return ChatGoogleGenerativeAI(
         model=model,
         google_api_key=api_key(),
@@ -425,7 +451,12 @@ def _langchain_once(model: str, schema: type[T] | None, messages: list, task: st
     else:
         raw = llm.invoke(messages)
         result = {"raw": raw, "parsed": raw.text}
-    raw = result.get("raw")
+    _fill_langchain_record(model, result.get("raw"), record)
+    return result
+
+
+def _fill_langchain_record(model: str, raw, record: CallRecord) -> None:
+    """Model, call id, token counts and cost of a LangChain reply, onto the attempt's record."""
     meta = getattr(raw, "usage_metadata", None) or {}
     response = getattr(raw, "response_metadata", None) or {}
     record.model_used = response.get("model_name")
@@ -437,7 +468,6 @@ def _langchain_once(model: str, schema: type[T] | None, messages: list, task: st
         record.cache_write_tokens = int(details.get("cache_creation") or 0)
         record.reasoning_tokens = int((meta.get("output_token_details") or {}).get("reasoning") or 0)
         record.cost_usd, record.cost_source = reply_cost(model, meta, response)
-    return result
 
 
 def reply_cost(model: str, meta: dict, response_metadata: dict) -> tuple[float, str]:
@@ -641,6 +671,254 @@ def _structured(task: str, schema: type[T], system: str, user: str, usage: CallU
             raise InvalidOutputError(f"invalid structured output: {str(result.get('parsing_error'))[:300]}")
 
     return result["parsed"], usage
+
+
+# ---------------------------------------------------------------- agent turns with tools (forge-chatbot Day 2)
+@dataclass
+class ToolSpec:
+    """A tool the model may call. `args` is the Pydantic model of its arguments: it gives the model the JSON schema
+    and checks what the model sends before the tool runs."""
+    name: str
+    description: str
+    args: type[BaseModel]
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict
+
+
+@dataclass
+class ToolResult:
+    """What a tool tells the model. `ends_turn`: the turn stops after this tool (the message for the owner is ready)."""
+    content: str
+    ends_turn: bool = False
+
+
+@dataclass
+class AgentMessage:
+    """One message of an agent conversation, the same for every provider. `raw` is the provider's own reply, kept so
+    the next step can send it back untouched (Claude's thinking blocks must be returned as they came)."""
+    role: str                                   # user | assistant | tool
+    content: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    tool_call_id: str | None = None
+    name: str | None = None
+    raw: object = None
+
+
+@dataclass
+class AgentReply:
+    text: str
+    tool_calls: list[ToolCall]
+    raw: object = None
+    truncated: bool = False                     # the reply hit the output limit before it ended
+
+
+@dataclass
+class AgentTurn:
+    """What one turn did. stopped_by: tool (a tool ended the turn: `ender`), text (the model answered without a tool),
+    step_limit or budget (code stopped it). `messages` are the ones this turn added, to keep in the chat."""
+    messages: list[AgentMessage]
+    stopped_by: str
+    ender: str | None
+    text: str
+    steps: int
+    usage: CallUsage
+
+
+def _tool_schema(tool: ToolSpec) -> dict:
+    return tool.args.model_json_schema()
+
+
+def to_langchain_messages(system: str, messages: list[AgentMessage]) -> list:
+    """Agent messages as LangChain messages (OpenRouter, Vertex, AI Studio)."""
+    from langchain_core.messages import AIMessage, ToolMessage
+    out: list = [SystemMessage(content=system)]
+    for m in messages:
+        if m.role == "user":
+            out.append(HumanMessage(content=m.content))
+        elif m.role == "assistant":
+            out.append(m.raw if isinstance(m.raw, AIMessage) else AIMessage(
+                content=m.content, tool_calls=[{"id": c.id, "name": c.name, "args": c.arguments, "type": "tool_call"}
+                                                for c in m.tool_calls]))
+        else:
+            out.append(ToolMessage(content=m.content, tool_call_id=m.tool_call_id or "", name=m.name))
+    return out
+
+
+def to_claude_messages(messages: list[AgentMessage]) -> list[dict]:
+    """Agent messages for the Claude API: tool results go back in one user message after the assistant's tool calls."""
+    out: list[dict] = []
+    for m in messages:
+        if m.role == "user":
+            out.append({"role": "user", "content": m.content})
+        elif m.role == "assistant":
+            blocks = m.raw if isinstance(m.raw, list) and m.raw else (
+                ([{"type": "text", "text": m.content}] if m.content else [])
+                + [{"type": "tool_use", "id": c.id, "name": c.name, "input": c.arguments} for c in m.tool_calls])
+            out.append({"role": "assistant", "content": blocks})
+        else:
+            block = {"type": "tool_result", "tool_use_id": m.tool_call_id, "content": m.content}
+            if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], list):
+                out[-1]["content"].append(block)
+            else:
+                out.append({"role": "user", "content": [block]})
+    return out
+
+
+def _langchain_agent_once(model: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec], task: str,
+                          record: CallRecord) -> AgentReply:
+    llm = _llm(model, task).bind_tools([{"type": "function", "function": {
+        "name": t.name, "description": t.description, "parameters": _tool_schema(t)}} for t in tools])
+    raw = llm.invoke(to_langchain_messages(system, messages))
+    _fill_langchain_record(model, raw, record)
+    calls = [ToolCall(id=str(c.get("id") or f"call_{n}"), name=c["name"], arguments=c.get("args") or {})
+             for n, c in enumerate(getattr(raw, "tool_calls", None) or [])]
+    cut = (getattr(raw, "response_metadata", None) or {}).get("finish_reason") == "length"
+    return AgentReply(text=raw.text or "", tool_calls=calls, raw=raw, truncated=cut)
+
+
+def _claude_agent_once(model: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec], task: str,
+                       record: CallRecord) -> AgentReply:
+    request = _claude_request(model, [SystemMessage(content=system)], task)
+    request["messages"] = to_claude_messages(messages)
+    reply = _claude().messages.create(**request, tool_choice={"type": "auto"}, tools=[
+        {"name": t.name, "description": t.description, "input_schema": _tool_schema(t)} for t in tools])
+    _count_claude(model, reply, record)
+    if reply.stop_reason == "refusal":
+        category = getattr(getattr(reply, "stop_details", None), "category", None)
+        raise ModelRefusedError(f"Claude declined the request ({category or 'no category'})")
+    calls = [ToolCall(id=b.id, name=b.name, arguments=dict(b.input or {})) for b in reply.content if b.type == "tool_use"]
+    text = "".join(b.text for b in reply.content if b.type == "text")
+    return AgentReply(text=text, tool_calls=calls, raw=list(reply.content), truncated=reply.stop_reason == "max_tokens")
+
+
+def _agent_once(model: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec], task: str, usage: CallUsage,
+                attempt: int = 1, is_fallback: bool = False) -> AgentReply:
+    """One step's attempt. Like `_invoke_once`: whatever happens it is added to `usage` and handed to the recorder."""
+    record = _new_record(model, task, attempt, is_fallback)
+    started = time.perf_counter()
+    try:
+        once = _claude_agent_once if provider() == "claude" else _langchain_agent_once
+        return once(model, system, messages, tools, task, record)
+    except Exception as error:
+        record.status = "refused" if isinstance(error, ModelRefusedError) else "error"
+        record.error = _short(error)
+        raise
+    finally:
+        record.latency_ms = int((time.perf_counter() - started) * 1000)
+        record.finished_at = datetime.now(timezone.utc)
+        usage.add(record)
+        _emit(record)
+
+
+def _agent_step(system: str, messages: list[AgentMessage], tools: list[ToolSpec], task: str, usage: CallUsage) -> AgentReply:
+    """Primary model up to 3 attempts while errors are transient, then the fallback model once (as `_invoke_with_retries`)."""
+    primary = model_for(task)
+    last_error: Exception | None = None
+    for attempt in range(len(_BACKOFF_SECONDS) + 1):
+        if attempt:
+            time.sleep(_BACKOFF_SECONDS[attempt - 1])
+        try:
+            return _agent_once(primary, system, messages, tools, task, usage, attempt + 1)
+        except Exception as error:
+            last_error = error
+            if not _is_transient(error):
+                break
+    fallback = _fallback_model(task)
+    if fallback and fallback != primary:
+        try:
+            return _agent_once(fallback, system, messages, tools, task, usage, 1, is_fallback=True)
+        except Exception as error:
+            last_error = error
+    raise ModelCallError(f"{type(last_error).__name__}: {last_error}") from last_error
+
+
+TOO_LONG_NOTE = "Your last message was cut off because it was too long. Say it again more briefly."
+
+
+def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec],
+                   run_tool: Callable[[str, BaseModel], ToolResult], max_steps: int = 8,
+                   budget_usd: float | None = None) -> AgentTurn:
+    """
+    One turn of a conversation with tools: the model answers, calls tools, sees their results, and so on until a tool
+    ends the turn, it answers without a tool, or code stops it (`max_steps`; `budget_usd`, what the run may still
+    spend). `messages` are the chat so far; the turn does not change that list: `AgentTurn.messages` are the ones it
+    added.
+
+    Code stays in charge of the tools: unknown tool names and arguments that do not match the tool's Pydantic model
+    come back to the model as the tool's answer (it can correct itself inside the step limit); a tool that raises
+    gives the model a plain failure. A ModelCallError raised by a tool (it may call a model itself) or by a step
+    (provider failure, after retries and the fallback) is not caught: `error.usage` holds what was spent, and the
+    caller must drop what the tools changed, because the turn will be run again from the saved chat.
+    """
+    by_name = {t.name: t for t in tools}
+    usage, added = CallUsage(), []
+    ender, text, stopped, steps = None, "", "step_limit", 0
+    for steps in range(1, max_steps + 1):
+        if budget_usd is not None and budget_usd - usage.cost_usd <= 0:
+            _budget_blocked(task)                          # recorded as budget_blocked; not raised: the turn ends
+            stopped, steps = "budget", steps - 1
+            break
+        try:
+            reply = _agent_step(system, messages + added, tools, task, usage)
+        except ModelCallError as error:
+            error.usage = usage
+            raise
+        added.append(AgentMessage(role="assistant", content=reply.text, tool_calls=reply.tool_calls, raw=reply.raw))
+        if not reply.tool_calls:
+            if reply.truncated:                         # cut off: ask again, briefly (it counts as a step)
+                added.append(AgentMessage(role="user", content=TOO_LONG_NOTE))
+                continue
+            stopped, text = "text", reply.text
+            break
+        ended = False
+        for call in reply.tool_calls:
+            if ended:                                    # the turn is over: later calls of the same batch are not run
+                added.append(AgentMessage(role="tool", content="Not run: the turn had already ended.",
+                                          tool_call_id=call.id, name=call.name))
+                continue
+            try:
+                result = _run_tool(by_name, run_tool, call)
+            except ModelCallError as error:              # a tool that called a model: add its spending to the turn's
+                inner = getattr(error, "usage", None)
+                if inner:
+                    usage.calls += inner.calls
+                    usage.prompt_tokens += inner.prompt_tokens
+                    usage.completion_tokens += inner.completion_tokens
+                    usage.unknown_token_calls += inner.unknown_token_calls
+                    usage.latency_ms += inner.latency_ms
+                    usage.cost_usd += inner.cost_usd
+                    usage.models += inner.models
+                error.usage = usage
+                raise
+            added.append(AgentMessage(role="tool", content=result.content, tool_call_id=call.id, name=call.name))
+            if result.ends_turn:
+                ended, ender = True, call.name
+        if ended:
+            stopped = "tool"
+            break
+    return AgentTurn(messages=added, stopped_by=stopped, ender=ender, text=text, steps=steps, usage=usage)
+
+
+def _run_tool(by_name: dict[str, ToolSpec], run_tool: Callable[[str, BaseModel], ToolResult], call: ToolCall) -> ToolResult:
+    spec = by_name.get(call.name)
+    if spec is None:
+        return ToolResult(f"There is no tool called {call.name}. Use one of: {', '.join(by_name)}.")
+    try:
+        args = spec.args.model_validate(call.arguments)
+    except ValueError as error:                          # pydantic's ValidationError is a ValueError
+        return ToolResult(f"The arguments of {call.name} are not valid: {str(error)[:600]}")
+    try:
+        return run_tool(call.name, args)
+    except ModelCallError:
+        raise
+    except Exception:
+        logger.exception("Agent tool %s failed", call.name)
+        return ToolResult(f"The tool {call.name} failed. Try another way, or ask the owner.")
 
 
 # ---------------------------------------------------------------- file-output mode (Phase 3, D-228)
