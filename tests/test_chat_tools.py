@@ -35,7 +35,7 @@ def refused(result: ToolResult) -> bool:
 
 def test_every_tool_has_a_schema_and_a_description():
     specs = box().specs()
-    assert len(specs) == len({s.name for s in specs}) == 22
+    assert len(specs) == len({s.name for s in specs}) == 24
     for s in specs:
         assert s.description and s.args.model_json_schema()["type"] == "object"
 
@@ -395,3 +395,65 @@ def test_the_toolbox_runs_inside_the_agent_loop():
 def test_feature_details_tells_both_default_step_sets_of_orders():
     out = call(box(), "feature_details", feature_id="order-request").content
     assert "Out for delivery" in out and "Ready for pickup" in out and "builds exactly the steps saved" in out
+
+
+# ---- visitor calls (D-326): the chat composes a recipe from the owner's words, code checks it every time ----
+
+CALL_TEXT = FIRST + " Customers should have a page to track their order with the code and their phone."
+
+
+def with_orders() -> Toolbox:
+    b = box(CALL_TEXT)
+    assert not refused(call(b, "add_feature", feature_id="order-request", owner_words="People should order cakes on the site", reason="cake orders"))
+    return b
+
+
+def track(**over):
+    args = dict(title="Track your order", table="orders", op="find",
+                inputs=[{"name": "code", "match": "code"}, {"name": "phone", "match": "phone"}],
+                returns=["status", "created_at"], owner_words="a page to track their order with the code and their phone")
+    args.update(over)
+    return args
+
+
+def test_add_visitor_call_saves_a_tracking_page_and_shows_it_in_the_draft():
+    b = with_orders()
+    out = call(b, "add_visitor_call", **track())
+    assert not refused(out), out.content
+    assert [v.title for v in b.c.visitor_calls] == ["Track your order"]
+    assert b.c.visitor_calls[0].recipe["op"] == "find" and "phone" in b.c.visitor_calls[0].plain.lower()
+    assert "Track your order" in call(b, "view_draft").content
+
+
+def test_add_visitor_call_saves_a_cancel_and_a_list_by_email():
+    b = with_orders()
+    out = call(b, "add_visitor_call", **track(title="Cancel your order", op="set", returns=["status"], set_field="status", set_to="Cancelled",
+                                              owner_words="a page to track their order with the code and their phone"))
+    assert not refused(out), out.content
+    out = call(b, "add_visitor_call", **track(title="My orders", op="list", inputs=[{"name": "phone", "match": "phone"}]))
+    assert not refused(out), out.content
+    assert len(b.c.visitor_calls) == 2
+
+
+@pytest.mark.parametrize("over", [
+    dict(op="list", inputs=[{"name": "code", "match": "code"}]),                                   # browse: no phone or email typed
+    dict(returns=["status", "phone"]),                                                              # a personal column back
+    dict(returns=["status", "address"]),                                                            # personal
+    dict(table="not_a_table"),                                                                      # unknown record type
+    dict(op="set", returns=["status"], set_field="status", set_to="Teleported"),                    # not one of its options
+    dict(op="find", inputs=[{"name": "phone", "match": "phone"}]),                                  # find needs two inputs
+    dict(owner_words="zebra quantum pineapple"),                                                    # not the owner's words
+])
+def test_add_visitor_call_refuses_unsafe_or_invented_calls(over):
+    b = with_orders()
+    assert refused(call(b, "add_visitor_call", **track(**over)))
+    assert b.c.visitor_calls == []
+
+
+def test_add_visitor_call_refuses_a_second_one_with_the_same_title_and_remove_works():
+    b = with_orders()
+    assert not refused(call(b, "add_visitor_call", **track()))
+    assert refused(call(b, "add_visitor_call", **track()))
+    assert refused(call(b, "remove_visitor_call", title="Nothing here", owner_words="track their order"))
+    assert not refused(call(b, "remove_visitor_call", title="Track your order", owner_words="a page to track their order"))
+    assert b.c.visitor_calls == []

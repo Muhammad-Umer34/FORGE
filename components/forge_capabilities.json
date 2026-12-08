@@ -24,6 +24,12 @@
       "name": "A small special part made for this site",
       "what": "When nothing in the feature list does what the owner wants and it is not on the cannot list, FORGE can make one small special part for the site (for example a stamp card). It is checked when the site is built and can fail; it never takes payments, logins or outside services.",
       "covers": false
+    },
+    {
+      "id": "visitor-pages",
+      "name": "A page of its own where a visitor deals with their own record",
+      "what": "A visitor can look up, list or change one of their own records on a page of its own, for example track an order, see their own bookings or cancel a booking. The visitor types what proves it is theirs (the code they were given after sending, and the phone or email they gave) and sees only the status and the time, never the personal details. Each such page is saved with add_visitor_call from the owner's own words and the owner confirms it on the summary. It only works on records the site already keeps for visitors (orders, bookings, requests), the change is only to one of the record's own status choices, and the owner still moves a record along its normal steps in the dashboard. It is not a login or an account, and it cannot show live location or take payment.",
+      "covers": true
     }
   ],
   "halfway": [
@@ -36,11 +42,6 @@
       "id": "delivery-radius",
       "need": "A delivery radius or a distance check, such as \"within 5 km\"",
       "offer": "The distance is shown as text, and the owner can list the areas they deliver to. FORGE does not check a customer's address against the distance."
-    },
-    {
-      "id": "customer-order-updates",
-      "need": "Customers seeing the status of their own order",
-      "offer": "The owner changes each order's status in the dashboard and tells the customer by phone or WhatsApp. There is no page where a customer looks up an order yet."
     },
     {
       "id": "owner-notifications",

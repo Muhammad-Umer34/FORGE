@@ -22,11 +22,13 @@ async function dispatch(request: Request, ctx: Ctx, method: "GET" | "POST") {
     case "list": return data.GET(request, { params: table })
     case "times": return times.GET(request, { params: table })
     case "upload": return upload.POST(request)
-    case "lookup": {                                   // "track my order": only the code and the phone go to FORGE
-      const body = (await request.json().catch(() => null)) as { code?: unknown; phone?: unknown } | null
-      const code = String(body?.code ?? "").slice(0, 20)
-      const phone = String(body?.phone ?? "").slice(0, 30)
-      const answer = await forge(`${route.table}/lookup`, { method: "POST", body: { code, phone } })
+    case "recipe": {                                   // a call the site's list describes (track, cancel, ...): only what
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null   // the visitor typed goes on
+      const typed: Record<string, string> = {}
+      for (const [key, value] of Object.entries(body ?? {}).slice(0, 4)) {
+        if (/^[a-z][a-z0-9_]{0,20}$/.test(key)) typed[key] = String(value ?? "").slice(0, 100)
+      }
+      const answer = await forge(`call/${route.name}`, { method: "POST", body: typed })
       return Response.json(answer.body, { status: answer.status })
     }
     case "photo": return photo.GET(request, { params: Promise.resolve({ id: path[1] ?? "" }) })

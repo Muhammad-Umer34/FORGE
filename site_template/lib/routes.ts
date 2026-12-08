@@ -3,14 +3,20 @@
 // list existed has `routes: null` and keeps working as it always did (its table checks still apply).
 import file from "./routes.json"
 
-export type Kind = "submit" | "list" | "times" | "photo" | "upload" | "lookup"
-export interface Route { name: string; kind: Kind; method: "GET" | "POST"; table: string | null }
+export type Kind = "submit" | "list" | "times" | "photo" | "upload" | "recipe"
+export interface Recipe { op: "find" | "list" | "set"; table: string; inputs: { name: string; match: string }[] }
+export interface Route { name: string; kind: Kind; method: "GET" | "POST"; table: string | null; recipe?: Recipe }
 
 const routes = (file as { routes: Route[] | null }).routes
 
 /** Is this call named in the site's list? `null` list = an older site: everything its tables allowed still is. */
 export function listed(kind: Kind, table: string | null): boolean {
   return routes === null || routes.some((r) => r.kind === kind && r.table === table)
+}
+
+/** Does a call on this table ask the visitor for the code they were given? Then the form shows that code once sent. */
+export function usesCode(table: string): boolean {
+  return !!routes?.some((r) => r.kind === "recipe" && r.table === table && r.recipe?.inputs.some((i) => i.match === "id_prefix"))
 }
 
 /** A route by its name (for /api/site/<name>); null when the site has no such route. */
@@ -24,5 +30,5 @@ export const REFUSED: Record<Kind, string> = {
   times: "This form has no times to choose from.",
   photo: "Photo not found.",
   upload: "This site does not take photos.",
-  lookup: "This site has no way to check that.",
+  recipe: "This site has no way to do that.",
 }

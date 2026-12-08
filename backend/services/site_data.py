@@ -19,7 +19,6 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agents.database_generator.compile import FORMAT_CHECKS, ident
-from agents.database_generator.routes import can_lookup, phone_column
 from agents.planning.data_patterns import HIDES_ROW_NAMES
 
 MAX_TEXT = 10_000
@@ -342,32 +341,86 @@ def order_code(row_id) -> str:
     return str(row_id).replace("-", "")[:8].upper()
 
 
-_NOT_FOUND = "We could not find that. Please check the code and the phone number."
+_NOT_FOUND = "We could not find that. Please check what you typed and try again."
 
 
-def lookup(storage: Storage, table_name: str, payload: Any, conn=None) -> dict:
-    """A visitor checks the status of their own order or booking (D-324): the code they were given plus the phone number
-    they gave. Nothing else about the row is returned, and every miss gets the same answer, so it cannot be used to
-    find out who ordered."""
-    table = storage.table(table_name)
-    if not table or table["role"] != "submission" or _is_child(storage, table) or not can_lookup(table):
-        raise SiteDataError(404, "This site has no way to check that.")
-    code = re.sub(r"[^0-9a-f]", "", str(payload.get("code", "")).lower()) if isinstance(payload, dict) else ""
-    digits = re.sub(r"\D", "", str(payload.get("phone", ""))) if isinstance(payload, dict) else ""
-    if not (6 <= len(code) <= 12 and len(digits) >= 7):
-        raise SiteDataError(422, "Please type the code you were given and the phone number you used.")
-    phone = phone_column(table)
-    status = next(c for c in table["columns"] if c["name"] == "status")
-    with _site_tx(storage, conn) as conn:
-        rows = conn.execute(
-            f"SELECT id, status, created_at FROM {ident(storage.schema)}.{ident(table['name'])} "
-            f"WHERE replace(id::text, '-', '') LIKE %s AND right(regexp_replace({ident(phone)}, '\\D', '', 'g'), 9) = %s "
-            f"LIMIT 2", (code + "%", digits[-9:])).fetchall()
-    if len(rows) != 1:
-        raise SiteDataError(404, _NOT_FOUND)
-    row_id, current, placed = rows[0]
-    steps = [o for o in (status.get("options") or []) if o != "Cancelled"]
-    return {"code": order_code(row_id), "status": current, "placed_at": _json(placed), "steps": steps}
+def _matches(table: dict, recipe: dict, payload: Any) -> tuple[list[str], list]:
+    """SQL conditions and values for a recipe's inputs, from what the visitor typed. Every input must be there and
+    every one must match; the values only ever travel as parameters."""
+    if not isinstance(payload, dict):
+        raise SiteDataError(422, "Please fill in everything asked for.")
+    cols = {c["name"]: c for c in table["columns"]}
+    where: list[str] = []
+    values: list = []
+    for item in recipe["inputs"]:
+        raw = payload.get(item["name"])
+        if not isinstance(raw, str) or not raw.strip() or len(raw) > 100:
+            raise SiteDataError(422, "Please fill in everything asked for.", item["name"])
+        if item["match"] == "id_prefix":
+            code = re.sub(r"[^0-9a-f]", "", raw.lower())
+            if not 6 <= len(code) <= 12:
+                raise SiteDataError(422, "Please type the code exactly as it was given to you.", item["name"])
+            where.append("replace(id::text, '-', '') LIKE %s")
+            values.append(code + "%")
+            continue
+        col = cols[item["match"]]
+        if col["type"] == "phone":
+            digits = re.sub(r"\D", "", raw)
+            if len(digits) < 7:
+                raise SiteDataError(422, "Please type the phone number you used.", item["name"])
+            where.append(f"right(regexp_replace({ident(col['name'])}, '\\D', '', 'g'), 9) = %s")
+            values.append(digits[-9:])
+        else:
+            where.append(f"lower({ident(col['name'])}::text) = lower(%s)")
+            values.append(raw.strip())
+    return where, values
+
+
+def _shape(table: dict, recipe: dict, row: dict) -> dict:
+    out: dict = {}
+    for name in recipe["returns"]:
+        if name == "code":
+            out["code"] = order_code(row["id"])
+        elif name == "created_at":
+            out["created_at"] = _json(row["created_at"])
+        else:
+            out[name] = _json(row[name])
+    status = next((c for c in table["columns"] if c["name"] == "status"), None)
+    if "status" in recipe["returns"] and status and recipe["op"] != "list":
+        out["steps"] = [o for o in (status.get("options") or []) if o != "Cancelled"]
+    return out
+
+
+def run_recipe(storage: Storage, recipe: dict, payload: Any, conn=None) -> dict:
+    """Run one site call that is described by a recipe (agents/database_generator/recipes.py). The recipe is checked
+    against this site's own tables first; every miss gets the same plain answer, so it cannot be used to find out
+    who ordered or booked."""
+    from agents.database_generator.recipes import problems
+    if problems(recipe, storage.contract.get("tables", [])):
+        raise SiteDataError(404, "This site has no way to do that.")
+    table = storage.table(recipe["table"])
+    where, values = _matches(table, recipe, payload)
+    names = ["id", "created_at", *[n for n in recipe["returns"] if n not in ("code", "created_at")]]
+    select = f"SELECT {', '.join(dict.fromkeys(ident(n) for n in names))} FROM {ident(storage.schema)}.{ident(table['name'])}"
+    cond = " AND ".join(where)
+    keys = list(dict.fromkeys(names))
+    limit = recipe.get("limit", 10) if recipe["op"] == "list" else 2
+    try:
+        with _site_tx(storage, conn) as conn:
+            found = [dict(zip(keys, r)) for r in conn.execute(f"{select} WHERE {cond} ORDER BY created_at DESC LIMIT {int(limit)}",
+                                                              values).fetchall()]
+            if recipe["op"] == "list":
+                return {"rows": [_shape(table, recipe, r) for r in found]}
+            if len(found) != 1:
+                raise SiteDataError(404, _NOT_FOUND)
+            if recipe["op"] == "set":
+                change = recipe["set"]
+                conn.execute(f"UPDATE {ident(storage.schema)}.{ident(table['name'])} SET {ident(change['field'])} = %s "
+                             f"WHERE id = %s", (change["to"], found[0]["id"]))
+                found[0][change["field"]] = change["to"]
+            return _shape(table, recipe, found[0])
+    except psycopg.Error as error:
+        raise friendly(error, table, storage.contract) from error
 
 
 def list_public(storage: Storage, table_name: str, conn=None) -> list[dict]:

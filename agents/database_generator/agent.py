@@ -9,6 +9,7 @@ from typing import Callable
 from agents.database_generator import gate, provision
 from agents.file_store import active_store
 from agents.planning import data_patterns
+from agents.planning.site_calls import calls_for
 from agents.state import AgentArtifacts, BuildPlan, RunConfig
 
 TIME_ZONE = "Asia/Karachi"            # shortcut: one time zone for every site; ask the owner when FORGE serves other countries
@@ -47,7 +48,8 @@ def run(plan: BuildPlan, request_id: str, project_id: str, config: RunConfig, pr
     say(f"Database: designing {n} table{'s' if n != 1 else ''} with {rules} rule{'s' if rules != 1 else ''}")
     if not config.database:
         say("Database: storage is switched off for this run (FORGE_DATABASE=off); files only")
-        files = gate.compile_schema(plan.data_entities, provision.schema_for(project_id), TIME_ZONE).files()
+        files = gate.compile_schema(plan.data_entities, provision.schema_for(project_id), TIME_ZONE,
+                                    recipes=calls_for(plan)).files()
         files["db/seed.sql"] = gate.seed_sql(plan.data_entities, provision.schema_for(project_id), TIME_ZONE)
         return _save(request_id, files, "done", report, None)
     url = url or database_url()
@@ -59,7 +61,7 @@ def run(plan: BuildPlan, request_id: str, project_id: str, config: RunConfig, pr
     if not result.ok:
         say(f"Database: {result.message}. This is a FORGE bug, not yours.")
         raise DatabaseBuildError(result.message)
-    made = provision.provision(plan.data_entities, url, project_id, TIME_ZONE)
+    made = provision.provision(plan.data_entities, url, project_id, TIME_ZONE, recipes=calls_for(plan))
     if report is not None:                               # the Backend Agent's gate runs on this storage (D-247)
         report.update(db_role=made["role"], db_contract=made["contract"])
     if made["kept_old_schema"]:

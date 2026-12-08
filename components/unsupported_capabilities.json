@@ -306,24 +306,6 @@
     "alternativeText": "You mark an item as not available in your dashboard, and you change each order's status there (for example Out for delivery)."
   },
   {
-    "capability_id": "customer-order-status-page",
-    "group": "feature",
-    "tier": "partial",
-    "phrases": [
-      "track my order",
-      "order status page",
-      "customers check their order status",
-      "customer can see where their order is",
-      "track your order page"
-    ],
-    "reason": "A page where a customer looks up their own order is not available yet. You can change the status of every order in your dashboard.",
-    "alternativeComponents": [
-      "order-request-form",
-      "whatsapp-button"
-    ],
-    "alternativeText": "You change each order's status in your dashboard and tell the customer by phone or WhatsApp."
-  },
-  {
     "capability_id": "multi-language-switch",
     "group": "feature",
     "tier": "unsupported",

@@ -20,7 +20,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Callable, Optional
+from typing import Callable, Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -40,6 +40,7 @@ MAX_REPLY_WORDS = 120
 MAX_QUICK_REPLIES = 4
 MAX_ASSUMPTIONS = 8
 MAX_STATUS_STEPS = 8
+MAX_VISITOR_CALLS = 5
 END_KINDS = ("off_topic", "two_businesses", "account_action")
 LOOK_UPS = ("find_features", "feature_details", "check_limit")      # progress notes: "Checking: ..."
 NOT_SHOWN = ("view_draft", "set_language", "note_assumption")
@@ -150,6 +151,31 @@ class SetStatusSteps(BaseModel):
     proposed: bool = Field(default=False, description="True when some step names are FORGE's suggestion that the owner accepted.")
 
 
+class CallInput(BaseModel):
+    name: str = Field(description="A plain lower-case word for what the visitor types, for example phone.")
+    match: str = Field(description="'code' for the code the visitor was given after sending, or the column of the record the typed "
+                                   "value must equal (a phone or email column the visitor gave).")
+
+
+class AddVisitorCall(BaseModel):
+    title: str = Field(description="The page's title in the owner's words, for example 'Track your order'.")
+    intro: str = Field(default="", description="One short line under the title.")
+    table: str = Field(description="The record type from feature_details whose rows visitors reach (their own order, booking, request).")
+    op: Literal["find", "list", "set"] = Field(description="find: show one record of theirs. list: show all of theirs. set: change one "
+                                                           "field of one record to a fixed choice (for example cancel).")
+    inputs: list[CallInput] = Field(description="What the visitor types to prove the record is theirs: at least one phone or email "
+                                                "they gave. find and set need two (usually the code and the phone).")
+    returns: list[str] = Field(description="Columns shown back, never personal ones. 'code' and 'created_at' are allowed too.")
+    set_field: str = Field(default="", description="For set: the choice column to change, usually status.")
+    set_to: str = Field(default="", description="For set: the option to change it to, from the column's own options.")
+    owner_words: str
+
+
+class RemoveVisitorCall(BaseModel):
+    title: str = Field(description="The title of the visitor call the owner no longer wants.")
+    owner_words: str
+
+
 class NoteNotIncluded(BaseModel):
     capability_id: Optional[str] = Field(default=None, description="The id from check_limit; empty for an outside service not on the list.")
     asked: str = Field(description="What the owner asked for, in a few words.")
@@ -253,6 +279,8 @@ class Toolbox:
             ("no_visitor_actions", NoVisitorActions, "The owner wants visitors only to read the site: nothing to order, book or send.", self.no_visitor_actions),
             ("set_data_choice", SetDataChoice, "Save the owner's answer to a data choice a feature has (from feature_details).", self.set_data_choice),
             ("set_status_steps", SetStatusSteps, "Save the steps the owner moves orders, bookings or requests through on their dashboard.", self.set_status_steps),
+            ("add_visitor_call", AddVisitorCall, "Let visitors look up or change their own order, booking or request (track it, cancel it, list theirs) on a page of its own. Code checks it; refused when a stranger could browse or personal data would show.", self.add_visitor_call),
+            ("remove_visitor_call", RemoveVisitorCall, "Take a visitor call off the site because the owner asked.", self.remove_visitor_call),
             ("note_not_included", NoteNotIncluded, "The owner asked for something FORGE cannot do and was told so: save it so the summary shows it once.", self.note_not_included),
             ("note_assumption", NoteAssumption, "Save something you decided for the owner, so the summary shows it to check.", self.note_assumption),
             ("ask_owner", AskOwner, "Say something to the owner and wait for the answer. Ends your turn.", self.ask_owner),
@@ -393,6 +421,8 @@ class Toolbox:
             lines.append("Data choices: " + "; ".join(f"{k}={v}" for k, v in c.data_choices.items()) + ".")
         if c.status_steps:
             lines.append("Status steps: " + "; ".join(f"{k}: {' > '.join(v)}" for k, v in c.status_steps.items()) + ".")
+        if c.visitor_calls:
+            lines.append("Visitor pages: " + "; ".join(f"{v.title} ({v.plain})" for v in c.visitor_calls))
         if c.visitor_details:
             lines.append("Visitors tell: " + ", ".join(c.visitor_details) + ".")
         if c.service_areas:
@@ -633,6 +663,59 @@ class Toolbox:
             self.c.assumptions.append(Assumption(text=f"Steps for {table['label']}: {' > '.join(steps)}",
                                                  reason="FORGE suggested these names and the owner accepted them."))
         return ToolResult(f"Saved: {table['label']} move through {' > '.join(steps)}.")
+
+    def _call_tables(self) -> list[dict]:
+        """The record types visitors could reach, by their recipes: what the data would hold for the features now on the
+        site, as the compiler's table descriptions (the same form the engine checks a recipe against)."""
+        from agents.database_generator.compile import compile_schema
+        locked = {**profile.locked_choices(self.c)[0], **self.c.data_choices}
+        tables: dict[str, dict] = {}
+        for fid in sorted(self._on_site()):
+            for rid in data_patterns.recipes_for(fid, self.c.business_type)[:1]:
+                entities, _ = data_patterns.expand([{"pattern": rid, "switches": {}, "names": {}}], locked)
+                for t in compile_schema(entities, "check_chat").schema_json["tables"]:
+                    tables.setdefault(t["name"], t)
+        return list(tables.values())
+
+    def add_visitor_call(self, a: AddVisitorCall) -> ToolResult:
+        from agents.database_generator import recipes
+        from agents.state import VisitorCall
+        tables = self._call_tables()
+        mine = [t["name"] for t in tables if t["role"] == "submission"]
+        if a.table not in mine:
+            return self._no(f"{a.table} is not a record the site keeps for visitors. Records on this site: "
+                            f"{', '.join(mine) or 'none yet; add the feature that takes them first (orders, bookings, requests)'}.")
+        if not self._said(a.owner_words):
+            return self._not_said()
+        if len(self.c.visitor_calls) >= MAX_VISITOR_CALLS:
+            return self._no(f"at most {MAX_VISITOR_CALLS} visitor calls per site.")
+        title = _line(a.title, 60)
+        call_id = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:30]
+        if not title or not call_id or not call_id[0].isalpha():
+            return self._no("give the page a short title made of words.")
+        if any(v.call_id == call_id for v in self.c.visitor_calls):
+            return self._no(f"{title} is already on the site.")
+        recipe = {"op": a.op, "table": a.table,
+                  "inputs": [{"name": i.name, "match": "id_prefix" if i.match == "code" else i.match} for i in a.inputs],
+                  "returns": list(a.returns)}
+        if a.op == "set":
+            recipe["set"] = {"field": a.set_field, "to": a.set_to}
+        problems = recipes.problems(recipe, tables)
+        if problems:
+            return self._no("; ".join(problems) + ". Fix it, or tell the owner this cannot be done and offer the nearest thing.")
+        plain = recipes.describe(recipe, tables)
+        self.c.visitor_calls.append(VisitorCall(call_id=call_id, title=title, intro=_line(a.intro, 140), recipe=recipe,
+                                                owner_words=_line(a.owner_words, 200), plain=plain))
+        return ToolResult(f"Saved: the page '{title}'. {plain} It gets a page of its own.")
+
+    def remove_visitor_call(self, a: RemoveVisitorCall) -> ToolResult:
+        found = next((v for v in self.c.visitor_calls if v.title.lower() == a.title.strip().lower()), None)
+        if found is None:
+            return self._no(f"there is no visitor call called {a.title}. Saved: {', '.join(v.title for v in self.c.visitor_calls) or 'none'}.")
+        if not self._said(a.owner_words):
+            return self._not_said()
+        self.c.visitor_calls.remove(found)
+        return ToolResult(f"Removed: {found.title}.")
 
     def note_not_included(self, a: NoteNotIncluded) -> ToolResult:
         c = self.c

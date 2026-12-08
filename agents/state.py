@@ -324,6 +324,7 @@ class ClarificationState(BaseModel):
     wish_talks: list[WishTalk] = Field(default_factory=list)     # talks about wishes that may not fit (D-306; empty on Day 1)
     chat: list[ChatTurn] = Field(default_factory=list)           # the chat with the owner (chat agent, D-313; empty on the old path)
     status_steps: dict[str, list[str]] = Field(default_factory=dict)   # "orders" -> ["New", "Confirmed", ...] the owner moves a row through (D-313)
+    visitor_calls: list["VisitorCall"] = Field(default_factory=list)   # what visitors can do with their own record (D-326)
     promise_checks: int = 0                    # times the promise check ran before the summary (D-315)
     repairs_used: int = 0
     calls_used: int = 0                        # model calls made by this agent, checked against call_hard_cap
@@ -337,6 +338,19 @@ class ClarificationState(BaseModel):
 
 
 # ---------------------------------------------------------------- brief
+class VisitorCall(BaseModel):
+    """Something visitors can do with their own record, composed in the chat from the owner's words and checked by code
+    (agents/database_generator/recipes.py). It gets its own page; the engine runs the recipe. Never written by a model
+    after the chat: code copies it to the brief and the plan."""
+    call_id: str                               # a plain word, e.g. "track_orders": the call's name in the site's route list
+    title: str                                 # the page's title, e.g. "Track your order"
+    intro: str = ""                            # one line under the title
+    recipe: dict[str, Any] = Field(default_factory=dict)
+    labels: dict[str, str] = Field(default_factory=dict)     # input or field name -> the words the visitor sees
+    owner_words: str = ""                      # the owner's own words, the proof it was asked for
+    plain: str = ""                            # the same thing in plain words, for the summary
+
+
 class BriefFeature(BaseModel):
     """A feature the site will have. Carries the catalogue featureId only; Retrieval picks components (D-116)."""
     id: str                                    # catalogue featureId, or a slug for custom items
@@ -420,6 +434,7 @@ class ClarifiedBrief(BaseModel):
     # becomes a field in the plan's data (D-246, plan check 30)
     service_areas: list[str] = Field(default_factory=list)    # places the owner delivers to; a required choice (D-269)
     status_steps: dict[str, list[str]] = Field(default_factory=dict)   # the owner's own status steps per kind of record (D-313)
+    visitor_calls: list["VisitorCall"] = Field(default_factory=list)   # what visitors can do with their own record (D-326)
     profile: list[BusinessFact] = Field(default_factory=list)  # exact copy of the clarification profile (never sent to a model)
     covered: list[CoveredRequest] = Field(default_factory=list)   # requests an existing field already does (Day 3)
     heard: list[HeardLine] = Field(default_factory=list)          # "What we heard from you", one line per request (Day 4)
@@ -690,6 +705,7 @@ class BuildPlan(BaseModel):
     data_recipes: list[dict[str, Any]] = Field(default_factory=list)  # D-242: the recipes used, with their final
     # switch values ({pattern, switches, names, labels, feature_ids}); code re-expands them after an edit
     data_problems: list[str] = Field(default_factory=list)   # recipe choices code could not use (check 29)
+    visitor_calls: list[VisitorCall] = Field(default_factory=list)   # copied from the brief; each has its own page (D-326)
     api_routes: list[ApiRoute] = Field(default_factory=list)
     form_rules: list[FormRule] = Field(default_factory=list)
     dashboard_views: list[DashboardView] = Field(default_factory=list)

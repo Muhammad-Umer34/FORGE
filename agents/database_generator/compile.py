@@ -332,7 +332,8 @@ class _Rules:
 
 
 # ---------------------------------------------------------------- the whole schema
-def compile_schema(entities: list[DataEntity], schema: str, tz: str = "Asia/Karachi", gist: bool = True) -> Compiled:
+def compile_schema(entities: list[DataEntity], schema: str, tz: str = "Asia/Karachi", gist: bool = True,
+                   recipes: dict[str, dict] | None = None) -> Compiled:
     """Record types -> one SQL script that creates the schema (run inside a transaction), plus its JSON contract
     and a Mermaid ER diagram. Raises UnsafeName for anything that should have been caught by the plan checks."""
     if not SCHEMA_NAME.match(schema):
@@ -386,11 +387,12 @@ def compile_schema(entities: list[DataEntity], schema: str, tz: str = "Asia/Kara
               if r.enabled and r.params.get("start") and not r.params.get("via")}
     links += [f"CREATE INDEX ON {sch}.{ident(t)} ({ident(c)});" for t, c in sorted(starts)]
     sql = "\n\n".join(out + joins + links + rules_sql + comments) + "\n"
-    return Compiled(schema_sql=sql, schema_json=_contract(entities, schema, made, tz), er=er_diagram(entities),
+    return Compiled(schema_sql=sql, schema_json=_contract(entities, schema, made, tz, recipes), er=er_diagram(entities),
                     rules=made)
 
 
-def _contract(entities: list[DataEntity], schema: str, made: list[dict], tz: str) -> dict:
+def _contract(entities: list[DataEntity], schema: str, made: list[dict], tz: str,
+              recipes: dict[str, dict] | None = None) -> dict:
     """db/schema.json: what the Backend Agent reads (tables, columns, links, rules and their error names)."""
     by_rule = {m["rule_id"]: m for m in made}
 
@@ -406,7 +408,7 @@ def _contract(entities: list[DataEntity], schema: str, made: list[dict], tz: str
                      "visitor": f.name not in worked_out(e)} for f in e.fields],
         "rules": [{**by_rule[r.rule_id], "params": r.params} for r in e.rules if r.rule_id in by_rule]}
         for e in entities]
-    return {"schema": schema, "time_zone": tz, "tables": tables, "routes": build_routes(tables)}
+    return {"schema": schema, "time_zone": tz, "tables": tables, "routes": build_routes(tables, recipes)}
 
 
 def er_diagram(entities: list[DataEntity]) -> str:
