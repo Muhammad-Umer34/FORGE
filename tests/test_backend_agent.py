@@ -88,9 +88,23 @@ def test_files_are_written_without_storage(monkeypatch):
     monkeypatch.setattr(backend_agent, "active_store", lambda: store)
     lines = []
     out = backend_agent.run(salon_plan(), "req_b1", "test", RunConfig(), lines.append)
-    assert {f.path for f in out.files} == {"lib/forms.json", "lib/schemas.ts", "api/contract.json"}
+    assert {f.path for f in out.files} == {"lib/forms.json", "lib/schemas.ts", "api/contract.json", "lib/routes.json"}
     assert json.loads(store.read("req_b1")["api/contract.json"])["forms"] == {"booking.booking": "appointments"}
     assert lines[0]["message"].startswith("Backend: 1 form")
+
+
+@pytest.mark.parametrize("make", [salon_plan, bakery_plan])
+def test_the_site_gets_the_same_route_list_as_its_contract(make, monkeypatch):
+    """lib/routes.json (the site refuses an unlisted call) and the contract's list (FORGE refuses it) come from one
+    function, so they cannot differ."""
+    from agents.database_generator.compile import compile_schema
+    store = MemoryFileStore()
+    monkeypatch.setattr(backend_agent, "active_store", lambda: store)
+    plan = make()
+    backend_agent.run(plan, "req_b2", "test", RunConfig(), lambda _: None)
+    listed = json.loads(store.read("req_b2")["lib/routes.json"])["routes"]
+    assert listed == compile_schema(plan.data_entities, "site_abc123").schema_json["routes"]
+    assert any(r["kind"] == "submit" for r in listed)
 
 
 @requires_db

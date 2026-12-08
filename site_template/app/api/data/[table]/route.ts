@@ -2,6 +2,7 @@
 // secret key. FORGE checks again against the site's contract; the database has the final word.
 import { forge } from "@/lib/forge"
 import { schemas } from "@/lib/schemas"
+import { REFUSED, listed } from "@/lib/routes"
 
 type Ctx = { params: Promise<{ table: string }> }
 
@@ -11,6 +12,7 @@ function reply(status: number, body: Record<string, unknown>) {
 
 export async function POST(request: Request, ctx: Ctx) {
   const { table } = await ctx.params
+  if (!listed("submit", table)) return reply(404, { ok: false, message: REFUSED.submit })
   const schema = schemas[table]
   if (!schema) return reply(404, { ok: false, message: "This site does not take that form." })
   const body = await request.json().catch(() => null)
@@ -28,7 +30,9 @@ export async function POST(request: Request, ctx: Ctx) {
 
 export async function GET(_request: Request, ctx: Ctx) {
   const { table } = await ctx.params
-  if (!/^[a-z][a-z0-9_]{0,40}$/.test(table)) return reply(404, { ok: false, message: "No such list." })
+  if (!/^[a-z][a-z0-9_]{0,40}$/.test(table) || !listed("list", table)) {
+    return reply(404, { ok: false, message: REFUSED.list })
+  }
   const answer = await forge(table, { method: "GET" })
   return reply(answer.status, answer.body)
 }

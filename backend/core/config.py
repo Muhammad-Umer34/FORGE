@@ -51,6 +51,7 @@ class Settings:
     LIMIT_SITE_WRITES_PER_10MIN: int = int(os.getenv("LIMIT_SITE_WRITES_PER_10MIN", "60"))
     LIMIT_SITE_REVIEWS_PER_10MIN: int = int(os.getenv("LIMIT_SITE_REVIEWS_PER_10MIN", "10"))   # public reviews, per site
     LIMIT_SITE_UPLOADS_PER_10MIN: int = int(os.getenv("LIMIT_SITE_UPLOADS_PER_10MIN", "20"))   # visitor photos (D-270)
+    LIMIT_SITE_LOOKUPS_PER_10MIN: int = int(os.getenv("LIMIT_SITE_LOOKUPS_PER_10MIN", "40"))   # "track my order" checks (D-324)
     LIMIT_SITE_READS_PER_10MIN: int = int(os.getenv("LIMIT_SITE_READS_PER_10MIN", "600"))
     # How long project creation waits for the per-user lock before answering 503 (D-174)
     DB_LOCK_TIMEOUT_MS: int = int(os.getenv("DB_LOCK_TIMEOUT_MS", "3000"))
