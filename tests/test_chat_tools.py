@@ -1,0 +1,363 @@
+"""
+Forge-chatbot plan Day 3 (D-313): the tools of the chat agent. Each tool is tested for what it accepts and what it
+refuses, with no model at all: the tools are plain code. Nothing here names a business as a rule; the businesses in the
+messages are just owner text.
+"""
+import logging
+
+import pytest
+
+from agents.catalogue import load_catalogue
+from agents.clarification import tools
+from agents.clarification.tools import Toolbox
+from agents.gateway import ToolResult
+from agents.state import ChatTurn, ClarificationState, Limits
+from agents.clarification.slots import init_slots
+
+CAT = load_catalogue()
+FIRST = ("I run a small bakery in Johar Town. People should order cakes on the site and I deliver in DHA and Gulberg. "
+         "I want a green and warm look, my colour is #1a7f5a. Customers must give their name and phone.")
+
+
+def box(text: str = FIRST, limits: Limits | None = None, owner_replies: tuple[str, ...] = ()) -> Toolbox:
+    c = ClarificationState(slots=init_slots())
+    c.chat = [ChatTurn(who="owner", text=t) for t in owner_replies]
+    return Toolbox(c, CAT, limits or Limits(), text)
+
+
+def call(b: Toolbox, tool: str, **kwargs) -> ToolResult:
+    return b.run(tool, dict(b._tools)[tool][1](**kwargs))
+
+
+def refused(result: ToolResult) -> bool:
+    return result.content.startswith("Not saved")
+
+
+def test_every_tool_has_a_schema_and_a_description():
+    specs = box().specs()
+    assert len(specs) == len({s.name for s in specs}) == 22
+    for s in specs:
+        assert s.description and s.args.model_json_schema()["type"] == "object"
+
+
+# ---------------------------------------------------------------- look-ups
+def test_find_features_ranks_by_shared_words_and_says_what_each_does():
+    out = call(box(), "find_features", need="customers book an appointment time").content
+    assert out.splitlines()[0].startswith("- booking:")
+    assert "No library feature" in call(box(), "find_features", need="zzzz qqqq").content
+
+
+def test_feature_details_lists_data_choices_and_status_steps():
+    out = call(box(), "feature_details", feature_id="order-request").content
+    assert "Data choice orders." in out and "Status steps for table orders" in out
+    assert "There is no feature" in call(box(), "feature_details", feature_id="nope").content
+
+
+def test_check_limit_finds_cannot_halfway_and_can_do_entries():
+    assert call(box(), "check_limit", need="accept online payments with a card").content.startswith("CANNOT: online-payments")
+    assert "exact match" in call(box(), "check_limit", need="accept online payments with a card").content
+    assert "HALFWAY" in call(box(), "check_limit", need="promise delivery within 45 minutes").content
+    assert "CAN DO (owner-dashboard-status)" in call(box(), "check_limit", need="owner can change the order status").content
+    assert "Nothing on the sheet" in call(box(), "check_limit", need="zzzz qqqq").content
+
+
+def test_view_draft_says_what_is_missing():
+    b = box()
+    assert "not saved" in call(b, "view_draft").content
+    call(b, "set_business", business_type="bakery", goal="Take cake orders", owner_words="small bakery in Johar Town")
+    assert "bakery" in call(b, "view_draft").content
+
+
+# ---------------------------------------------------------------- business, style, language
+def test_set_business_needs_owner_words_and_fills_the_purpose_slot():
+    b = box()
+    assert refused(call(b, "set_business", business_type="bakery", goal="g", owner_words="we sell shoes"))
+    assert b.c.business_type is None
+    assert not refused(call(b, "set_business", business_type="bakery", goal="Take cake orders", owner_words="small bakery in Johar Town"))
+    assert b.c.business_type == "bakery" and b.c.slots[0].status == "answered"
+
+
+def test_set_style_checks_lists_and_the_colour_the_owner_wrote():
+    b = box()
+    out = call(b, "set_style", owner_words="green and warm look", personality="warm", hue_family="mauve", brand_colour="#1a7f5a")
+    assert b.c.personality == "warm" and b.c.hue_family is None and b.c.brand_colour == "#1a7f5a"
+    assert "hue_family must be one of" in out.content
+    bad = call(b, "set_style", owner_words="green and warm look", brand_colour="#ff0000")
+    assert "brand_colour must be a #rrggbb colour the owner wrote" in bad.content and b.c.brand_colour == "#1a7f5a"
+    assert refused(call(box(), "set_style", owner_words="make it neon", personality="bold"))
+
+
+def test_set_language():
+    b = box()
+    assert not refused(call(b, "set_language", code="ur-Latn")) and b.c.romanized and b.c.detected_language == "ur-Latn"
+    assert refused(call(b, "set_language", code="Urdu please"))
+
+
+# ---------------------------------------------------------------- features
+def test_add_feature_saves_a_real_feature_and_answers_the_visitor_action_slot():
+    b = box()
+    out = call(b, "add_feature", feature_id="order-request", owner_words="People should order cakes on the site", reason="cake orders")
+    assert not refused(out)
+    assert [m.feature_id for m in b.c.matches] == ["order-request"]
+    assert b.c.matches[0].source == "user_stated"
+    assert next(s for s in b.c.slots if s.name == "visitor_actions").status == "answered"
+    assert "already on the site" in call(b, "add_feature", feature_id="order-request", owner_words="order cakes", reason="x").content
+
+
+def test_add_feature_refuses_unknown_ids_invented_words_and_layout_parts():
+    b = box()
+    assert "not a feature id" in call(b, "add_feature", feature_id="made-up", owner_words="order cakes", reason="x").content
+    assert refused(call(b, "add_feature", feature_id="gallery", owner_words="show a photo wall of my cakes", reason="x"))
+    assert "added to every site" in call(b, "add_feature", feature_id="navigation", owner_words="order cakes", reason="x").content
+    assert not b.c.matches
+
+
+def test_add_feature_refuses_a_cannot_entry_unless_the_feature_is_its_own_alternative():
+    b = box("I want customers to pay online by card and also see a gallery")
+    bad = call(b, "add_feature", feature_id="gallery", owner_words="pay online by card", reason="x")
+    assert refused(bad) and "online-payments is on the cannot list" in bad.content
+    cap = CAT.capabilities["online-payments"]
+    alternative = cap.alternative_feature_ids[0]
+    assert not refused(call(b, "add_feature", feature_id=alternative, owner_words="pay online by card", reason="closest"))
+
+
+def test_a_later_owner_message_counts_as_owner_words():
+    b = box(owner_replies=("Please add a photo gallery of my cakes",))
+    out = call(b, "add_feature", feature_id="gallery", owner_words="add a photo gallery", reason="photos")
+    assert not refused(out) and b.c.matches[0].source == "user_confirmed"
+
+
+def test_remove_feature_takes_it_off_and_reopens_the_visitor_slot():
+    b = box()
+    call(b, "add_feature", feature_id="order-request", owner_words="order cakes on the site", reason="x")
+    assert refused(call(b, "remove_feature", feature_id="order-request", owner_words="I do not want that"))
+    b.c.chat.append(ChatTurn(who="owner", text="Actually leave out the ordering"))
+    assert not refused(call(b, "remove_feature", feature_id="order-request", owner_words="leave out the ordering"))
+    assert not b.c.matches and "order-request" in b.c.removed_feature_ids
+    assert next(s for s in b.c.slots if s.name == "visitor_actions").status == "missing"
+    assert refused(call(b, "remove_feature", feature_id="gallery", owner_words="leave out the ordering"))
+
+
+def test_adapt_feature_records_one_change_and_respects_the_limit():
+    b = box(limits=Limits(max_variant_sections=1))
+    call(b, "add_feature", feature_id="order-request", owner_words="order cakes on the site", reason="x")
+    call(b, "add_feature", feature_id="gallery", owner_words="order cakes", reason="x")
+    assert refused(call(b, "adapt_feature", feature_id="faq", change="x", owner_words="order cakes"))
+    assert not refused(call(b, "adapt_feature", feature_id="order-request", change="Ask for the cake message", owner_words="order cakes"))
+    item = next(i for i in b.c.requested_items if i.resolved_to == "order-request")
+    assert item.fit.build == "adapt" and item.fit.adapt_change == "Ask for the cake message"
+    assert "only 1 features" in call(b, "adapt_feature", feature_id="gallery", change="Round photos", owner_words="order cakes").content
+    assert refused(call(b, "adapt_feature", feature_id="order-request", change="take card payments", owner_words="order cakes"))
+
+
+def test_add_custom_part_checks_the_sheet_and_the_count():
+    b = box("I want a cake price calculator where customers choose size and layers", limits=Limits(max_custom_features=1))
+    ok = call(b, "add_custom_part", name="Cake price calculator", what_it_does="Shows a price from the size and layers chosen.",
+              cannot_promise=["It cannot take payment"], owner_words="cake price calculator")
+    assert not refused(ok)
+    item = b.c.requested_items[0]
+    assert item.resolution == "custom" and item.fit.agreed_name == "Cake price calculator" and "custom_item" in b.c.risk_flags
+    assert "can have 1 custom parts" in call(b, "add_custom_part", name="Other", what_it_does="Another thing.",
+                                              owner_words="price calculator").content
+
+
+def test_add_custom_part_refuses_what_the_sheet_says_forces_no():
+    b = box("I want a member login area with a private page")
+    out = call(b, "add_custom_part", name="Member area", what_it_does="A login for members to see a private page.", owner_words="member login area")
+    assert refused(out) and "cannot list" in out.content and not b.c.requested_items
+    assert refused(call(box("I want a checkout that takes payments"), "add_custom_part", name="Checkout",
+                        what_it_does="Customers pay by card here.", owner_words="checkout that takes payments"))
+
+
+# ---------------------------------------------------------------- facts, details, areas, data
+def test_record_fact_uses_the_profile_checks():
+    b = box()
+    assert refused(call(b, "record_fact", key="colour_of_door", value="red", owner_words="small bakery"))
+    assert refused(call(b, "record_fact", key="location", value="Model Town", owner_words="small bakery"))   # not in the words
+    out = call(b, "record_fact", key="location", value="Johar Town", owner_words="bakery in Johar Town")
+    assert "location = Johar Town" in out.content and any(f.key == "location" for f in b.c.profile)
+
+
+def test_record_fact_order_timing_is_an_enum():
+    b = box("Orders go out as soon as they come in, no pre-orders")
+    assert refused(call(b, "record_fact", key="order_timing", value="tomorrow", owner_words="as soon as they come in"))
+    assert not refused(call(b, "record_fact", key="order_timing", value="asap", owner_words="as soon as they come in"))
+    assert any(f.key == "order_timing" and f.value == "asap" for f in b.c.profile)
+
+
+def test_a_fact_the_owner_implies_adds_its_feature():
+    b = box("We have a bakery and we deliver or you can pick up")
+    call(b, "record_fact", key="fulfilment", value="both", owner_words="deliver or you can pick up")
+    assert any(m.feature_id == "order-request" for m in b.c.matches)
+
+
+def test_visitor_details_and_areas_need_owner_words():
+    b = box()
+    assert refused(call(b, "set_visitor_details", details=["address"], owner_words="your blood group"))
+    assert not refused(call(b, "set_visitor_details", details=["name", "phone"], owner_words="give their name and phone"))
+    assert b.c.visitor_details == ["name", "phone"]
+    assert not refused(call(b, "set_service_areas", areas=["DHA", "Gulberg"], owner_words="deliver in DHA and Gulberg"))
+    assert b.c.service_areas == ["DHA", "Gulberg"]
+    assert refused(call(b, "set_service_areas", areas=["Mars"], owner_words="deliver on Mars"))
+
+
+def test_no_visitor_actions_is_refused_when_one_is_on_the_site():
+    b = box("Just show my bakery and its menu, nothing to order")
+    call(b, "add_feature", feature_id="order-request", owner_words="its menu", reason="x")
+    assert "Remove it first" in call(b, "no_visitor_actions", owner_words="nothing to order").content
+    call(b, "remove_feature", feature_id="order-request", owner_words="nothing to order")
+    assert not refused(call(b, "no_visitor_actions", owner_words="nothing to order"))
+    assert next(s for s in b.c.slots if s.name == "visitor_actions").values == ["none"]
+
+
+def test_set_data_choice_checks_the_recipe_switch_and_option():
+    b = box()
+    recipe = tools.data_patterns.load()["orders"]
+    switch = next(s for s in recipe["switches"] if s.get("ask"))
+    value = switch["options"][0]["value"]
+    key = f"orders.{switch['id']}"
+    assert refused(call(b, "set_data_choice", recipe_switch="orders.nonsense", value=value, owner_words="order cakes"))
+    assert "is not an option" in call(b, "set_data_choice", recipe_switch=key, value="zzz", owner_words="order cakes").content
+    assert refused(call(b, "set_data_choice", recipe_switch=key, value=value, owner_words="never said this"))
+    assert not refused(call(b, "set_data_choice", recipe_switch=key, value=value, owner_words="order cakes"))
+    assert b.c.data_choices[key] == value
+    other = box()
+    assert not refused(call(other, "set_data_choice", recipe_switch=key, value=value, forge_decides=True))
+    assert other.c.assumptions and other.c.data_choices[key] == value
+
+
+# ---------------------------------------------------------------- status steps
+def test_status_steps_use_the_owners_names_and_keep_cancelled():
+    b = box("When an order comes in it is New, then Baking, then Out for delivery, then Delivered")
+    out = call(b, "set_status_steps", table="orders", steps=["New", "Baking", "Out for delivery", "Delivered"],
+               owner_words="then Baking, then Out for delivery, then Delivered")
+    assert not refused(out) and b.c.status_steps["orders"] == ["New", "Baking", "Out for delivery", "Delivered", "Cancelled"]
+
+
+def test_status_steps_refuse_invented_names_unless_proposed_and_accepted():
+    b = box("When an order comes in I confirm it, then it goes out")
+    words = "I confirm it, then it goes out"
+    out = call(b, "set_status_steps", table="orders", steps=["New", "Packed", "Dispatched"], owner_words=words)
+    assert refused(out) and "Packed, Dispatched" in out.content and not b.c.status_steps
+    assert not refused(call(b, "set_status_steps", table="orders", steps=["New", "Packed", "Dispatched"], owner_words=words, proposed=True))
+    assert b.c.assumptions and b.c.status_steps["orders"][0] == "New"
+
+
+def test_status_steps_check_table_start_and_size():
+    b = box()
+    assert "has no status steps" in call(b, "set_status_steps", table="menu_items", steps=["New", "x"], owner_words="order cakes").content
+    assert "first step" in call(b, "set_status_steps", table="orders", steps=["Baking", "New"], owner_words="order cakes", proposed=True).content
+    assert "2 to 8" in call(b, "set_status_steps", table="orders", steps=["New"], owner_words="order cakes").content
+    assert "2 to 8" in call(b, "set_status_steps", table="orders", steps=["New"] + [f"S{i}" for i in range(9)],
+                            owner_words="order cakes", proposed=True).content
+
+
+# ---------------------------------------------------------------- not included, assumptions
+def test_note_not_included_saves_one_unsupported_item_and_adds_the_offer_when_taken():
+    b = box("I want online card payments for the cake orders")
+    assert "not on the cannot list" in call(b, "note_not_included", capability_id="nope", asked="x", owner_words="card payments").content
+    assert refused(call(b, "note_not_included", capability_id="online-payments", asked="payments", owner_words="bitcoin"))
+    out = call(b, "note_not_included", capability_id="online-payments", asked="online card payments", owner_words="online card payments", offer_taken=True)
+    assert not refused(out)
+    item = b.c.requested_items[0]
+    assert item.resolution == "unsupported" and item.resolved_to == "online-payments" and item.alternative_accepted
+    assert b.c.matches and "Already saved" in call(b, "note_not_included", capability_id="online-payments", asked="online card payments",
+                                                  owner_words="online card payments").content
+
+
+def test_note_assumption_is_capped():
+    b = box()
+    for n in range(tools.MAX_ASSUMPTIONS):
+        assert not refused(call(b, "note_assumption", text=f"a{n}", reason="r"))
+    assert refused(call(b, "note_assumption", text="more", reason="r"))
+    assert refused(call(b, "note_assumption", text="<b>x</b>", reason="r"))
+
+
+# ---------------------------------------------------------------- conversation
+def test_ask_owner_ends_the_turn_and_fills_the_outbox():
+    b = box()
+    out = call(b, "ask_owner", message="Do you want cakes made to order or ready each day?", quick_replies=["To order", "Ready each day", "A mix", "x", "extra", "more"])
+    assert out.ends_turn and b.outbox.message.startswith("Do you want") and len(b.outbox.quick_replies) == 4
+
+
+def test_ask_owner_refuses_a_repeat_a_long_message_and_tags():
+    b = box()
+    b.c.chat = [ChatTurn(who="forge", text="What do you sell?")]
+    assert "same message" in call(b, "ask_owner", message="what do you  sell?").content
+    assert "over 120 words" in call(b, "ask_owner", message=" ".join(["word"] * 121)).content
+    assert refused(call(b, "ask_owner", message="<script>x</script>"))
+    assert b.outbox is None
+
+
+def test_show_summary_needs_purpose_and_visitor_actions_then_opens():
+    b = box()
+    out = call(b, "show_summary")
+    assert refused(out) and "what the site is for" in out.content and "what visitors do" in out.content and b.brief is None
+    call(b, "set_business", business_type="bakery", goal="Take cake orders", owner_words="small bakery in Johar Town")
+    call(b, "add_feature", feature_id="order-request", owner_words="order cakes on the site", reason="x")
+    out = call(b, "show_summary")
+    assert out.ends_turn and b.brief is not None and "order-request" in [f.id for f in b.brief.features]
+
+
+def test_show_summary_returns_the_promise_check_findings_to_the_agent():
+    b = box()
+    b.promise_check = lambda c, brief: ["you said yes to a rewards card that is not saved"]
+    call(b, "set_business", business_type="bakery", goal="g", owner_words="small bakery in Johar Town")
+    call(b, "add_feature", feature_id="order-request", owner_words="order cakes on the site", reason="x")
+    out = call(b, "show_summary")
+    assert refused(out) and "rewards card" in out.content and b.brief is None
+
+
+def test_show_summary_carries_the_status_steps_into_the_brief():
+    b = box("Bakery. When an order comes in it is New, then Baking, then Delivered. People order cakes.")
+    call(b, "set_business", business_type="bakery", goal="g", owner_words="Bakery")
+    call(b, "add_feature", feature_id="order-request", owner_words="People order cakes", reason="x")
+    call(b, "set_status_steps", table="orders", steps=["New", "Baking", "Delivered"], owner_words="New, then Baking, then Delivered")
+    call(b, "show_summary")
+    assert b.brief.status_steps["orders"][:3] == ["New", "Baking", "Delivered"]
+
+
+def test_end_not_a_website_only_when_nothing_about_a_site_is_known():
+    b = box("What is the capital of France?")
+    assert refused(call(b, "end_not_a_website", kind="greeting", message="Hello"))
+    out = call(b, "end_not_a_website", kind="off_topic", message="That is outside what FORGE does: it builds websites for businesses.")
+    assert out.ends_turn and b.c.reply.kind == "off_topic" and b.c.status == "replied"
+    known = box()
+    call(known, "set_business", business_type="bakery", goal="g", owner_words="small bakery")
+    assert "website chat" in call(known, "end_not_a_website", kind="off_topic", message="x").content and known.c.reply is None
+
+
+# ---------------------------------------------------------------- logging and the gateway
+def test_every_call_is_logged_with_its_outcome(caplog):
+    b = box()
+    with caplog.at_level(logging.WARNING, logger="forge.tool"):
+        call(b, "set_language", code="en")
+        call(b, "set_language", code="not a code")
+    lines = [r.getMessage() for r in caplog.records if r.name == "forge.tool"]
+    assert lines[0].startswith("tool set_language [saved]") and lines[1].startswith("tool set_language [refused]")
+
+
+def test_the_toolbox_runs_inside_the_agent_loop():
+    from agents import gateway
+    from agent_fakes import ScriptedModel, say
+    b = box()
+    script = ScriptedModel(
+        say("", ("set_business", {"business_type": "bakery", "goal": "Take cake orders", "owner_words": "small bakery in Johar Town"}),
+         ("add_feature", {"feature_id": "gallery", "owner_words": "never said", "reason": "x"})),
+        say("", ("ask_owner", {"message": "Cakes to order or ready each day?", "quick_replies": ["To order", "Ready each day"]})))
+    original = gateway._agent_once
+    gateway._agent_once = script
+    try:
+        turn = gateway.run_agent_turn("clarification_chat", "system", [gateway.AgentMessage(role="user", content=FIRST)],
+                                      b.specs(), b.run)
+    finally:
+        gateway._agent_once = original
+    assert turn.stopped_by == "tool" and turn.ender == "ask_owner" and b.outbox.quick_replies == ["To order", "Ready each day"]
+    assert b.c.business_type == "bakery" and not b.c.matches
+    refusal = [m for m in turn.messages if m.role == "tool"][1].content
+    assert refusal.startswith("Not saved")
+
+
+def test_feature_details_tells_both_default_step_sets_of_orders():
+    out = call(box(), "feature_details", feature_id="order-request").content
+    assert "Out for delivery" in out and "Ready for pickup" in out and "builds exactly the steps saved" in out

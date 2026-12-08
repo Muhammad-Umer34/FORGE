@@ -19,6 +19,11 @@ export function answerQuestion(projectId: string, requestId: string, answer: Use
   return apiFetch(`${one(projectId, requestId)}/answer`, { method: "POST", body: JSON.stringify(answer) });
 }
 
+/** The owner's next message in the clarification chat: typed text, or the text of a quick reply (D-316). */
+export function sendMessage(projectId: string, requestId: string, text: string): Promise<RequestEnvelope> {
+  return apiFetch(`${one(projectId, requestId)}/message`, { method: "POST", body: JSON.stringify({ text }) });
+}
+
 export function confirmBrief(projectId: string, requestId: string, decision: ConfirmationDecision): Promise<RequestEnvelope> {
   return apiFetch(`${one(projectId, requestId)}/confirmation`, { method: "POST", body: JSON.stringify(decision) });
 }

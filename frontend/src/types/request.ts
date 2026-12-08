@@ -234,8 +234,24 @@ export interface PlanDecision {
   edit?: DataEdit;
 }
 
+/** One message of the clarification chat (D-316). `who`: the owner's words or FORGE's. */
+export interface ChatMessage {
+  who: "owner" | "forge";
+  text: string;
+  quick_replies?: string[];
+}
+
+/** The chat while FORGE waits for the owner (forge-chatbot plan 5.9). Used instead of QuestionData when the chat is on. */
+export interface ChatData {
+  type: "chat";
+  messages: ChatMessage[];
+  quick_replies: string[];          // tap-to-send answers to FORGE's last message; may be empty
+  owner_messages_left: number;
+  max_messages: number;
+}
+
 export type RequestEnvelope =
-  | { request_id: string; status: "needs_clarification"; data: QuestionData }
+  | { request_id: string; status: "needs_clarification"; data: QuestionData | ChatData }
   | { request_id: string; status: "awaiting_confirmation"; data: ConfirmationData }
   | { request_id: string; status: "complete"; data: CompleteData }
   | { request_id: string; status: "out_of_scope"; data: OutOfScopeData }

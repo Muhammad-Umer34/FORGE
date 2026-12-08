@@ -208,9 +208,10 @@ def prompt_view(recipe_id: str, locked: dict[str, str]) -> dict:
     }
 
 
-def build(design, locked: dict[str, str]) -> tuple[list[DataEntity], list[dict], list[str]]:
+def build(design, locked: dict[str, str], status_steps: dict[str, list[str]] | None = None) -> tuple[list[DataEntity], list[dict], list[str]]:
     """Call 2's choices -> (record types, the recipes with their final switch values, problems). `design` is a
-    planning DataDesign: recipes expanded by code, extra fields added, custom record types converted."""
+    planning DataDesign: recipes expanded by code, extra fields added, custom record types converted. `status_steps`
+    are the owner's own steps by record type (clarification, D-313): they replace the recipe's steps."""
     instances, recipes = [], []
     for r in design.recipes:
         recipe = load().get(r.pattern)
@@ -241,8 +242,42 @@ def build(design, locked: dict[str, str]) -> tuple[list[DataEntity], list[dict],
             f.personal = f.personal or (e.role == "submission" and personal_name(f.name, f.type))
         by_name[e.name] = e
         entities.append(e)
+    problems += apply_status_steps(entities, status_steps or {}, {k: v for inst in instances for k, v in (inst.get("names") or {}).items() if v})
     finish(entities)
     return entities, recipes, problems
+
+
+def apply_status_steps(entities: list[DataEntity], steps_by_table: dict[str, list[str]], renames: dict[str, str]) -> list[str]:
+    """The owner's own status steps (D-313, forge-chatbot Day 4): the record type's status choice gets exactly these
+    steps and its status_flow rule moves one step at a time, with Cancelled (when it is a step) reachable from every
+    step before the last one. A record type the plan does not have, or steps that do not start where a new row starts,
+    are left as the recipe made them and reported (a record type the plan does not have is skipped quietly). Returns problems for the plan checks."""
+    problems: list[str] = []
+    for table, steps in steps_by_table.items():
+        e = next((x for x in entities if x.name == renames.get(table, table)), None)
+        if e is None:                                    # the site has no such record type (the feature was dropped): nothing to do
+            continue
+        status = next((f for f in e.fields if f.name == "status" and f.type == "choice"), None)
+        if status is None:
+            problems.append(f"status steps for '{table}', which has no status choice")
+            continue
+        if len(steps) < 2 or len(set(steps)) != len(steps) or steps[0] != status.options[0]:
+            problems.append(f"status steps for '{table}' must be 2 or more different steps starting with '{status.options[0]}'")
+            continue
+        if e.public_status and e.public_status not in steps:
+            problems.append(f"status steps for '{table}' must keep '{e.public_status}', which the public site reads")
+            continue
+        cancel = next((s for s in steps if s.lower() == "cancelled"), None)
+        path = [s for s in steps if s != cancel]
+        moves = {a: [b] + ([cancel] if cancel else []) for a, b in zip(path, path[1:])}
+        status.options, status.default = list(steps), steps[0]
+        rule = next((r for r in e.rules if r.kind == "status_flow"), None)
+        if rule is None:
+            rule = DataRule(rule_id="", kind="status_flow", params={"field": "status"})
+            e.rules.append(rule)
+        rule.params = {**rule.params, "field": "status", "moves": moves}
+        rule.locked = True
+    return problems
 
 
 _STOP = {"the", "a", "an", "their", "your", "our", "his", "her", "its", "of", "for", "and", "or", "to", "with", "s"}

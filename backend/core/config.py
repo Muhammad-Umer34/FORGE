@@ -29,6 +29,8 @@ class Settings:
     FORGE_BUILD_GATE: bool = os.getenv("FORGE_BUILD_GATE", "off").lower() == "on"
     # Database Agent (D-243): create each site's own schema in FORGE's database. Off unless set "on".
     FORGE_DATABASE: bool = os.getenv("FORGE_DATABASE", "off").lower() == "on"
+    # Clarification as a chat with tools (forge-chatbot, D-315, D-316). Off unless set "on": the old questions run.
+    FORGE_CHAT_AGENT: bool = os.getenv("FORGE_CHAT_AGENT", "off").lower() == "on"
 
 
     # PostgreSQL (Supabase). App database and a separate one for the integration tests (D-172).

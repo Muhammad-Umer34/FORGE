@@ -63,7 +63,7 @@ def test_business_block_is_empty_until_something_is_known_and_keeps_owner_words_
 
 def test_intake_prompt_has_the_new_rules_and_a_new_version():
     assert "business_words" in prompts.INTAKE_SYSTEM and "core_feature_id" in prompts.INTAKE_SYSTEM
-    assert prompts.PROMPT_VERSIONS["intake"] == "v6.16"
+    assert prompts.PROMPT_VERSIONS["intake"] == "v6.17"
 
 
 # ---------------------------------------------------------------- 1.2 business words and core feature, checked
@@ -271,7 +271,7 @@ def test_intake_rule_asks_the_model_to_judge_fit_in_its_own_words():
     for words in ("fit_decision", "ask_what_you_mean", "map_to_feature", "in your own words", "fit_evidence",
                   "is not a reason to ask", "build: how the wish is made", "not_possible"):
         assert words in rule
-    assert prompts.PROMPT_VERSIONS["intake"] == "v6.16"
+    assert prompts.PROMPT_VERSIONS["intake"] == "v6.17"
 
 
 def test_a_wish_without_fit_fields_takes_todays_path():
@@ -541,7 +541,7 @@ def test_wish_prompt_has_the_rules_and_shows_the_whole_talk():
                   "do not mention the tone", "The latest clear statement wins", "do not answer that other topic",
                   "understood: false", "owner_explained", "changed_mind", "is not a reason to ask", "build:"):
         assert words in rule, words
-    assert prompts.PROMPT_VERSIONS["wish"] == "v1.2" and prompts.PROMPT_VERSIONS["answer"] == "v6.3"
+    assert prompts.PROMPT_VERSIONS["wish"] == "v1.3" and prompts.PROMPT_VERSIONS["answer"] == "v6.3"
     business, features, unsupported = prompts.fit_blocks(
         ClarificationState(business_type="ladies salon", business_words=["ladies salon in Johar Town"]), CAT)
     user = prompts.wish_user(SALON, "I also want a menu", [("forge", MENU_QUESTION), ("owner", TEA)], 1, 2,
@@ -850,7 +850,7 @@ def to_summary_then_edit(graph, monkeypatch, edit: _Edit, turns=None):
 # ---------------------------------------------------------------- 4.1 the edit call judges fit too
 def test_edit_prompt_has_the_same_fit_rule_and_the_fit_blocks():
     assert prompts._FIT_RULE in prompts.EDIT_SYSTEM and prompts._FIT_RULE in prompts.INTAKE_SYSTEM
-    assert prompts.PROMPT_VERSIONS["edit"] == "v6.3"
+    assert prompts.PROMPT_VERSIONS["edit"] == "v6.4"
     user = prompts.edit_user([{"id": "booking", "name": "Booking"}], "add a food menu", "FEATURES", "CANNOT",
                              "Business (your earlier label): salon")
     assert user.index("THE BUSINESS SO FAR") < user.index("FEATURE LIST") < user.index("UNSUPPORTED LIST") \
@@ -1173,7 +1173,7 @@ def test_d310_prompts_ask_for_a_judgement_on_every_item_and_tie_two_features_to_
     first = prompts.wish_user("req", "a menu", [], 0, 2, [], "", "", "")
     assert "nothing yet" in first and "first look" in first
     assert "nothing yet" not in prompts.wish_user("req", "a menu", [("forge", "Q?")], 1, 2, [], "", "", "")
-    assert (prompts.PROMPT_VERSIONS["review"], prompts.PROMPT_VERSIONS["wish"]) == ("v6.3", "v1.2")
+    assert (prompts.PROMPT_VERSIONS["review"], prompts.PROMPT_VERSIONS["wish"]) == ("v6.3", "v1.3")
 
 
 def test_d310_p1_fits_with_two_features_is_asked_in_the_models_words_not_the_old_question(graph, monkeypatch, caplog):

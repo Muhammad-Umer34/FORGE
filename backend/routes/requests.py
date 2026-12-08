@@ -35,12 +35,12 @@ from agents.clarification import slots
 from agents.clarification.prompts import PROMPT_VERSIONS
 from agents.gateway import model_for, provider
 from agents.planning.nodes import plan_view
-from agents.state import STATE_VERSION, AgentArtifacts, Question, RequestInfo, RunConfig, initial_state
+from agents.state import STATE_VERSION, AgentArtifacts, Limits, Question, RequestInfo, RunConfig, initial_state
 from backend.core.config import settings
 from backend.core.deps import get_verified_user_id
 from backend.db.session import app_sessionmaker, get_session
 from backend.models.requests import (
-    ConfirmationDecision, CreateRequest, PlanDecision, RequestEnvelope, RequestSummary, UserAnswer,
+    ChatAnswer, ConfirmationDecision, CreateRequest, PlanDecision, RequestEnvelope, RequestSummary, UserAnswer,
 )
 from backend.services import call_records, limits
 from backend.services import requests as service
@@ -51,7 +51,7 @@ logger = logging.getLogger(__name__)
 _PAUSED = "FORGE stopped before finishing. Your progress is saved, so you can continue where you left off."
 _GONE = "This request can no longer be continued. Please start a new one."
 _UPDATED = "FORGE was updated since this request stopped. Please start it again."
-_SCREENS = {"question": "needs_clarification", "confirmation": "awaiting_confirmation",
+_SCREENS = {"question": "needs_clarification", "chat": "needs_clarification", "confirmation": "awaiting_confirmation",
             "plan_approval": "awaiting_plan_approval"}
 # Statuses whose run has ended but still holds the project's website, so Start over may cancel them.
 _FINISHED_WEBSITE = ("complete", "planned")
@@ -65,7 +65,9 @@ def _config(request_id: str) -> dict:
 def _run_config() -> RunConfig:
     cat = load_catalogue()
     return RunConfig(
-        model_per_task={task: f"{provider()}/{model_for(task)}" for task in ("clarification", "planning", "planning_fix")},
+        limits=Limits(chat_agent=settings.FORGE_CHAT_AGENT),          # D-316: the chat or the old questions
+        model_per_task={task: f"{provider()}/{model_for(task)}"
+                        for task in ("clarification", "clarification_chat", "planning", "planning_fix")},
         catalogue_version=cat.version,
         catalogue_hash=cat.catalogue_hash,
         unsupported_list_hash=cat.unsupported_list_hash,
@@ -155,9 +157,11 @@ async def _run(app, request_id: str, graph_input, durability: str = "sync") -> R
     recorder = await _call_recorder(app, request_id)
     try:   # "sync": each step is saved before the next one starts, so a crash loses at most the current step
         with gateway.recording(recorder) if recorder else nullcontext():   # every model call to llm_calls (D-273)
-            async for event in graph.astream(graph_input, tracing.run_config(request_id, ("studio",)),
-                                             durability=durability, stream_mode="custom"):
-                events.append(event)                     # progress lines from the build step (D-233)
+            async for chunk in graph.astream(graph_input, tracing.run_config(request_id, ("studio",)),
+                                             durability=durability, stream_mode="custom", subgraphs=True):
+                # subgraphs=True: the chat's "FORGE is checking" lines are written inside the clarification subgraph
+                # (D-316); each chunk is then (where it came from, the line)
+                events.append(chunk[1] if isinstance(chunk, tuple) else chunk)   # progress lines (D-233)
                 del events[:-_MAX_EVENTS]
     except Exception as error:   # a bug or an outage, never the user's fault
         logger.exception("Run %s stopped", request_id)
@@ -421,6 +425,23 @@ async def answer_question(body: UserAnswer, http: Request, request_id: str = Dep
         raise HTTPException(status.HTTP_409_CONFLICT, _STILL_WORKING)
 
 
+@router.post("/{request_id}/message", response_model=RequestEnvelope)
+async def send_message(body: ChatAnswer, http: Request, request_id: str = Depends(_owned_request),
+                       session: AsyncSession = Depends(get_session)):
+    """The owner's next message in the clarification chat (D-316): typed text, or the text of a quick reply they pressed.
+    The agent answers with its next message (`status` needs_clarification and `data.type` "chat") or the summary."""
+    if not body.text.strip():
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Please write a message.")
+    try:
+        async with service.one_step_at_a_time(request_id):
+            await _pending(http, request_id, "chat")
+            progress[request_id] = []                           # the "FORGE is checking" lines of this turn only
+            return await _record(http.app, session, await _run(http.app, request_id, Command(resume=body.model_dump()),
+                                                               durability="exit"))
+    except service.RunInProgress:
+        raise HTTPException(status.HTTP_409_CONFLICT, _STILL_WORKING)
+
+
 @router.post("/{request_id}/confirmation", response_model=RequestEnvelope)
 async def confirm_brief(body: ConfirmationDecision, http: Request, request_id: str = Depends(_owned_request),
                         user_id: uuid.UUID = Depends(get_verified_user_id), session: AsyncSession = Depends(get_session)):
@@ -451,6 +472,8 @@ async def _confirm(body: ConfirmationDecision, http: Request, request_id: str, u
                 await limits.take(session, (f"website-reads:user:{user_id}", settings.LIMIT_WEBSITE_READS_PER_USER_DAY, limits.DAY))
             except limits.RateLimited as error:
                 raise _limited(error, "You have reached today's limit for reading websites.")
+    if body.decision == "edit":
+        progress[request_id] = []                                # a change is a chat turn: its own progress lines (D-316)
     return await _record(http.app, session, await _run(http.app, request_id, Command(resume=body.model_dump())))
 
 

@@ -31,7 +31,8 @@ class RequestItem(BaseModel):
         default=None, description="The matching id from the UNSUPPORTED LIST, or null.")
     covered_by: Optional[str] = Field(
         default=None, description="Only when one of the EXISTING FIELDS already does what this item asks (such as "
-                                  "hiding an item that is not available): that field's id. Otherwise null.")
+                                  "hiding an item that is not available), or an entry of FORGE ALSO GIVES EVERY "
+                                  "SITE (not marked information only) is exactly what it asks: that id. Otherwise null.")
     is_core: bool = Field(default=False, description="True only if this item is the main purpose of the whole site.")
     retracted: bool = Field(default=False, description="True if the user takes this item back later in the request.")
 
@@ -248,6 +249,18 @@ class UserAnswer(BaseModel):
     kind: Literal["option", "you_decide", "other"]
     option_ids: list[str] = Field(default_factory=list)
     text: Optional[str] = Field(None, max_length=MAX_ANSWER_CHARS)
+
+
+class ChatAnswer(BaseModel):
+    """The owner's message in the chat (D-315): typed text, or the text of a quick reply they pressed."""
+    text: str = Field(max_length=MAX_ANSWER_CHARS)
+
+
+class PromiseFindings(BaseModel):
+    """What the promise check found before the summary (forge-chatbot plan 5.5, check 4). Empty lists = nothing to fix."""
+    said_yes_not_saved: list[str] = Field(default_factory=list, description="Things FORGE told the owner it would do that are not in the draft and not told as not included.")
+    asked_not_covered: list[str] = Field(default_factory=list, description="Things the owner asked for that are neither in the draft nor told to the owner as not included.")
+    said_yes_to_cannot: list[str] = Field(default_factory=list, description="Things FORGE said yes to that the cannot list says FORGE cannot do.")
 
 
 class ThemeSource(BaseModel):

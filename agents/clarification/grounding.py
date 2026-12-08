@@ -140,7 +140,8 @@ def ground_items(c: ClarificationState, cat: Catalogue, limits: Limits | None = 
 
         if item.retracted:
             item.resolution = "dropped_by_user"
-        elif item.covered_by and covered_field(item.covered_by, on_site, c.business_type):
+        elif item.covered_by and (covered_field(item.covered_by, on_site, c.business_type)
+                                  or covered_by_forge(item.covered_by, cat)):
             item.resolution, item.resolved_to = "covered", item.covered_by      # Day 3: the site already does it
         elif capability:
             item.resolution, item.resolved_to = "unsupported", capability
@@ -196,6 +197,13 @@ def covered_field(field: str, feature_ids: set, business_type: str | None) -> bo
     known = data_patterns.switch_fields().get(field or "")
     return bool(known) and any(known["recipe"] in data_patterns.recipes_for(f, business_type)
                                for f in feature_ids if f)
+
+
+def covered_by_forge(provided_id: str, cat: Catalogue) -> bool:
+    """True when the id is something FORGE gives every site that a request can be exactly (the owner dashboard, its
+    lists), from the capability sheet. The model only proposes the id; this decides (forge-chatbot Day 1)."""
+    provided = cat.provided.get(provided_id or "")
+    return bool(provided and provided.covers)
 
 
 def fact_value(c: ClarificationState, key: str) -> str | None:

@@ -7,13 +7,14 @@ import { ApiError } from "@/services/client";
 import { listRequests } from "@/services/projects";
 import {
   answerQuestion, cancelRequest, confirmBrief, createRequest, decidePlan, getRequest, readImageColours, resumeRequest, retryBuild,
-  followRun, BuildEvent, startPreview,
+  followRun, BuildEvent, sendMessage, startPreview,
 } from "@/services/requests";
 import { RequestSummary } from "@/types/auth";
 import { ConfirmationDecision, PlanDecision, ReplyData, RequestEnvelope, UserAnswer } from "@/types/request";
 import { ConfirmationPanel } from "./ConfirmationPanel";
 import { OutcomeView, StoppedView } from "./OutcomeView";
 import { PlanReview } from "./PlanReview";
+import { ChatThread } from "./ChatThread";
 import { QuestionCard } from "./QuestionCard";
 import { ComposerReply, RequestComposer } from "./RequestComposer";
 import { RequestHistory } from "./RequestHistory";
@@ -21,12 +22,13 @@ import { StartOverDialog } from "./StartOverDialog";
 import { BuildPanel } from "./BuildPanel";
 import { Step, StudioHeader } from "./StudioHeader";
 
-type Busy = "start" | "answer" | "confirm" | "restore" | "theme" | "plan" | "approve";
+type Busy = "start" | "answer" | "message" | "confirm" | "restore" | "theme" | "plan" | "approve";
 
 // Live runs took roughly 4-13 s per step; confirming now also plans the site (D-204), which takes longer.
 const PROGRESS: Record<Busy, string[]> = {
   start: ["Reading your request", "Matching it to what FORGE can build", "Preparing your next step"],
   answer: ["Saving your answer", "Checking what is still missing"],
+  message: ["FORGE is reading your message"],
   confirm: [
     "Locking in your choices", "Writing the checks for your finished site", "Finding the right parts for each feature",
     "Designing your pages", "Planning what your site stores", "Writing your text", "Checking the plan",
@@ -109,6 +111,7 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
   const [composerKey, setComposerKey] = useState(0);
   const [confirmingStartOver, setConfirmingStartOver] = useState(false);
   const [buildEvents, setBuildEvents] = useState<BuildEvent[]>([]);
+  const [chatLines, setChatLines] = useState<string[]>([]);   // FORGE's "Checking / Saved" lines for the chat reply in progress
   const replayed = useRef<string | null>(null);
   const openedCurrent = useRef(false);
 
@@ -184,7 +187,7 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
 
   // Each new screen (question, confirmation, outcome) starts at the top of the page.
   const screenKey = envelope
-    ? `${envelope.status}-${envelope.status === "needs_clarification" ? envelope.data.question_id : ""}`
+    ? `${envelope.status}-${envelope.status === "needs_clarification" && envelope.data.type === "question" ? envelope.data.question_id : ""}`
     : "composer";
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -220,7 +223,33 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
     if (envelope) run("answer", () => answerQuestion(projectId, envelope.request_id, a));
   };
 
+  // The chat (D-316): the reply comes back on the same call; the live "Checking / Saved" lines are read from the
+  // events stream meanwhile. A short wait first, so the stream is opened after the run has started.
+  const chatTurn = async (call: () => Promise<RequestEnvelope>, id: string): Promise<boolean> => {
+    let sent = false;
+    await run("message", async () => {
+      setChatLines([]);
+      new Promise<void>((resolve) => window.setTimeout(resolve, 400))
+        .then(() => followRun(projectId, id, (event) => {
+          if (event.message) setChatLines((lines) => [...lines, event.message as string]);
+        }))
+        .catch(() => undefined);                   // the lines are a convenience; the reply does not depend on them
+      const next = await call();
+      sent = true;
+      return next;
+    });
+    return sent;
+  };
+
+  const send = async (text: string): Promise<boolean> =>
+    envelope ? chatTurn(() => sendMessage(projectId, envelope.request_id, text), envelope.request_id) : false;
+
   const decide = (d: ConfirmationDecision) => {
+    if (d.decision === "edit" && envelope && envelope.status === "awaiting_confirmation") {
+      // a change on the summary is another chat message when the chat is on; the reply is the next message or summary
+      chatTurn(() => confirmBrief(projectId, envelope.request_id, d), envelope.request_id);
+      return;
+    }
     const kind: Busy = d.decision === "confirm" ? "confirm" : d.decision === "theme_source" ? "theme" : "answer";
     if (envelope) run(kind, () => confirmBrief(projectId, envelope.request_id, d));
   };
@@ -303,13 +332,13 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
       />
 
       <main id="main" className="relative z-[1] mx-auto w-full max-w-3xl flex-1 px-5 pt-12 pb-16 sm:px-8 sm:pt-16">
-        {(busy || opening) && <ProgressNote key={busy ?? "restore"} busy={busy ?? "restore"} />}
+        {((busy && busy !== "message") || opening) && <ProgressNote key={busy ?? "restore"} busy={busy ?? "restore"} />}
         {buildEvents.length > 0 && (
           <BuildPanel events={buildEvents} running={busy === "approve"} detailsHref={`/projects/${projectId}/details`}
                       projectId={projectId} />
         )}
 
-        <div aria-busy={busy !== null} className={busy ? "pointer-events-none opacity-50 transition-opacity duration-300" : "transition-opacity duration-300"}>
+        <div aria-busy={busy !== null} className={busy && busy !== "message" ? "pointer-events-none opacity-50 transition-opacity duration-300" : "transition-opacity duration-300"}>
           {!envelope && !opening && (
             <>
               <RequestComposer
@@ -333,7 +362,11 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
             </>
           )}
 
-          {envelope?.status === "needs_clarification" && (
+          {envelope?.status === "needs_clarification" && envelope.data.type === "chat" && (
+            <ChatThread key={envelope.request_id} chat={envelope.data} busy={busy !== null} error={error} lines={chatLines} onSend={send} />
+          )}
+
+          {envelope?.status === "needs_clarification" && envelope.data.type === "question" && (
             <QuestionCard key={envelope.data.question_id} question={envelope.data} busy={busy !== null} error={error} onAnswer={answer} />
           )}
 

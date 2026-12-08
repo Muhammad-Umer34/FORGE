@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from agents.clarification.prompts import MAX_PROMPT_CHARS
 
 # The answer bodies are the same models the graph validates on resume.
-from agents.clarification.schemas import ConfirmationDecision, UserAnswer
+from agents.clarification.schemas import ChatAnswer, ConfirmationDecision, UserAnswer
 from agents.planning.schemas import PlanDecision
 
 RequestStatus = Literal[
@@ -51,5 +51,5 @@ class RequestSummary(BaseModel):
     updated_at: datetime
 
 
-__all__ = ["CreateRequest", "RequestEnvelope", "RequestStatus", "RequestSummary", "UserAnswer", "ConfirmationDecision",
+__all__ = ["ChatAnswer", "CreateRequest", "RequestEnvelope", "RequestStatus", "RequestSummary", "UserAnswer", "ConfirmationDecision",
            "PlanDecision"]

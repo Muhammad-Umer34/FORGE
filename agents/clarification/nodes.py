@@ -10,23 +10,26 @@ because LangGraph re-runs a node from its first line when the run resumes (D-122
 from datetime import datetime, timezone
 from typing import Any
 
+from langgraph.config import get_stream_writer
 from langgraph.types import interrupt
 
 from agents.catalogue import Catalogue, load_catalogue
 from agents.clarification import acceptance, grounding, intent, policy, profile, prompts, slots, wish
 from agents.clarification import brief as briefs
 from agents.clarification.schemas import (
-    NO_VISITOR_ACTION, AnswerInterpretation, BriefReview, ConfirmationDecision, EditInterpretation, WishTurnDecision,
+    ChatAnswer, PromiseFindings, NO_VISITOR_ACTION, AnswerInterpretation, BriefReview, ConfirmationDecision, EditInterpretation, WishTurnDecision,
     IntakeOutput, GeneratedTests, UserAnswer,
 )
 from agents import reference_style, theming
 from agents.fallback_log import differs, fallback_decided
 from agents.planning import data_patterns
+from agents.clarification.tools import ShowSummary, Toolbox
 from agents.gateway import (
+    AgentMessage, run_agent_turn,
     SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, ModelCallError, call_structured, usage_of,
 )
 from agents.state import (
-    Assumption, BriefCheck, ClarificationState, ClarifiedBrief, FailureInfo, GraphState, Limits,
+    Assumption, BriefCheck, ChatTurn, ClarificationState, ClarifiedBrief, FailureInfo, GraphState, Limits,
     UsageSummary, WishTurn, budget_left, can_freeze, sum_usage,
 )
 
@@ -108,7 +111,149 @@ def question_payload(q, max_questions: int, reask: bool = False) -> dict:
 
 def confirmation_view(state: GraphState) -> dict:
     c, limits = state["clarification"], state["run_config"].limits
-    return briefs.confirmation_payload(state["brief"], c, limits, edit_allowed=slots.free_text_allowed(c, limits))
+    edit_allowed = chat_messages_left(c, limits) > 0 if limits.chat_agent else slots.free_text_allowed(c, limits)
+    return briefs.confirmation_payload(state["brief"], c, limits, edit_allowed=edit_allowed)
+
+
+# ---------------------------------------------------------------- the chat agent (forge-chatbot Day 5, D-315)
+SUMMARY_LINE = "Here is the summary of your site. Check it, then press Confirm, or tell me what to change."
+STUCK_LINE = ("I could not finish thinking that through. Could you say it another way, or tell me the one thing you most "
+              "want on the site?")
+
+
+def chat_messages_left(c: ClarificationState, limits: Limits) -> int:
+    """Owner messages still allowed: the first request counts as one."""
+    return max(0, limits.max_chat_messages - 1 - sum(1 for t in c.chat if t.who == "owner"))
+
+
+def chat_payload(state: GraphState) -> dict:
+    """What the client sees while the chat waits for the owner (forge-chatbot plan 5.9)."""
+    c, limits = state["clarification"], state["run_config"].limits
+    last = next((t for t in reversed(c.chat) if t.who == "forge"), None)
+    first = [{"who": "owner", "text": _prompt(state)}]
+    return {
+        "type": "chat",
+        "messages": first + [{"who": t.who, "text": t.text, "quick_replies": t.quick_replies} for t in c.chat],
+        "quick_replies": list(last.quick_replies) if last and c.chat[-1] is last else [],
+        "owner_messages_left": chat_messages_left(c, limits),
+        "max_messages": limits.max_chat_messages,
+    }
+
+
+def _chat_history(request: str, c: ClarificationState) -> list[AgentMessage]:
+    """The chat as the model reads it: owner words inside <user_text> tags. Tool calls of earlier turns are not kept; the
+    draft in the instructions shows what they saved."""
+    wrap = lambda text: f"<user_text>\n{text}\n</user_text>"       # noqa: E731
+    messages = [AgentMessage(role="user", content=wrap(request))]
+    for t in c.chat:
+        messages.append(AgentMessage(role="user", content=wrap(t.text)) if t.who == "owner"
+                        else AgentMessage(role="assistant", content=t.text))
+    return messages
+
+
+def _promise_check(state: GraphState, c: ClarificationState, cat: Catalogue, limits: Limits, tb: Toolbox,
+                   spent: list[UsageSummary]):
+    """The check before the summary (plan 5.5, check 4): one small model call reads the chat and the draft and lists what
+    FORGE promised and did not save, what the owner asked and nobody covered, and a yes said to a cannot. The first
+    `max_promise_checks` findings go back to the agent to fix; after that they are shown as "please check" notes."""
+    def check(_c: ClarificationState, brief) -> list[str]:
+        c.promise_checks += 1
+        talk = [("owner", _prompt(state))] + [(t.who, t.text) for t in c.chat]
+        try:
+            out, usage = _call(state, c, PromiseFindings, prompts.PROMISE_SYSTEM,
+                               prompts.promise_user(talk, tb.view_draft(None).content, cat.unsupported_summary()))
+        except InvalidOutputError as error:                 # a broken check never blocks the owner
+            spent.append(_spent(error))
+            return []
+        spent.append(usage)
+        findings = ([f"you told the owner yes, but it is not saved: {x}" for x in out.said_yes_not_saved]
+                    + [f"the owner asked for it and it is neither saved nor told as not included: {x}" for x in out.asked_not_covered]
+                    + [f"you said yes to something on the cannot list: {x}" for x in out.said_yes_to_cannot])
+        if c.promise_checks <= limits.max_promise_checks:
+            return findings + ["Fix these with tools or tell the owner, then call show_summary again."] * bool(findings)
+        c.assumptions += [Assumption(text=f"Please check: {x}", reason="Found when the summary was prepared.") for x in findings]
+        return []
+    return check
+
+
+def _progress_writer():
+    """Sends a plain line to the screen's progress stream (D-233); nothing when the graph is not streaming."""
+    try:
+        writer = get_stream_writer()
+    except RuntimeError:                                   # outside a graph run (scripts)
+        return None
+    return lambda message: writer({"agent": "clarification", "message": message})
+
+
+def agent_turn(state: GraphState) -> dict:
+    """One turn of the chat (D-315): the agent reads the chat and the draft, calls tools and either asks the owner,
+    opens the summary or ends the chat. Everything it saves is on a copy, so a turn that fails halfway changes nothing.
+    The pause for the owner is the next node, so a resume never runs the model again."""
+    c, limits, cat = _ctx(state)
+    request = _prompt(state)
+    if not c.chat and (category := policy.code_guard(policy.mask_private(state["request"].prompt))):
+        return {"clarification": _reply(c, "prohibited", "", category)}          # D-255, layer 1, as in intake
+    tb = Toolbox(c, cat, limits, request)
+    spent: list[UsageSummary] = []
+    tb.promise_check = _promise_check(state, c, cat, limits, tb, spent)
+    tb.notify = _progress_writer()
+    previous = state.get("brief")
+    c.status = "analysing"
+
+    if chat_messages_left(c, limits) == 0 and c.chat:                              # the message limit: summary with defaults
+        tb.promise_check = None
+        c.assumptions.append(Assumption(text="The chat limit was reached, so FORGE filled any gaps with defaults",
+                                        reason="Nothing was left to ask. Check the summary; it cannot be changed further."))
+        if (result := tb.show_summary(ShowSummary())).content.startswith("Not saved"):
+            missing = slots.apply_defaults(c, cat, limits)
+            result = tb.show_summary(ShowSummary())
+            if result.content.startswith("Not saved"):
+                return {"clarification": _fail(c, "agent_turn", "missing_info", result.content, missing=missing or None)}
+        text, stopped, ender = "", "tool", "show_summary"
+        usage = UsageSummary()
+    else:
+        system = prompts.chat_system(cat, profile.key_help(), tb.view_draft(None).content)
+        turn = run_agent_turn("clarification_chat", system, _chat_history(request, c), tb.specs(), tb.run,
+                              max_steps=limits.max_chat_steps, budget_usd=budget_left(state))
+        usage = _summary(turn.usage)
+        text, stopped, ender = turn.text, turn.stopped_by, turn.ender
+    total = sum_usage(usage, None)
+    for part in spent:
+        total = sum_usage(total, part)
+    update: dict = {"clarification": c, "usage": total}
+
+    if stopped == "budget":
+        update["clarification"] = _fail(c, "agent_turn", "system", SPENDING_LIMIT)
+    elif c.reply is not None:                                                       # end_not_a_website
+        c.chat.append(ChatTurn(who="forge", text=c.reply.message, at=datetime.now(timezone.utc)))
+    elif tb.brief is not None:                                                      # show_summary passed every check
+        tb.brief.version = previous.version + 1 if previous else 1
+        c.check = BriefCheck(passed=True)
+        c.status = "checking"
+        c.chat.append(ChatTurn(who="forge", text=" ".join(text.split()) or SUMMARY_LINE, at=datetime.now(timezone.utc)))
+        update["brief"] = tb.brief
+    else:
+        message = tb.outbox.message if tb.outbox else (" ".join(text.split()) if stopped == "text" and text.strip() else STUCK_LINE)
+        c.chat.append(ChatTurn(who="forge", text=message, quick_replies=tb.outbox.quick_replies if tb.outbox else [],
+                               at=datetime.now(timezone.utc)))
+        c.status = "awaiting_answer"
+    return update
+
+
+def await_owner(state: GraphState) -> dict:
+    """Interrupt only: the chat waits for the owner's message (a typed message or the text of a button). Nothing before
+    interrupt() changes anything, because a resume runs this node again from its first line (D-122)."""
+    raw = interrupt(chat_payload(state), response_schema=ChatAnswer)
+    answer = ChatAnswer.model_validate(raw if isinstance(raw, dict) else raw.model_dump())
+    c = state["clarification"].model_copy(deep=True)
+    clean, flags = prompts.sanitise(answer.text, prompts.MAX_ANSWER_CHARS)
+    c.input_flags += [f for f in flags if f not in c.input_flags]
+    if category := next((f.split(":", 1)[1] for f in flags if f.startswith("prohibited:")), None):
+        return {"clarification": _reply(c, "prohibited", "", category)}
+    if clean:
+        c.chat.append(ChatTurn(who="owner", text=" ".join(clean.split()), at=datetime.now(timezone.utc)))
+        c.status = "analysing"
+    return {"clarification": c}
 
 
 # ---------------------------------------------------------------- N0 - N2
@@ -426,7 +571,7 @@ def check_brief(state: GraphState) -> dict:
 
     review_notes: list[str] = []
     reviewed = c.check.reviewed_by_model if c.check else False
-    if not issues and c.risk_flags and not reviewed and slots.free_text_allowed(c, limits):
+    if not issues and c.risk_flags and not reviewed and slots.free_text_allowed(c, limits) and not limits.chat_agent:   # D-315: the promise check replaces it
         answers = [q.answer_text or ", ".join(q.answer_option_ids) for q in c.questions if q.answer_kind]
         try:   # optional call (D-126): a failure only skips the review
             out, usage = _call(state, c, BriefReview, prompts.REVIEW_SYSTEM,
@@ -532,6 +677,14 @@ def apply_confirmation(state: GraphState) -> dict:
             style.status, style.values, style.source = "missing", [], None   # the new source theme becomes the selection
         c.status = "drafting"                 # redraw the brief and the screen with the new theme
         return {"clarification": c}
+
+    if decision == "edit" and limits.chat_agent:             # D-315: a change is another chat message
+        text = (c.pending_edit_text or "").strip()
+        c.pending_edit_text = None
+        if text and chat_messages_left(c, limits) > 0:
+            c.chat.append(ChatTurn(who="owner", text=" ".join(text.split()), at=datetime.now(timezone.utc)))
+            c.check, c.status = None, "analysing"
+        return {"clarification": c}                          # no text or no message left: the summary is shown again
 
     if decision == "edit":
         update: dict = {"clarification": c}
