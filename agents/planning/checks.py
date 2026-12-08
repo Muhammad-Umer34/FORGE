@@ -58,11 +58,14 @@ def _structure(plan: BuildPlan, brief: ClarifiedBrief, retrieval: RetrievalResul
             out.append(f"4: '{c.component_id}' was not found for feature '{c.feature_id}'")
         elif c.component_id not in cat.components and c.component_id not in fixed.CODE_PART_NAMES:
             out.append(f"4: '{c.component_id}' is not a catalogue component")
-    own = [s for s in plan.custom_specs if s.spec_id != "custom-review-form"]      # the review form is drawn by code
+    own = [s for s in plan.custom_specs if s.spec_id != "custom-review-form"
+           and not s.spec_id.startswith("custom-call-")]                            # both are drawn by code
     if len(own) > limits.max_custom_features:
         out.append(f"4: {len(own)} custom parts, at most {limits.max_custom_features}")
     # 5. nothing from the "not included" list
     for s in plan.custom_specs:
+        if s.spec_id.startswith("custom-call-"):
+            continue                    # a visitor page was checked as a recipe, and its words are the owner's
         text = " ".join((s.name, s.purpose, *s.behaviour)).lower()
         for cap in cat.capabilities.values():
             hit = next((p for p in cap.phrases if re.search(rf"(?<!\w){re.escape(p.lower())}(?!\w)", text)), None)

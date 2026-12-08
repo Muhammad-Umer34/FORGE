@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import { money, useCart } from "@/lib/cart"
-import { listed } from "@/lib/routes"
+import { usesCode } from "@/lib/routes"
 
 export interface DataFormField {
   name: string
@@ -316,7 +316,7 @@ export function DataForm({ spec, className }: DataFormProps) {
       const answer = await res.json().catch(() => ({}))
       if (res.ok) {
         const thanks = answer.message || texts.successMessage || "Thank you, we've received it."
-        const keep = answer.code && listed("lookup", spec.table) ? ` Your code is ${answer.code}. Keep it to check your status.` : ""
+        const keep = answer.code && usesCode(spec.table) ? ` Your code is ${answer.code}. Keep it.` : ""
         setMessage({ ok: true, text: thanks + keep })
         setValues(start)
         try { window.sessionStorage.removeItem(draftKey) } catch { /* ignore */ }

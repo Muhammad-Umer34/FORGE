@@ -319,30 +319,66 @@ def test_reviews_through_the_routes_hidden_until_shown_then_a_flood_gets_a_plain
     assert "Too many requests" in third.json()["message"]
 
 
+def _with_recipes(storage, **recipes):
+    """The same site, as if its owner had asked for these calls (the engine only reads the contract)."""
+    return Storage(storage.project_id, storage.schema, storage.role, {**storage.contract, "routes": [
+        *storage.contract["routes"], *[{"name": n, "kind": "recipe", "method": "POST", "table": r["table"], "who": "visitor",
+                                         "limit": "recipe", "recipe": r} for n, r in recipes.items()]]})
+
+
 def test_a_visitor_can_track_their_booking_with_the_code_and_the_phone_only(site):
+    from agents.database_generator import recipes as rc
     s = site["storage"]
     saved = site_data.submit(s, "appointments", _booking(s, start_at=_slot(8, 10), phone="0300 7654321"))
     assert saved["code"] == saved["id"].replace("-", "")[:8].upper()
-    found = site_data.lookup(s, "appointments", {"code": saved["code"].lower(), "phone": "+92 300 7654321"})
+    found = site_data.run_recipe(s, rc.tracking("appointments"), {"code": saved["code"].lower(), "phone": "+92 300 7654321"})
     assert found["status"] == "New" and found["code"] == saved["code"] and "New" in found["steps"]
-    assert set(found) == {"code", "status", "placed_at", "steps"}      # no name, phone, notes or address ever comes back
+    assert set(found) == {"code", "status", "created_at", "steps"}     # no name, phone, notes or address ever comes back
     for wrong in ({"code": saved["code"], "phone": "0311 0000000"},          # right code, someone else's phone
                   {"code": "ffffffff", "phone": "0300 7654321"},             # right phone, a code that is not theirs
                   {"code": saved["code"][:4], "phone": "0300 7654321"}):      # too short to be a code
         with pytest.raises(SiteDataError) as refused:
-            site_data.lookup(s, "appointments", wrong)
+            site_data.run_recipe(s, rc.tracking("appointments"), wrong)
         assert refused.value.status in (404, 422)
-    with pytest.raises(SiteDataError, match="no way to check"):                # a public list has no owner to check for
-        site_data.lookup(s, "stylists", {"code": saved["code"], "phone": "0300 7654321"})
+    with pytest.raises(SiteDataError, match="no way to do that"):            # a table with no visitor-given phone
+        site_data.run_recipe(s, rc.tracking("stylists"), {"code": saved["code"], "phone": "0300 7654321"})
 
 
 def test_a_tracked_status_follows_the_owners_change(site):
+    from agents.database_generator import recipes as rc
     s = site["storage"]
     items = _ids(s, "catalogue_items")
     saved = site_data.submit(s, "orders", {"customer_name": "Sana", "phone": "0333 1112223", "fulfilment": "Pickup",
                                            "needed_at": _slot(7, 12), "items": [{"item_id": items[0], "quantity": 1}]})
     with psycopg.connect(_url(), autocommit=True) as conn:
         conn.execute(f'UPDATE "{s.schema}"."orders" SET status = %s WHERE id = %s', ("Confirmed", saved["id"]))
-    assert site_data.lookup(s, "orders", {"code": saved["code"], "phone": "03331112223"})["status"] == "Confirmed"
-    with pytest.raises(SiteDataError, match="no way to check"):                # an order's items are part of the order
-        site_data.lookup(s, "order_items", {"code": saved["code"], "phone": "03331112223"})
+    typed = {"code": saved["code"], "phone": "03331112223"}
+    assert site_data.run_recipe(s, rc.tracking("orders"), typed)["status"] == "Confirmed"
+    with pytest.raises(SiteDataError, match="no way to do that"):               # an order's items are part of the order
+        site_data.run_recipe(s, rc.tracking("order_items"), typed)
+
+
+def test_a_visitor_can_cancel_their_own_booking_and_the_rules_still_decide(site):
+    from agents.database_generator import recipes as rc
+    s = site["storage"]
+    saved = site_data.submit(s, "appointments", _booking(s, start_at=_slot(9, 10), phone="0301 5550000"))
+    typed = {"code": saved["code"], "phone": "0301 5550000"}
+    with pytest.raises(SiteDataError):                                       # someone else's phone changes nothing
+        site_data.run_recipe(s, rc.cancel("appointments"), {**typed, "phone": "0301 9990000"})
+    done = site_data.run_recipe(s, rc.cancel("appointments"), typed)
+    assert done["status"] == "Cancelled"
+    with psycopg.connect(_url()) as conn:
+        assert conn.execute(f'SELECT status FROM "{s.schema}"."appointments" WHERE id = %s', (saved["id"],)).fetchone()[0] == "Cancelled"
+    with pytest.raises(SiteDataError):                                       # a cancelled booking cannot be moved to Done
+        site_data.run_recipe(s, rc.cancel("appointments", to="Done"), typed)
+
+
+def test_a_list_recipe_shows_only_that_phone_numbers_rows(site):
+    from agents.database_generator import recipes as rc
+    s = site["storage"]
+    mine = site_data.submit(s, "appointments", _booking(s, start_at=_slot(10, 10), phone="0302 4440000"))
+    site_data.submit(s, "appointments", _booking(s, client_name="Other", start_at=_slot(10, 12), phone="0302 4441111"))
+    recipe = {"op": "list", "table": "appointments", "inputs": [{"name": "phone", "match": "phone"}],
+              "returns": ["code", "status", "start_at"]}
+    rows = site_data.run_recipe(s, recipe, {"phone": "0302 4440000"})["rows"]
+    assert [r["code"] for r in rows] == [mine["code"]] and set(rows[0]) == {"code", "status", "start_at"}

@@ -68,7 +68,6 @@ def test_the_list_matches_what_the_api_accepts_for_every_recipe(pattern_id):
             assert rt.allows(contract, "submit", name) == _submit_is_taken(storage, name), (pattern_id, switches, name)
             assert rt.allows(contract, "list", name) == _list_is_taken(storage, name), (pattern_id, switches, name)
             assert rt.allows(contract, "times", name) == _times_is_taken(storage, name), (pattern_id, switches, name)
-            assert rt.allows(contract, "lookup", name) == _lookup_is_taken(storage, name), (pattern_id, switches, name)
 
 
 def _submit_is_taken(storage, name) -> bool:
@@ -96,16 +95,6 @@ def _times_is_taken(storage, name) -> bool:
         site_data.availability(storage, name, "2030-01-01", {}, conn=_NoDb())
     except SiteDataError as error:
         return error.message != "This form has no times to choose from."
-    except _Reached:
-        return True
-    return True
-
-
-def _lookup_is_taken(storage, name) -> bool:
-    try:
-        site_data.lookup(storage, name, {}, conn=_NoDb())
-    except SiteDataError as error:
-        return error.message != "This site has no way to check that."
     except _Reached:
         return True
     return True
@@ -175,27 +164,76 @@ def test_a_listed_call_gets_past_the_list(monkeypatch):
     assert res.status_code == 201 and seen == ["appointments"]
 
 
-def test_orders_and_bookings_can_be_tracked_but_lists_and_messages_cannot():
-    orders = _contract("orders")
-    assert rt.allows(orders, "lookup", "orders")
-    assert not rt.allows(orders, "lookup", "order_items")      # an order's items are part of the order
-    assert rt.allows(_salon(), "lookup", "appointments")
-    assert not rt.allows(_salon(), "lookup", "stylists")       # a public list has no owner to check for
+from agents.database_generator import recipes as rc  # noqa: E402
 
 
-def test_a_lookup_needs_the_code_and_the_phone_before_it_touches_the_database():
+def test_a_site_has_only_the_recipes_its_owner_asked_for():
+    assert not [r for r in _contract("orders")["routes"] if r["kind"] == "recipe"]    # none by default
+    entities, _ = dp.expand([{"pattern": "orders"}])
+    contract = compile_schema(entities, "site_abc123", recipes={"track_orders": rc.tracking("orders"),
+                                                                 "cancel_orders": rc.cancel("orders")}).schema_json
+    listed = {r["name"]: r for r in contract["routes"] if r["kind"] == "recipe"}
+    assert set(listed) == {"track_orders", "cancel_orders"} and listed["track_orders"]["method"] == "POST"
+    assert rt.recipe_named(contract, "track_orders") == rc.tracking("orders")
+    assert rt.recipe_named(contract, "nothing_like_it") is None
+
+
+@pytest.mark.parametrize("recipe", [
+    {"op": "find", "table": "orders", "inputs": [{"name": "code", "match": "id_prefix"}], "returns": ["status"]},   # nothing personal to prove
+    {"op": "list", "table": "orders", "inputs": [{"name": "notes", "match": "notes"}], "returns": ["status"]},      # notes are not personal: browsable
+    {"op": "find", "table": "orders", "inputs": [{"name": "code", "match": "id_prefix"}, {"name": "phone", "match": "phone"}],
+     "returns": ["phone"]},                                                                                          # personal field back
+    {"op": "find", "table": "orders", "inputs": [{"name": "code", "match": "id_prefix"}, {"name": "phone", "match": "phone"}],
+     "returns": ["status", "address"]},                                                                              # personal field back
+    {"op": "set", "table": "orders", "inputs": [{"name": "code", "match": "id_prefix"}, {"name": "phone", "match": "phone"}],
+     "set": {"field": "status", "to": "Deleted"}, "returns": []},                                                    # not an option
+    {"op": "set", "table": "orders", "inputs": [{"name": "code", "match": "id_prefix"}, {"name": "phone", "match": "phone"}],
+     "set": {"field": "customer_name", "to": "x"}, "returns": []},                                                   # not a choice column
+    {"op": "find", "table": "order_items", "inputs": [{"name": "phone", "match": "phone"}, {"name": "c", "match": "id_prefix"}],
+     "returns": []},                                                                                                 # no phone there
+    {"op": "drop", "table": "orders", "inputs": [], "returns": []},
+    {"op": "find", "table": "no_such", "inputs": [], "returns": []},
+    "not a recipe",
+])
+def test_a_recipe_that_could_leak_or_cannot_run_is_refused(recipe):
+    tables = _contract("orders")["tables"]
+    assert rc.problems(recipe, tables), recipe
+    entities, _ = dp.expand([{"pattern": "orders"}])
+    contract = compile_schema(entities, "site_abc123", recipes={"bad": recipe} if isinstance(recipe, dict) else None).schema_json
+    assert rt.recipe_named(contract, "bad") is None                       # never listed, and never run if stored by hand
+    stored = {**contract, "routes": [{"name": "bad", "kind": "recipe", "method": "POST", "table": "orders",
+                                      "who": "visitor", "limit": "recipe", "recipe": recipe}]}
+    assert rt.recipe_named(stored, "bad") is None
+
+
+def test_the_good_recipes_are_clean():
+    for recipe in (rc.tracking("orders"), rc.cancel("orders")):
+        assert rc.problems(recipe, _contract("orders")["tables"]) == []
+    assert rc.problems({**rc.tracking("appointments"), "op": "list", "inputs": [{"name": "phone", "match": "phone"}]},
+                       _salon()["tables"]) == []
+
+
+def test_a_recipe_needs_the_inputs_before_it_touches_the_database():
     storage = Storage("p", "site_abc123", "role", _contract("orders"))
-    for payload in ({}, {"code": "ABCDEF12"}, {"phone": "03001234567"}, {"code": "12", "phone": "03001234567"}, "x"):
+    for payload in ({}, {"code": "ABCDEF12"}, {"phone": "03001234567"}, {"code": "12", "phone": "03001234567"}, "x",
+                    {"code": "ABCDEF12", "phone": "12"}):
         with pytest.raises(SiteDataError) as error:
-            site_data.lookup(storage, "orders", payload, conn=_NoDb())
+            site_data.run_recipe(storage, rc.tracking("orders"), payload, conn=_NoDb())
         assert error.value.status == 422
 
 
-def test_the_lookup_route_is_listed_limited_and_refused_when_unlisted(monkeypatch):
-    contract = {**_contract("orders"), "routes": []}
-    res = _call(contract, "POST", "/api/site-data/orders/lookup", monkeypatch, json={"code": "ABCDEF12", "phone": "0300123456"})
-    assert res.status_code == 404 and res.json()["message"] == "This site has no way to check that."
-    monkeypatch.setattr(api, "lookup", lambda storage, table, payload: {"code": "ABCDEF12", "status": "New",
-                                                                         "placed_at": "x", "steps": ["New"]})
-    res = _call(_contract("orders"), "POST", "/api/site-data/orders/lookup", monkeypatch, json={})
+def test_an_unrunnable_recipe_is_refused_even_if_it_reaches_the_engine():
+    storage = Storage("p", "site_abc123", "role", _contract("orders"))
+    with pytest.raises(SiteDataError) as error:
+        site_data.run_recipe(storage, {**rc.tracking("orders"), "returns": ["phone"]}, {}, conn=_NoDb())
+    assert error.value.status == 404
+
+
+def test_the_call_route_runs_a_listed_recipe_and_refuses_the_rest(monkeypatch):
+    entities, _ = dp.expand([{"pattern": "orders"}])
+    listed = compile_schema(entities, "site_abc123", recipes={"track_orders": rc.tracking("orders")}).schema_json
+    res = _call(_contract("orders"), "POST", "/api/site-data/call/track_orders", monkeypatch, json={})
+    assert res.status_code == 404 and res.json()["message"] == "This site has no way to do that."
+    monkeypatch.setattr(api, "run_recipe", lambda storage, recipe, payload: {"code": "ABCDEF12", "status": "New"})
+    res = _call(listed, "POST", "/api/site-data/call/track_orders", monkeypatch, json={})
     assert res.status_code == 200 and res.json()["status"] == "New"

@@ -177,7 +177,9 @@ def routes_json(plan: BuildPlan) -> str:
     can refuse an unlisted call before it reaches FORGE. Made from the plan's record types by the SQL compiler's own
     rules, so the two lists cannot differ."""
     from agents.database_generator.compile import compile_schema
-    routes = compile_schema(plan.data_entities, "check_routes").schema_json["routes"] if plan.data_entities else []
+    from agents.planning.site_calls import calls_for
+    routes = (compile_schema(plan.data_entities, "check_routes", recipes=calls_for(plan)).schema_json["routes"]
+              if plan.data_entities else [])
     return json.dumps({"routes": routes}, indent=2) + "\n"
 
 

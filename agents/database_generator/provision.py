@@ -52,14 +52,15 @@ def _real_rows(conn, schema: str) -> int:
                for (t,) in tables)
 
 
-def provision(entities: list[DataEntity], url: str, project_id: str, tz: str = "Asia/Karachi") -> dict:
+def provision(entities: list[DataEntity], url: str, project_id: str, tz: str = "Asia/Karachi",
+              recipes: dict[str, dict] | None = None) -> dict:
     """Create (or recreate) the site's schema with its tables, rules and sample rows, in one transaction."""
     schema = schema_for(project_id)
     role = role_for(schema)
     kept = None
     with connect(url) as conn:
         gist = bool(conn.execute("SELECT 1 FROM pg_available_extensions WHERE name = 'btree_gist'").fetchone())
-        compiled = compile_schema(entities, schema, tz, gist=gist)
+        compiled = compile_schema(entities, schema, tz, gist=gist, recipes=recipes)
         with conn.transaction():
             conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (schema,))   # one rebuild at a time
             if conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema,)).fetchone():

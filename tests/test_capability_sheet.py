@@ -85,8 +85,6 @@ def test_managing_orders_or_their_status_is_not_an_admin_panel_or_tracking_limit
 @pytest.mark.parametrize("words,capability", [
     ("I want an admin panel for my website", "admin-dashboard-cms"),
     ("a CMS so I can edit the site myself", "admin-dashboard-cms"),
-    ("customers should be able to track my order on a page", "customer-order-status-page"),
-    ("an order status page for customers", "customer-order-status-page"),
     ("show where the rider is on a map, live delivery tracking", "inventory-delivery-tracking"),
     ("show stock levels for every product", "inventory-delivery-tracking"),
 ])
@@ -98,9 +96,8 @@ def test_the_admin_panel_reason_says_where_the_owner_manages_things():
     admin = CAT.capabilities["admin-dashboard-cms"]
     assert "no admin panel" in admin.reason.lower() and "status" in admin.reason and "dashboard" in admin.reason
     assert "back office" not in admin.phrases and "manage orders in a dashboard" not in admin.phrases
-    tracking = CAT.capabilities["customer-order-status-page"]
-    assert "dashboard" in tracking.alternative_text and "WhatsApp" in tracking.alternative_text
-    assert "status" in tracking.reason
+    assert "customer-order-status-page" not in CAT.capabilities           # D-326: a visitor page is now provided
+    assert "visitor-pages" in CAT.provided and "add_visitor_call" in CAT.provided["visitor-pages"].what
 
 
 # ---------------------------------------------------------------- a request for what FORGE already gives

@@ -130,7 +130,7 @@ def test_all_chat_tools_convert_to_gemini_function_declarations():
     tools = [{"type": "function", "function": {"name": t.name, "description": t.description, "parameters": gateway._tool_schema(t)}}
              for t in box.specs()]
     declared = fu.convert_to_genai_function_declarations(tools)[0].function_declarations
-    assert [d.name for d in declared] == [t["function"]["name"] for t in tools] and len(declared) == 22
+    assert [d.name for d in declared] == [t["function"]["name"] for t in tools] and len(declared) == 24
 
 
 def test_the_new_gemini_models_have_their_own_prices():

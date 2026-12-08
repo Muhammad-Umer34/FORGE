@@ -210,6 +210,66 @@ def _together_pages(site: SiteDesign, pages: list[PlannedPage], comps: list[Plan
                                           component_id=fixed.SEO[1], feature_id=fixed.SEO[2]))
 
 
+CALL_PREFIX = "custom-call-"
+
+
+def _visitor_pages(brief: ClarifiedBrief, pages: list[PlannedPage], comps: list[PlannedComponent],
+                   specs: dict[str, CustomComponentSpec]) -> None:
+    """What visitors can do with their own record (D-326): each call the owner asked for gets a page of its own, with the
+    usual header and search head, and one section that code draws from the call's recipe. No model writes any of it."""
+    for call in brief.visitor_calls:
+        pid = call.call_id
+        if any(p.page_id == pid for p in pages):
+            continue
+        route, n = "/" + pid.replace("_", "-"), 1
+        while any(p.route == route for p in pages):
+            n += 1
+            route = f"/{pid.replace('_', '-')}-{n}"
+        spec_id = CALL_PREFIX + pid.replace("_", "-")
+        file, export = custom_file(spec_id)
+        specs[spec_id] = CustomComponentSpec(spec_id=spec_id, feature_id=pid, name=call.title, page=pid, purpose=call.plain,
+                                             file=file, export_name=export)
+        pages.append(PlannedPage(page_id=pid, route=route, title=call.title, in_menu=False, purpose=call.plain))
+        header = section_id(pid, "header")
+        comps.append(PlannedComponent(section_id=header, page=pid, role="layout", component_id=fixed.PAGE_HEADER[0],
+                                      feature_id=fixed.PAGE_HEADER[1]))
+        comps.append(PlannedComponent(section_id=section_id(pid, fixed.SEO[0]), page=pid, role="layout",
+                                      component_id=fixed.SEO[1], feature_id=fixed.SEO[2]))
+        comps.append(PlannedComponent(section_id=f"{pid}.call", page=pid, order=1, role="custom", feature_id=pid, custom=True,
+                                      custom_spec_id=spec_id, rationale="The owner asked for it; code draws it from its recipe"))
+
+
+def settle_visitor_calls(plan: BuildPlan, brief: ClarifiedBrief) -> None:
+    """Once the data is known: keep the calls whose recipe the site's own tables can run, and take the rest off the site
+    (page, sections, texts) with a plain note, so the owner is told instead of a page that cannot work."""
+    from agents.database_generator import recipes
+    from agents.database_generator.compile import UnsafeName, compile_schema
+    if not brief.visitor_calls:
+        return
+    try:
+        tables = compile_schema(plan.data_entities, "check_calls").schema_json["tables"]
+    except UnsafeName:
+        tables = []
+    plan.visitor_calls = []
+    for call in brief.visitor_calls:
+        why = recipes.problems(call.recipe, tables) if tables else ["the site keeps no data for it"]
+        if not why:
+            plan.visitor_calls.append(call.model_copy(deep=True, update={"plain": recipes.describe(call.recipe, tables)}))
+            continue
+        pid = call.call_id
+        plan.pages = [p for p in plan.pages if p.page_id != pid]
+        plan.components = [c for c in plan.components if c.page != pid]
+        plan.custom_specs = [s for s in plan.custom_specs if s.feature_id != pid]
+        plan.texts = [x for x in plan.texts if not x.slot_id.startswith(f"{pid}.")]
+        plan.footer_links = [x for x in plan.footer_links if x != pid]
+        plan.not_built.append(NotBuilt(asked=call.title, reason="This site's records cannot do that: " + "; ".join(why),
+                                       alternative="You can see and change every record in your dashboard."))
+    plan.footer_links = list(plan.footer_links)
+    for call in plan.visitor_calls:
+        if call.call_id not in plan.footer_links:
+            plan.footer_links.append(call.call_id)
+
+
 def _text_slots(comps: list[PlannedComponent], specs: dict[str, CustomComponentSpec],
                 old: list[TextSlot]) -> list[TextSlot]:
     kept = {t.slot_id: t for t in old}
@@ -468,6 +528,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
     specs = {s.spec_id: _spec(s, {p.page_id for p in pages}) for s in site.custom_specs}
     comps = _components(site, brief, cat, specs)
     _together_pages(site, pages, comps)
+    _visitor_pages(brief, pages, comps, specs)
     for p in pages:
         p.section_ids = [c.section_id for c in sorted(comps, key=lambda c: c.order)
                          if c.page == p.page_id and c.component_id != fixed.SEO[1]]
@@ -503,6 +564,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
             c.settings["variant"] = plan.direction.footer_variant
     ensure_review_form(plan)
     complete_data(plan)
+    settle_visitor_calls(plan, brief)
     if held := data_patterns.hold_details(plan, brief.visitor_details):      # check 30 by code (D-251)
         route_fields(plan, held)
     if held := data_patterns.hold_form_fields(plan, [f.value for f in brief.profile if f.key == "form_field" and f.sure]):

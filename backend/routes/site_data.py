@@ -19,10 +19,10 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.config import settings
-from agents.database_generator.routes import allows
+from agents.database_generator.routes import allows, recipe_named
 from backend.db.session import get_session
 from backend.db.tables import SiteAsset, SiteStorage
-from backend.services.site_data import SiteDataError, Storage, availability, list_public, lookup, submit
+from backend.services.site_data import SiteDataError, Storage, availability, list_public, run_recipe, submit
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/site-data", tags=["Site data"])
@@ -134,23 +134,24 @@ async def post_row(table: str, request: Request, x_forge_site_key: str | None = 
     return _answer(201, ok=True, **saved)
 
 
-@router.post("/{table}/lookup")
-async def check_status(table: str, request: Request, x_forge_site_key: str | None = Header(default=None),
-                       session: AsyncSession = Depends(get_session)):
-    """A visitor checks their own order or booking (D-324): the code they were given and their phone number."""
+@router.post("/call/{name}")                   # "call" is never a table name: tables are checked first for every other route
+async def run_call(name: str, request: Request, x_forge_site_key: str | None = Header(default=None),
+                   session: AsyncSession = Depends(get_session)):
+    """A call the site's own list describes with a recipe (track my order, cancel my booking, ...)."""
     storage = await _storage(session, x_forge_site_key)
     if not storage:
         return _refused(_NO_KEY)
-    if refused := _not_listed(storage, "lookup", table, "This site has no way to check that."):
-        return refused
-    if busy := _limited(storage, "lookup", settings.LIMIT_SITE_LOOKUPS_PER_10MIN):
+    recipe = recipe_named(storage.contract, name)
+    if recipe is None:
+        return _answer(404, ok=False, message="This site has no way to do that.")
+    if busy := _limited(storage, "recipe", settings.LIMIT_SITE_RECIPES_PER_10MIN):
         return busy
     try:
         payload = await request.json()
     except ValueError:
-        return _refused(SiteDataError(422, "Please type the code you were given and the phone number you used."))
+        return _refused(SiteDataError(422, "Please fill in everything asked for."))
     try:
-        found = await asyncio.to_thread(lookup, storage, table, payload)
+        found = await asyncio.to_thread(run_recipe, storage, recipe, payload)
     except SiteDataError as error:
         return _refused(error)
     return _answer(200, ok=True, **found)

@@ -135,6 +135,7 @@ class Site:
         from agents.backend_generator.site_lists import site_lists
         self.forms = form_specs(plan)             # section id -> its DataForm spec (D-248)
         self.lists = site_lists(plan)             # section id -> the Site data table its list shows (D-268)
+        self.calls = call_views(plan)             # section id -> what the visitor-call page draws (D-326)
         self.sample = {**(plan.sample_content or {}), **self.owner}
         from agents.content_merge.form_handler import filled
         from agents.backend_generator.site_lists import owner_fields
@@ -402,6 +403,8 @@ class Site:
         """(component name, JSX line) for one section. A model-written part (custom part or showcase section) gets
         the same props the compiler builds for it; without one, a custom part shows its fallback (D-228, D-230)."""
         part = self.written.get(section.section_id)
+        if section.section_id in self.calls:          # a visitor call (track, cancel, list): drawn by code from its recipe
+            return "RecipePage", f"<RecipePage {{...{_js(self.calls[section.section_id])}}} />"
         if section.section_id in self.forms:          # a form on a recipe table: the code-built form (D-248)
             spec = self.forms[section.section_id]
             if self.cart and spec.get("items"):
@@ -576,6 +579,17 @@ def _sitemap(site: Site) -> str:
 ROBOTS = ('import type { MetadataRoute } from "next"\n\nconst base = process.env.NEXT_PUBLIC_SITE_URL ?? '
           '"https://example.com"\n\nexport default function robots(): MetadataRoute.Robots {\n'
           '  return { rules: { userAgent: "*", allow: "/" }, sitemap: `${base}/sitemap.xml` }\n}\n')
+
+
+def call_views(plan: BuildPlan) -> dict[str, dict]:
+    """Section id -> the props RecipePage draws: the call's name, the owner's title and line, and its labelled form."""
+    if not plan.visitor_calls:
+        return {}
+    from agents.database_generator import recipes
+    from agents.database_generator.compile import compile_schema
+    tables = compile_schema(plan.data_entities, "check_calls").schema_json["tables"]
+    return {f"{c.call_id}.call": {"call": c.call_id, "title": c.title, "intro": c.intro, **recipes.view(c.recipe, tables)}
+            for c in plan.visitor_calls}
 
 
 def compile_site(plan: BuildPlan, business_type: str | None = None, seed: str = "",

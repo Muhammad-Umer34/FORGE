@@ -108,6 +108,7 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
         visitor_details=list(c.visitor_details),
         service_areas=list(c.service_areas),
         status_steps={k: list(v) for k, v in c.status_steps.items()},
+        visitor_calls=[v.model_copy(deep=True) for v in c.visitor_calls],
         profile=[f.model_copy() for f in c.profile],
     )
     brief.heard = heard_lines(c, cat, brief)
@@ -210,6 +211,8 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             else:
                 lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status="Not possible",
                                        detail="We can set the notice to 2 hours, 1 day or 2 days.", fixed_by_change=True))
+    for call in c.visitor_calls:                              # D-326: what visitors can do with their own record
+        lines.append(HeardLine(asked=call.title, status="Your choice", detail=call.plain + " It has a page of its own."))
     for kind, steps in c.status_steps.items():                # D-313: the owner's own steps, built into the dashboard
         lines.append(HeardLine(asked=f"{kind.capitalize()} steps: " + " → ".join(steps), status="Your choice",
                                detail="These are the steps you move each one through in your dashboard."))
