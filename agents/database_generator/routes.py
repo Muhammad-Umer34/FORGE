@@ -8,11 +8,12 @@ Made by code from the site's contract, never by a model. Each entry is a call th
 Entry: {"name", "kind", "method", "table" (or None), "who": "visitor", "limit": "write"|"read"|"upload"}.
 Kinds: submit (save a form), list (a public list), times (free booking times), photo (an owner's item photo),
 upload (a visitor's photo for a form), lookup (a visitor checks the status of their own order or booking with the
-code they were given and their phone number). New kinds are added here and in the API handler together, as named, tested
+code they were given and their phone number), recipe (a call described as data, see recipes.py: the route carries its own
+recipe and limit, and one engine runs it). New kinds are added here and in the API handler together, as named, tested
 code: a route list can choose a kind but can never carry logic.
 """
 
-KINDS = ("submit", "list", "times", "photo", "upload", "lookup")
+KINDS = ("submit", "list", "times", "photo", "upload", "lookup", "recipe")
 LIMITS = {"submit": "write", "list": "read", "times": "read", "photo": "read", "upload": "upload", "lookup": "lookup"}
 
 

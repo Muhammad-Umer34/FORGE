@@ -597,6 +597,7 @@ class DataEntity(BaseModel):
     sample_rows: int = 0                       # sample rows the preview gets, set by code
     public_status: str = ""                    # a submission table whose rows the public may read once status == this ("Shown")
     public_columns: list[str] = Field(default_factory=list)  # the only columns the public gets back (an allow-list)
+    recipes: list[dict] = Field(default_factory=list)       # calls this table gets as data (agents/database_generator/recipes.py): {name, op, inputs, returns, set?}
 
 
 class ApiRoute(BaseModel):

@@ -11,6 +11,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from agents.database_generator.recipes import check_recipe
 from agents.database_generator.routes import build_routes
 from agents.planning.data_patterns import NAME, RESERVED
 from agents.state import DataEntity, DataField, DataRule
@@ -406,7 +407,23 @@ def _contract(entities: list[DataEntity], schema: str, made: list[dict], tz: str
                      "visitor": f.name not in worked_out(e)} for f in e.fields],
         "rules": [{**by_rule[r.rule_id], "params": r.params} for r in e.rules if r.rule_id in by_rule]}
         for e in entities]
-    return {"schema": schema, "time_zone": tz, "tables": tables, "routes": build_routes(tables)}
+    return {"schema": schema, "time_zone": tz, "tables": tables, "routes": build_routes(tables) + _recipe_routes(entities, tables)}
+
+
+def _recipe_routes(entities: list[DataEntity], tables: list[dict]) -> list[dict]:
+    """The table's recipes as route entries. Each is checked here with the same rules the engine uses on every call; a
+    recipe that breaks them should have been refused when it was proposed, so it stops the build rather than being
+    dropped without a word."""
+    out: list[dict] = []
+    for e in entities:
+        for r in e.recipes:
+            route = {"name": r.get("name"), "kind": "recipe", "method": "POST", "table": e.name, "who": "visitor",
+                     "limit": "lookup", "recipe": {k: r[k] for k in ("op", "inputs", "returns", "set") if k in r}}
+            problem = check_recipe(tables, route)
+            if problem or any(o["name"] == route["name"] for o in out):
+                raise UnsafeName(f"recipe {r.get('name')!r} on {e.name!r}: {problem or 'the name is used twice'}")
+            out.append(route)
+    return out
 
 
 def er_diagram(entities: list[DataEntity]) -> str:

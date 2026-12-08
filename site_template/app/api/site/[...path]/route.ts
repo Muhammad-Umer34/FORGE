@@ -29,6 +29,13 @@ async function dispatch(request: Request, ctx: Ctx, method: "GET" | "POST") {
       const answer = await forge(`${route.table}/lookup`, { method: "POST", body: { code, phone } })
       return Response.json(answer.body, { status: answer.status })
     }
+    case "recipe": {                                   // a call the site's list describes as data: only what its recipe asks for goes on
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null
+      const sent: Record<string, string> = {}
+      for (const name of route.recipe?.inputs ?? []) sent[name] = String(body?.[name] ?? "").slice(0, 100)
+      const answer = await forge(`recipe/${route.name}`, { method: "POST", body: sent })
+      return Response.json(answer.body, { status: answer.status })
+    }
     case "photo": return photo.GET(request, { params: Promise.resolve({ id: path[1] ?? "" }) })
   }
 }

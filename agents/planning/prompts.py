@@ -88,6 +88,12 @@ How to design (D-242):
   (start, hours), max_advance (start, days), status_flow (field, moves), range (field, min_value, max_value),
   required_if (field, when_field, when_value), end_from_duration, date_order (start, end). Visitor submissions need
   a "status" choice field and a status_flow rule.
+- calls: only when the owner's words ask for something visitors do to a record they already made that no form
+  covers: check on it, list their own, cancel or confirm it. Work out which from what they asked; do not invent
+  calls they did not ask for (code already offers "check on your order" where records have a status and a phone).
+  op find (one record: inputs the visitor's code plus a personal detail), list (their records: a personal detail),
+  or set (change one column, only from the allowed current values; inputs code plus a personal detail). Name the
+  record type, the columns the visitor types and the columns shown back. Never show a personal column.
 - At most {{max_entities}} record types in total and {{max_routes}} routes.
 - routes: route_id is "METHOD /api/path". Each route uses one record type, lists request_fields from that record
   type's fields (as listed for the recipe), the response_fields, plain validation rules, and used_by: the section

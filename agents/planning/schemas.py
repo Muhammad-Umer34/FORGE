@@ -203,6 +203,27 @@ class ExtraField(BaseModel):
     field: DataFieldOut
 
 
+class CallOut(BaseModel):
+    """A call the owner's words need that no built-in route makes: find one record (order tracking), list some
+    (my bookings by phone), or change one column (cancel). Code checks it; only these three kinds exist."""
+    entity: str = Field(description="The record type it works on, from the data you chose.")
+    name: str = Field(description="Short lower-case name with underscores, e.g. track_order.")
+    label: str = Field(default="", description="What the visitor sees, in the owner's words, e.g. 'Track your order'.")
+    op: Literal["find", "list", "set"]
+    inputs: list[str] = Field(description="Columns the visitor types; find and set need 'code' plus a personal detail "
+                                          "such as the phone; list needs a personal detail; at most 3.")
+    returns: list[str] = Field(description="Columns shown back; never personal ones. 'code' and 'created_at' are allowed.")
+    set_column: Optional[str] = Field(default=None, description="op set only: the column that changes.")
+    set_to: Optional[str] = Field(default=None, description="op set only: the value it changes to.")
+    set_when: list[str] = Field(default_factory=list, description="op set only: the current values that allow it.")
+
+    def to_recipe(self) -> dict:
+        r = {"name": self.name, "label": self.label, "op": self.op, "inputs": list(self.inputs), "returns": list(self.returns)}
+        if self.op == "set":
+            r["set"] = {"column": self.set_column, "to": self.set_to, "when": list(self.set_when)}
+        return r
+
+
 class DataDesign(BaseModel):
     """Call 2: what the site stores and the contract between its frontend and backend. Recipes first (D-242):
     code expands them; `entities` only for record types no recipe makes."""
@@ -210,6 +231,7 @@ class DataDesign(BaseModel):
     extra_fields: list[ExtraField] = Field(default_factory=list)
     entities: list[DataEntityOut] = Field(default_factory=list)       # custom record types
     routes: list[ApiRoute] = Field(default_factory=list)
+    calls: list[CallOut] = Field(default_factory=list)                # extra visitor calls the owner asked for
     form_rules: list[FormRule] = Field(default_factory=list)
     dashboard_views: list[DashboardView] = Field(default_factory=list)
 

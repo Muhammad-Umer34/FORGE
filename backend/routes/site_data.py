@@ -22,6 +22,8 @@ from backend.core.config import settings
 from agents.database_generator.routes import allows
 from backend.db.session import get_session
 from backend.db.tables import SiteAsset, SiteStorage
+from agents.database_generator.recipes import recipe_route
+from backend.services import site_recipes
 from backend.services.site_data import SiteDataError, Storage, availability, list_public, lookup, submit
 
 logger = logging.getLogger(__name__)
@@ -132,6 +134,31 @@ async def post_row(table: str, request: Request, x_forge_site_key: str | None = 
             logger.error("Site data: %s %s failed: %s", storage.project_id, table, error.__cause__)
         return _refused(error)
     return _answer(201, ok=True, **saved)
+
+
+@router.post("/recipe/{name}")                  # two parts and a fixed first word: never a table's own route
+async def run_recipe(name: str, request: Request, x_forge_site_key: str | None = Header(default=None),
+                     session: AsyncSession = Depends(get_session)):
+    """A call the site's own route list describes as a recipe (site manifest, Day 4): the engine runs it."""
+    storage = await _storage(session, x_forge_site_key)
+    if not storage:
+        return _refused(_NO_KEY)
+    route = recipe_route(storage.contract, name)
+    if not route:
+        return _answer(404, ok=False, message="This site has no such call.")
+    # every recipe asks for a personal detail, so every one gets the strict allowance (a list by phone also tells whether
+    # a phone has rows): the route's own "limit" word is not trusted to loosen it
+    if busy := _limited(storage, "recipe", settings.LIMIT_SITE_LOOKUPS_PER_10MIN):
+        return busy
+    try:
+        payload = await request.json()
+    except ValueError:
+        return _refused(SiteDataError(422, site_recipes.ASK))
+    try:
+        done = await asyncio.to_thread(site_recipes.run, storage, route, payload)
+    except SiteDataError as error:
+        return _refused(error)
+    return _answer(200, ok=True, **done)
 
 
 @router.post("/{table}/lookup")

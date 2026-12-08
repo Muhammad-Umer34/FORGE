@@ -7,7 +7,7 @@ contract with consent rules, the work plan, the test map and the not-built list.
 import re
 
 from agents.catalogue import Catalogue
-from agents.planning import data_patterns, direction, fixed
+from agents.planning import calls, data_patterns, direction, fixed
 from agents.planning.content_schema import derive_content_schema, load_needs, needs_of, sample_content
 from agents.planning.schemas import DataDesign, PlanPatch, SiteDesign
 from agents.state import (
@@ -510,6 +510,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
     if held := data_patterns.hold_areas(plan, brief.service_areas):          # only the owner's areas (D-269)
         route_fields(plan, held)
     data_patterns.hold_radius(plan, next((f.value for f in brief.profile if f.key == "delivery_radius_km" and f.sure), None))   # Day 2
+    calls.apply(plan, data.calls)
     entities = {e.name: e for e in plan.data_entities}
     routes = {r.route_id: r for r in plan.api_routes}
     slot_ids = {t.slot_id for t in plan.texts}

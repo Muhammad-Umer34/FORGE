@@ -28,9 +28,9 @@ FIXED_RULES = {"end_from_duration"}                     # works out a value; tur
 
 
 class DataEdit(BaseModel):
-    op: Literal["add_field", "remove_field", "set_required", "toggle_rule", "set_number", "undo"]
+    op: Literal["add_field", "remove_field", "set_required", "toggle_rule", "set_number", "remove_call", "undo"]
     entity: Optional[str] = None
-    field: Optional[str] = None                         # field name (remove, set_required)
+    field: Optional[str] = None                         # field name (remove, set_required); a call's name (remove_call)
     label: Optional[str] = None                         # new field's label (add)
     type: Optional[str] = None                          # one of SIMPLE_TYPES' keys (add)
     options: list[str] = []                             # for "Choice from a list"
@@ -101,6 +101,10 @@ def apply_one(entities: list[DataEntity], edit: DataEdit, limits) -> None:
             e.fields.remove(f)
         else:
             f.required = bool(edit.required)
+    elif edit.op == "remove_call":
+        if not any(r["name"] == edit.field for r in e.recipes):
+            raise EditRefused("That call is not part of this plan any more.")
+        e.recipes = [r for r in e.recipes if r["name"] != edit.field]
     elif edit.op in ("toggle_rule", "set_number"):
         r = next((x for x in e.rules if x.rule_id == edit.rule_id), None)
         if not r:
@@ -166,5 +170,7 @@ def view(entities: list[DataEntity]) -> list[dict]:
                           "can_toggle": not r.locked and r.kind not in FIXED_RULES,
                           "number": number if not r.locked else None})
         out.append({"name": e.name, "label": e.label or e.name, "role": e.role, "fields": fields, "rules": rules,
+                    "calls": [{"name": r["name"], "label": r.get("label") or r["name"].replace("_", " "), "op": r["op"]}
+                              for r in e.recipes],
                     "can_add_field": e.role != "setting"})
     return out
