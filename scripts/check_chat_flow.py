@@ -5,8 +5,11 @@ businesses through the chat graph in memory; the owner's replies are fixed lines
 promise check call the model. Stops at the summary (nothing is planned or built). Prints the chat, the summary's
 "heard" lines and the cost. Needs LLM_PROVIDER and its key in .env. About $0.02 to $0.04 per case.
 
-    python scripts/check_chat_flow.py            # all cases
+    python scripts/check_chat_flow.py            # the 5 quick cases below
     python scripts/check_chat_flow.py 2 3        # only these case numbers
+    python scripts/check_chat_flow.py main       # the main test set (scripts/chat_cases.py), what MUST happen printed under each
+    python scripts/check_chat_flow.py main 1 4   # only these main cases
+    python scripts/check_chat_flow.py old main   # the same cases through the OLD fixed questions (side-by-side table)
 """
 import sys
 import uuid
@@ -14,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer  # noqa: E402
 from langgraph.types import Command  # noqa: E402
@@ -36,12 +40,14 @@ CASES = [
 ]
 
 
-def run_case(graph, title: str, prompt: str, owner_lines: list[str]) -> float:
+def run_case(graph, title: str, prompt: str, owner_lines: list[str], must: str = "", old: bool = False) -> float:
     print(f"\n=== {title} ===\nOWNER: {prompt}")
+    if must:
+        print(f"MUST: {must}")
     rid = f"chk_{uuid.uuid4().hex[:8]}"
     config = {"configurable": {"thread_id": rid}}
     state = initial_state(RequestInfo(request_id=rid, user_id="check", project_id="check", prompt=prompt,
-                                      created_at=datetime.now(timezone.utc)), RunConfig(limits=Limits(chat_agent=True)))
+                                      created_at=datetime.now(timezone.utc)), RunConfig(limits=Limits(chat_agent=not old)))
     result = graph.invoke(state, config)
     seen, turns = 1, 0
     while True:
@@ -63,6 +69,18 @@ def run_case(graph, title: str, prompt: str, owner_lines: list[str]) -> float:
             seen += 1
             result = graph.invoke(Command(resume={"text": line}), config)
             continue
+        if pause["type"] == "question":                  # the old path (chat_agent off): answer with the first option
+            options = pause.get("options") or []
+            print(f"FORGE (question {pause['number']}): {pause['text']} {[o['label'] for o in options]}")
+            answer = ({"question_id": pause["question_id"], "kind": "option", "option_ids": [options[0]["option_id"]]} if options
+                      else {"question_id": pause["question_id"], "kind": "other", "text": owner_lines.pop(0) if owner_lines else "Looks good"})
+            print(f"OWNER: {answer.get('text') or options[0]['label']}")
+            turns += 1
+            if turns > 12:
+                print("STOP: more than 12 questions")
+                break
+            result = graph.invoke(Command(resume=answer), config)
+            continue
         if pause["type"] == "confirmation":
             print("--- SUMMARY ---\n" + pause["summary"])
             for h in pause.get("heard") or []:
@@ -75,19 +93,33 @@ def run_case(graph, title: str, prompt: str, owner_lines: list[str]) -> float:
         else:
             print("OTHER pause:", pause.get("type"))
         break
-    usage = (result.get("usage") or None)
+    usage = result.get("usage")
+    try:                                              # a paused chat keeps its usage in the clarification subgraph
+        inner = graph.get_state(config, subgraphs=True).tasks[0].state.values.get("usage")
+        usage = inner or usage
+    except Exception:  # noqa: BLE001
+        pass
     cost = getattr(usage, "estimated_cost_usd", 0.0) if usage else 0.0
     print(f"cost so far: ${cost:.4f}")
     return cost
 
 
 def main() -> int:
-    wanted = {int(a) for a in sys.argv[1:]} or set(range(1, len(CASES) + 1))
+    args = sys.argv[1:]
+    old = "old" in args
+    main_set = "main" in args
+    numbers = {int(a) for a in args if a.isdigit()}
+    if main_set:
+        from chat_cases import MAIN
+        cases = [(t, p, lines, must) for t, p, lines, must in MAIN]
+    else:
+        cases = [(t, p, lines, "") for t, p, lines in CASES]
+    wanted = numbers or set(range(1, len(cases) + 1))
     graph = build_forge_graph().compile(checkpointer=InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=msgpack_allowlist())))
     total = 0.0
-    for i, (title, prompt, lines) in enumerate(CASES, 1):
+    for i, (title, prompt, lines, must) in enumerate(cases, 1):
         if i in wanted:
-            total += run_case(graph, f"{i}. {title}", prompt, list(lines))
+            total += run_case(graph, f"{'OLD ' if old else ''}{title if main_set else f'{i}. {title}'}", prompt, list(lines), must, old)
     print(f"\nTOTAL reported cost: ${total:.4f} (the llm_calls table, if the database is on, is the real record)")
     return 0
 

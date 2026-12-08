@@ -130,6 +130,8 @@ class RequestedItem(BaseModel):
     ] = "unresolved"
     resolved_to: Optional[str] = None          # feature_id, capability_id or "style"/"content"
     alternative_accepted: bool = False         # core unsupported item: the user accepted the alternative
+    own_reason: str = ""                       # chat agent: why not, in the words the owner was told (D-319); replaces the entry's text
+    own_alternative: str = ""                  # chat agent: the closest thing it offered, same words
     fit: Optional[WishFit] = None              # the model's checked fit judgement (D-307); None = fits, today's path
     fit_missing: bool = False                  # D-310: the model gave no fit judgement for this item (judged again)
 
