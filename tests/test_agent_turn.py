@@ -147,7 +147,7 @@ def test_a_model_that_keeps_failing_gives_way_to_the_fallback_once(monkeypatch, 
     monkeypatch.setenv("LLM_PROVIDER", "openrouter")
     turn, _, model = play(monkeypatch, transient(), transient(), transient(), say("From the fallback."))
     assert turn.text == "From the fallback." and model.attempts[-1][2] is True
-    assert model.attempts[0][0] == "anthropic/claude-sonnet-5.5" and model.attempts[-1][0] == "anthropic/claude-opus-5.5"
+    assert model.attempts[0][0] == "openai/gpt-6-luna" and model.attempts[-1][0] == "anthropic/claude-sonnet-5.5"
 
 
 def test_a_bad_request_is_not_retried_and_the_error_carries_what_was_spent(monkeypatch, no_sleep):
@@ -160,12 +160,12 @@ def test_a_bad_request_is_not_retried_and_the_error_carries_what_was_spent(monke
 
 
 # ---------------------------------------------------------------- the provider adapters
-def test_the_chat_agent_has_its_own_stronger_model_on_every_provider(monkeypatch):
+def test_the_chat_agent_has_its_own_model_on_every_provider(monkeypatch):
     for name in ("CLARIFICATION_CHAT_MODEL", "OPENROUTER_CLARIFICATION_CHAT_MODEL", "CLAUDE_CLARIFICATION_CHAT_MODEL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("LLM_PROVIDER", "openrouter")
-    assert gateway.model_for("clarification_chat") == "anthropic/claude-sonnet-5.5"
-    assert gateway.model_for("clarification") == "openai/gpt-6-luna"                   # the old calls are unchanged
+    assert gateway.model_for("clarification_chat") == "openai/gpt-6-luna"             # Luna everywhere on OpenRouter (D-333)
+    assert gateway.model_for("clarification") == "openai/gpt-6-luna"
     monkeypatch.setenv("LLM_PROVIDER", "claude")
     assert gateway.model_for("clarification_chat") == "claude-sonnet-5-5"
     assert gateway.AGENT_OF_TASK["clarification_chat"] == "clarification"
