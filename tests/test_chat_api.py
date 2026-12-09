@@ -168,3 +168,13 @@ def test_the_run_config_carries_the_switch_and_the_chat_model(monkeypatch):
     assert config.prompt_versions["clarification.chat"] == "v1.4"
     monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", False)
     assert routes._run_config().limits.chat_agent is False
+
+
+def test_a_chat_message_may_be_as_long_as_the_first_request():
+    """D-332: a real message of about 560 characters was refused with "at most 500 characters"."""
+    from agents.clarification.schemas import ChatAnswer
+    from agents.clarification.prompts import MAX_PROMPT_CHARS
+    assert ChatAnswer(text="x" * 560).text
+    import pytest
+    with pytest.raises(ValueError):
+        ChatAnswer(text="x" * (MAX_PROMPT_CHARS + 1))

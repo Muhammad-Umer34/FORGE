@@ -8,7 +8,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agents.clarification.prompts import MAX_ANSWER_CHARS
+from agents.clarification.prompts import MAX_ANSWER_CHARS, MAX_PROMPT_CHARS
 
 # Features that answer "how do visitors contact you or order" (slot visitor_actions).
 VISITOR_ACTION_FEATURES = ("contact-form", "order-request", "booking", "whatsapp-chat")
@@ -253,7 +253,7 @@ class UserAnswer(BaseModel):
 
 class ChatAnswer(BaseModel):
     """The owner's message in the chat (D-315): typed text, or the text of a quick reply they pressed."""
-    text: str = Field(max_length=MAX_ANSWER_CHARS)
+    text: str = Field(max_length=MAX_PROMPT_CHARS)      # as long as the first request (D-332); it was 500 and refused real messages
 
 
 class PromiseFindings(BaseModel):

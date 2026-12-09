@@ -134,7 +134,7 @@ export function ChatThread({ chat, busy, error, streamed = "", lines, onSend }: 
           id="chat-text"
           ref={boxRef}
           rows={3}
-          maxLength={1000}
+          maxLength={2000}
           value={text}
           disabled={busy || left <= 0}
           onChange={(e) => setText(e.target.value)}
