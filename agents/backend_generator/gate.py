@@ -4,7 +4,10 @@ The backend gate (D-247): before the site goes live, FORGE's real data service i
 inside one transaction that is always rolled back:
 - for every form: a valid submission (built from a sample row, moved a week on) is saved; the same without one
   required field, and with an unknown field, are refused with plain messages;
-- for every public list: no personal field comes back.
+- for every public list: no personal field comes back;
+- for every visitor call (track my order, cancel my booking, ...): two visitors, A and B, each send one; A's own
+  details find A's record, B's details never reach A's record, and nothing personal comes back (D-334). No word
+  list and no model: the probe is built from the call's own inputs and the table's columns.
 A failure is a FORGE bug: every part of this is code-made.
 """
 from datetime import date, datetime, time, timedelta
@@ -70,8 +73,77 @@ def run_gate(storage, plan: BuildPlan, specs: dict[str, dict]) -> tuple[int, int
                     listed = site_data.list_public(storage, e.name, conn)
                     checks.append((f"{e.name}: the public list holds no personal data",
                                    not any(personal & set(r) for r in listed)))
+            checks += _isolation(site_data, storage, plan, specs, rows, conn)
     failures = [name for name, ok in checks if not ok]
     return len(checks) - len(failures), len(checks), failures
+
+
+# Two made-up visitors. Only the personal values the calls match on differ; everything else is the sample row's.
+_VISITOR = {"A": {"phone": "+92 300 1112223", "email": "gate.visitor.a@example.com"},
+            "B": {"phone": "+92 321 4445556", "email": "gate.visitor.b@example.com"}}
+
+
+def _as(who: str, kind: str, personal: bool, payload_value):
+    """Visitor `who`'s value for one form field: their own phone or email; another personal field gets their letter
+    added, so A's and B's details always differ; anything else is the sample row's."""
+    if kind in _VISITOR[who]:
+        return _VISITOR[who][kind]
+    return f"{payload_value} {who}" if personal and isinstance(payload_value, str) else payload_value
+
+
+def _isolation(site_data, storage, plan: BuildPlan, specs: dict[str, dict], rows: dict, conn) -> list[tuple[str, bool]]:
+    """The two-visitor probe for every visitor call (D-334). A call whose records cannot be sent by a form of this
+    site is not probed (nothing to seed it with); everything runs inside the gate's rolled-back transaction."""
+    from agents.planning.site_calls import calls_for
+    by_table = {s["table"]: s for s in specs.values()}
+    out: list[tuple[str, bool]] = []
+    for name, recipe in calls_for(plan).items():
+        spec = by_table.get(recipe.get("table"))
+        table = storage.table(recipe.get("table")) if spec else None
+        if not spec or not table:
+            continue
+        cols = {c["name"]: c for c in table["columns"]}
+        personal = {n for n, c in cols.items() if c.get("personal")}
+        kinds = {f["name"]: f["kind"] for f in spec["fields"]}
+        base = sample_payload(spec, rows, plan)
+        made: dict[str, dict] = {}
+        with conn.transaction(force_rollback=True):
+            try:
+                for who in ("A", "B"):
+                    payload = {k: _as(who, kinds.get(k, ""), k in personal, v) for k, v in base.items()}
+                    saved = site_data.submit(storage, recipe["table"], payload, conn)
+                    made[who] = {"code": saved["code"], "payload": payload}
+            except (site_data.SiteDataError, psycopg.Error):
+                continue                                          # rules of the site refused the seed: not probed
+            def typed(who: str, code_of: str) -> dict:
+                out_ = {}
+                for i in recipe["inputs"]:
+                    out_[i["name"]] = (made[code_of]["code"] if i["match"] == "id_prefix"
+                                       else str(made[who]["payload"].get(i["match"], "")))
+                return out_
+
+            def ask(payload: dict):
+                try:
+                    with conn.transaction(force_rollback=True):
+                        return site_data.run_recipe(storage, recipe, payload, conn)
+                except site_data.SiteDataError:
+                    return None
+
+            own, other = ask(typed("A", "A")), ask(typed("B", "A"))
+            rows_of = lambda answer: (answer or {}).get("rows", [answer] if answer else [])   # noqa: E731
+            a_code = made["A"]["code"]
+            if recipe["op"] == "list":
+                reached = len(rows_of(own)) >= 1
+                # B types their own details: their list holds only their own record, never A's
+                safe = len(rows_of(other)) <= 1 and not any(r.get("code") == a_code for r in rows_of(other))
+            else:
+                reached = own is not None
+                safe = other is None                       # B's details with A's code: the same "not found" as any miss
+            out.append((f"{name}: visitor A reaches their own record", reached))
+            out.append((f"{name}: visitor B never reaches A's record", safe))
+            out.append((f"{name}: nothing personal comes back",
+                        not any(personal & set(r) for r in rows_of(own) + rows_of(other) if isinstance(r, dict))))
+    return out
 
 
 def _saved(site_data, storage, table, payload, conn) -> bool:

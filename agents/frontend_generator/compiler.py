@@ -608,6 +608,9 @@ def compile_site(plan: BuildPlan, business_type: str | None = None, seed: str = 
     if site.forms:                                       # what each form may send, checked by the site's routes (D-248)
         from agents.backend_generator.agent import schemas_ts
         files["lib/schemas.ts"] = schemas_ts(site.forms)
+    if plan.data_entities:                               # the calls the site may make; without it the preview keeps
+        from agents.backend_generator.agent import routes_json   # the template's empty list and refuses every
+        files["lib/routes.json"] = routes_json(plan)              # visitor call (D-334)
     files["content/site.json"] = _js({"business_name": site.business, "sample_content": site.samples_left,
                                       "menu": site.nav_links(), "direction_preset": plan.direction_preset}) + "\n"
     return dict(sorted(files.items()))

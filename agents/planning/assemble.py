@@ -4,6 +4,7 @@ Planning step 5 (plan v2 §5), code only: tidy what the model designed, merge it
 out everything that follows from it: sections in order, the business details form, the text slots, the data
 contract with consent rules, the work plan, the test map and the not-built list.
 """
+import os
 import re
 
 from agents.catalogue import Catalogue
@@ -175,6 +176,7 @@ def _components(site: SiteDesign, brief: ClarifiedBrief, cat: Catalogue,
     out = [PlannedComponent(section_id=sid, page="all", role="layout", component_id=cid, feature_id=fid)
            for sid, cid, fid in fixed.site_wide(brief, cat)]
     limitations = {f.id: f.limitation for f in brief.features}
+    calls = {c.call_id: c for c in brief.visitor_calls} if planner_owns_visitor_pages() else {}
     for page in site.pages:
         first = (fixed.HERO if page.page_id == "home"
                  else (section_id(page.page_id, "header"), *fixed.PAGE_HEADER))
@@ -183,6 +185,12 @@ def _components(site: SiteDesign, brief: ClarifiedBrief, cat: Catalogue,
         out.append(PlannedComponent(section_id=section_id(page.page_id, fixed.SEO[0]), page=page.page_id,
                                     role="layout", component_id=fixed.SEO[1], feature_id=fixed.SEO[2]))
         for order, s in enumerate((s for s in site.sections if s.page_id == page.page_id), start=1):
+            if s.visitor_call:                     # the planner placed a visitor call: code draws it from its recipe
+                call = calls.get(s.visitor_call)   # (an unknown call, or the flag off: dropped; code places the page)
+                if call and f"{call.call_id}.call" not in {c.section_id for c in out}:   # a second place: dropped
+                    out.append(_call_section(call, page.page_id, order, specs,
+                                             s.rationale or "The planner placed it; code draws it from its recipe"))
+                continue
             custom = bool(s.custom_spec_id) and not s.component_id
             if custom and s.custom_spec_id in specs:
                 specs[s.custom_spec_id].limitation = limitations.get(s.feature_id)
@@ -194,6 +202,10 @@ def _components(site: SiteDesign, brief: ClarifiedBrief, cat: Catalogue,
                 settings={x.name: x.value for x in s.settings}, rationale=s.rationale,
                 showcase=(s.showcase or "").strip() or None if not custom and not s.customise else None,
                 customise=_customise(s.customise) if not custom and s.component_id and s.customise else None))
+    used = {c.custom_spec_id for c in out}
+    for sid in [sid for sid in specs if sid not in used and any(s.custom_spec_id == sid and s.visitor_call in calls
+                                                                    for s in site.sections)]:
+        del specs[sid]                             # the planner's own spec for a call section is not needed
     return out
 
 
@@ -213,30 +225,47 @@ def _together_pages(site: SiteDesign, pages: list[PlannedPage], comps: list[Plan
 CALL_PREFIX = "custom-call-"
 
 
+def planner_owns_visitor_pages() -> bool:
+    """The Planning Agent decides where each visitor call goes: its own page or a section on a page it already
+    planned, in the menu or not (D-334). PLANNER_OWNS_VISITOR_PAGES=off brings back the page code always added."""
+    return os.getenv("PLANNER_OWNS_VISITOR_PAGES", "on").strip().lower() not in ("off", "0", "false")
+
+
+def _call_section(call, page_id: str, order: int, specs: dict[str, CustomComponentSpec], rationale: str) -> PlannedComponent:
+    """The one section that shows a visitor call. Code draws it from the call's recipe; no model writes it."""
+    spec_id = CALL_PREFIX + call.call_id.replace("_", "-")
+    file, export = custom_file(spec_id)
+    specs[spec_id] = CustomComponentSpec(spec_id=spec_id, feature_id=call.call_id, name=call.title, page=page_id,
+                                         purpose=call.plain, file=file, export_name=export)
+    return PlannedComponent(section_id=f"{call.call_id}.call", page=page_id, order=order, role="custom",
+                            feature_id=call.call_id, custom=True, custom_spec_id=spec_id, rationale=rationale)
+
+
 def _visitor_pages(brief: ClarifiedBrief, pages: list[PlannedPage], comps: list[PlannedComponent],
                    specs: dict[str, CustomComponentSpec]) -> None:
-    """What visitors can do with their own record (D-326): each call the owner asked for gets a page of its own, with the
-    usual header and search head, and one section that code draws from the call's recipe. No model writes any of it."""
+    """What visitors can do with their own record (D-326): a call the planner did not place (or every call, with the
+    flag off) gets a page of its own, with the usual header and search head, and one section that code draws from
+    the call's recipe."""
+    placed = {c.section_id for c in comps}
     for call in brief.visitor_calls:
         pid = call.call_id
-        if any(p.page_id == pid for p in pages):
+        if f"{pid}.call" in placed:
+            continue
+        if any(p.page_id == pid for p in pages):   # the planner made a page by the call's name but no section for it
+            last = max((c.order for c in comps if c.page == pid), default=0)
+            comps.append(_call_section(call, pid, last + 1, specs, "The page is for this call; code draws it"))
             continue
         route, n = "/" + pid.replace("_", "-"), 1
         while any(p.route == route for p in pages):
             n += 1
             route = f"/{pid.replace('_', '-')}-{n}"
-        spec_id = CALL_PREFIX + pid.replace("_", "-")
-        file, export = custom_file(spec_id)
-        specs[spec_id] = CustomComponentSpec(spec_id=spec_id, feature_id=pid, name=call.title, page=pid, purpose=call.plain,
-                                             file=file, export_name=export)
         pages.append(PlannedPage(page_id=pid, route=route, title=call.title, in_menu=False, purpose=call.plain))
         header = section_id(pid, "header")
         comps.append(PlannedComponent(section_id=header, page=pid, role="layout", component_id=fixed.PAGE_HEADER[0],
                                       feature_id=fixed.PAGE_HEADER[1]))
         comps.append(PlannedComponent(section_id=section_id(pid, fixed.SEO[0]), page=pid, role="layout",
                                       component_id=fixed.SEO[1], feature_id=fixed.SEO[2]))
-        comps.append(PlannedComponent(section_id=f"{pid}.call", page=pid, order=1, role="custom", feature_id=pid, custom=True,
-                                      custom_spec_id=spec_id, rationale="The owner asked for it; code draws it from its recipe"))
+        comps.append(_call_section(call, pid, 1, specs, "The owner asked for it; code draws it from its recipe"))
 
 
 def settle_visitor_calls(plan: BuildPlan, brief: ClarifiedBrief) -> None:
@@ -256,18 +285,34 @@ def settle_visitor_calls(plan: BuildPlan, brief: ClarifiedBrief) -> None:
         if not why:
             plan.visitor_calls.append(call.model_copy(deep=True, update={"plain": recipes.describe(call.recipe, tables)}))
             continue
-        pid = call.call_id
-        plan.pages = [p for p in plan.pages if p.page_id != pid]
-        plan.components = [c for c in plan.components if c.page != pid]
-        plan.custom_specs = [s for s in plan.custom_specs if s.feature_id != pid]
-        plan.texts = [x for x in plan.texts if not x.slot_id.startswith(f"{pid}.")]
-        plan.footer_links = [x for x in plan.footer_links if x != pid]
+        _take_off(plan, call.call_id)
         plan.not_built.append(NotBuilt(asked=call.title, reason="This site's records cannot do that: " + "; ".join(why),
                                        alternative="You can see and change every record in your dashboard."))
     plan.footer_links = list(plan.footer_links)
-    for call in plan.visitor_calls:
-        if call.call_id not in plan.footer_links:
-            plan.footer_links.append(call.call_id)
+    pages = {p.page_id: p for p in plan.pages}
+    for call in plan.visitor_calls:                # visitors must be able to find the page that holds each call
+        page = next((c.page for c in plan.components if c.section_id == f"{call.call_id}.call"), None)
+        if page in pages and not pages[page].in_menu and page not in plan.footer_links:
+            plan.footer_links.append(page)
+
+
+def _take_off(plan: BuildPlan, call_id: str) -> None:
+    """Take a call that cannot run off the site: its section and spec, and its page when nothing of the page's own
+    is left on it (a page made only for the call)."""
+    section = next((c for c in plan.components if c.section_id == f"{call_id}.call"), None)
+    if not section:
+        return
+    gone = {section.section_id}
+    left = [c for c in plan.components if c.page == section.page and c.role != "layout" and c.section_id not in gone]
+    if not left:
+        gone |= {c.section_id for c in plan.components if c.page == section.page}
+        plan.pages = [p for p in plan.pages if p.page_id != section.page]
+        plan.footer_links = [x for x in plan.footer_links if x != section.page]
+    plan.components = [c for c in plan.components if c.section_id not in gone]
+    plan.custom_specs = [s for s in plan.custom_specs if s.spec_id != section.custom_spec_id]
+    plan.texts = [x for x in plan.texts if not any(x.slot_id.startswith(g + ".") for g in gone)]
+    for p in plan.pages:
+        p.section_ids = [x for x in p.section_ids if x not in gone]
 
 
 def _text_slots(comps: list[PlannedComponent], specs: dict[str, CustomComponentSpec],

@@ -37,6 +37,11 @@ How to design:
 - settings: only inputs of kind "setting" that the component has, with a value it allows.
 - in_menu true for pages visitors should find from the header; keep the menu to about 7 pages.
 - footer_links lists the page ids shown in the footer; every page must be in the menu or the footer.
+- visitor_calls in the brief are things visitors do with their own record (track an order, cancel a booking). Code
+  already knows how each one works and draws it. For each call, return exactly one section with visitor_call set to
+  its call_id (feature_id: the call_id, no component_id, no custom part), on the page where it helps visitors most:
+  a page of its own, or a page you already plan (an order page can hold "track your order"). Decide yourself if that
+  page is in the menu. Never plan a custom part or a second page that does the same job as a visitor call.
 - direction: the shape of this site. Code has dealt a starting direction for this site (given below); return it
   as it is unless this business clearly needs another value. Change at most 2 choices, and list each one in
   direction_changes with a one-line reason tied to this business (a kids' café: round corners). Locked choices come
