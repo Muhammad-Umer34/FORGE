@@ -18,6 +18,12 @@ _LIMITS = [
 
 
 @pytest.fixture(autouse=True)
+def no_front_reply(monkeypatch):
+    """The chat's front reply (D-331) calls a model: off in every test; tests/test_front_reply.py turns it on with a fake."""
+    monkeypatch.setenv("FRONT_REPLY", "off")
+
+
+@pytest.fixture(autouse=True)
 def generous_limits(monkeypatch):
     for name in _LIMITS:
         monkeypatch.setattr(settings, name, 1_000_000)
