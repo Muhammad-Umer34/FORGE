@@ -26,7 +26,7 @@ from agents.planning import data_patterns
 from agents.clarification.tools import ShowSummary, Toolbox
 from agents import gateway
 from agents.gateway import (
-    AgentMessage, run_agent_turn,
+    AgentMessage, run_agent_turn, text_sink,
     SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, ModelCallError, call_structured, usage_of,
 )
 from agents.state import (
@@ -248,8 +248,9 @@ def agent_turn(state: GraphState) -> dict:
         usage = UsageSummary()
     else:
         system = prompts.chat_system(cat, profile.key_help(), tb.view_draft(None).content)
-        turn = run_agent_turn("clarification_chat", system, _chat_history(request, c), tb.specs(), tb.run,
-                              max_steps=limits.max_chat_steps, budget_usd=budget_left(state))
+        with text_sink(_stream_writer()):                      # the reply reaches the screen as it is written (D-335)
+            turn = run_agent_turn("clarification_chat", system, _chat_history(request, c), tb.specs(), tb.run,
+                                  max_steps=limits.max_chat_steps, budget_usd=budget_left(state), reply_tool="ask_owner")
         usage = _summary(turn.usage)
         text, stopped, ender = turn.text, turn.stopped_by, turn.ender
     total = sum_usage(usage, None)

@@ -192,7 +192,8 @@ class NoteAssumption(BaseModel):
 
 
 class AskOwner(BaseModel):
-    message: str = Field(description=f"What the owner reads: plain text, at most {MAX_REPLY_WORDS} words, in their language.")
+    message: str = Field(default="", description="Leave empty. The owner reads the plain text you wrote in this same reply; "
+                                                  f"only fill this in if you wrote no text (at most {MAX_REPLY_WORDS} words).")
     quick_replies: list[str] = Field(default_factory=list, description=f"Up to {MAX_QUICK_REPLIES} short answers shown as buttons.")
 
 
@@ -752,7 +753,7 @@ class Toolbox:
     def ask_owner(self, a: AskOwner) -> ToolResult:
         message = _line(a.message, 1200)
         if not message:
-            return self._no("write the message as plain text without tags.")
+            return self._no("write what the owner should read as plain text in your reply, then call ask_owner again.")
         if len(message.split()) > MAX_REPLY_WORDS:
             return self._no(f"the message is over {MAX_REPLY_WORDS} words. Shorten it; ask one or two things.")
         previous = [t.text for t in self.c.chat if t.who == "forge"]
