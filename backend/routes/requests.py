@@ -574,7 +574,7 @@ async def events(http: Request, request_id: str = Depends(_owned_request)):
             if request_id not in service.running_ids():
                 yield 'event: end\ndata: {}\n\n'
                 return
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.1)         # short, so streamed words reach the screen quickly (D-331)
             if await http.is_disconnected():
                 return
 

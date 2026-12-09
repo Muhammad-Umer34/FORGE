@@ -8,13 +8,28 @@ interface ChatThreadProps {
   chat: ChatData;
   busy: boolean;
   error: string | null;
+  streamed?: string;               // the reply as far as it has been written, while FORGE is still writing it
   lines: string[];                 // FORGE's "Checking: ..." / "Saved: ..." lines while it works on a reply
   onSend: (text: string) => Promise<boolean>;   // false: the send failed, so the words stay in the box
 }
 
 /** The clarification chat (forge-chatbot plan, Day 7): the owner's words and FORGE's replies, quick replies under the
  * last FORGE message, and a box to type in. Render it with key={request_id} so a new request starts clean. */
-export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps) {
+/** Shows a finished reply word by word (about a second at most), for replies that did not stream from the model. */
+function Reveal({ text }: { text: string }) {
+  const words = text.split(/(\s+)/);
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    if (shown >= words.length) return;
+    const step = Math.max(1, Math.ceil(words.length / 40));
+    const id = window.setTimeout(() => setShown((n) => Math.min(words.length, n + step)), 25);
+    return () => window.clearTimeout(id);
+  }, [shown, words.length]);
+  return <>{words.slice(0, shown).join("")}</>;
+}
+
+export function ChatThread({ chat, busy, error, streamed = "", lines, onSend }: ChatThreadProps) {
+  const [opened] = useState(chat.messages.length);   // messages that were there when the chat opened are not animated
   const [text, setText] = useState("");
   const [pending, setPending] = useState("");     // the message just sent, shown until FORGE's reply arrives
   const endRef = useRef<HTMLDivElement>(null);
@@ -24,7 +39,7 @@ export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps
   // the newest message (or the working line) stays in view
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [chat.messages.length, busy, lines.length]);
+  }, [chat.messages.length, busy, lines.length, streamed]);
 
   // the box grows with what is typed, up to about eight lines; only then does a scrollbar appear
   useEffect(() => {
@@ -58,7 +73,8 @@ export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps
                   : "max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-sm border border-line bg-surface px-4 py-3 text-[15px] leading-relaxed text-ink"
               }
             >
-              {m.text}
+              {m.who === "forge" && !busy && !streamed && i >= opened && i === chat.messages.length - 1
+                ? <Reveal key={m.text} text={m.text} /> : m.text}
             </p>
           </li>
         ))}
@@ -69,7 +85,14 @@ export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps
             </p>
           </li>
         )}
-        {busy && (
+        {busy && streamed && (
+          <li className="flex justify-start" data-testid="chat-streaming">
+            <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-sm border border-line bg-surface px-4 py-3 text-[15px] leading-relaxed text-ink">
+              {streamed}
+            </p>
+          </li>
+        )}
+        {busy && !streamed && (
           <li className="flex justify-start" role="status" aria-live="polite">
             <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-line bg-surface px-4 py-3 text-[14px] text-ink-muted">
               <span aria-hidden="true" className="mr-2 inline-flex gap-1 align-middle">
