@@ -109,8 +109,25 @@ def test_a_model_error_inside_a_tool_is_not_swallowed_and_its_spending_is_added(
 
 
 def test_the_step_limit_stops_a_model_that_never_finishes(monkeypatch):
-    turn, calls, _ = play(monkeypatch, *[say("", ("note", {"owner_words": "a"}))] * 5, max_steps=3)
+    turn, calls, _ = play(monkeypatch, *[say("", ("note", {"owner_words": w})) for w in "abcde"], max_steps=3)
     assert (turn.stopped_by, turn.steps, len(calls)) == ("step_limit", 3, 3) and turn.ender is None
+
+
+def test_the_same_call_twice_in_a_turn_is_not_run_again_and_the_model_is_told(monkeypatch):
+    """The restaurant chat spent all 8 steps on small repeated calls and showed "I could not finish" (D-335)."""
+    same = say("", ("note", {"owner_words": "a"}))
+    turn, calls, model = play(monkeypatch, same, same, say("", ("ask_owner", {"message": "Anything else?"})))
+    assert [c[0] for c in calls] == ["note", "ask_owner"] and turn.ender == "ask_owner"
+    assert "Not run again" in turn.messages[3].content and "saved" in turn.messages[3].content
+
+
+def test_the_last_step_offers_only_the_tools_that_end_the_turn(monkeypatch):
+    turn, calls, model = play(monkeypatch, *[say("", ("note", {"owner_words": w})) for w in "ab"],
+                              say("", ("ask_owner", {"message": "Here is what I have. Shall I go on?"})),
+                              max_steps=3, last_step_tools={"ask_owner"})
+    assert model.offered[0] == ["ask_owner", "note"] and model.offered[2] == ["ask_owner"]
+    assert model.seen[2][-1][0] == "user" and "last step" in model.seen[2][-1][1]
+    assert turn.stopped_by == "tool" and turn.ender == "ask_owner"
 
 
 def test_a_cut_off_reply_is_asked_again_briefly(monkeypatch):
@@ -226,6 +243,35 @@ def test_the_langchain_path_sends_the_tools_and_reads_the_calls_and_the_cost(mon
     assert seen["tools"][1]["function"]["parameters"]["required"] == ["owner_words"]
     assert got.text == "Checking." and got.tool_calls == [ToolCall("t1", "note", {"owner_words": "a"})] and not got.truncated
     assert (record.input_tokens, record.output_tokens, record.cost_usd, record.cost_source) == (900, 40, 0.0123, "provider")
+
+
+def test_the_owners_message_streams_word_by_word_and_the_step_reads_the_same_call(monkeypatch):
+    """D-336: the words of ask_owner's message reach the screen while the model writes them."""
+    from langchain_core.messages import AIMessageChunk
+    pieces = ['{"mess', 'age": "Your menu', ' and orders are saved.', ' Track by phone?"', ', "quick_replies": ["Yes"]}']
+    chunks = [AIMessageChunk(content="", tool_call_chunks=[{"index": 0, "id": "t1" if i == 0 else None,
+                                                            "name": "ask_owner" if i == 0 else None, "args": piece}])
+              for i, piece in enumerate(pieces)]
+    chunks.append(AIMessageChunk(content="", usage_metadata={"input_tokens": 800, "output_tokens": 30, "total_tokens": 830},
+                                 response_metadata={"finish_reason": "tool_calls"}))
+
+    class Bound:
+        def stream(self, messages):
+            yield from chunks
+
+    class Client:
+        def bind_tools(self, tools):
+            return Bound()
+
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("AGENT_CACHE", "off")
+    monkeypatch.setattr(gateway, "_llm", lambda model, task: Client())
+    shown = []
+    turn = run_agent_turn("clarification_chat", "sys", CHAT, TOOLS, lambda n, a: ToolResult("sent", ends_turn=True),
+                          stream_to=("ask_owner", "message", shown.append))
+    assert shown == ["Your menu", "Your menu and orders are saved.", "Your menu and orders are saved. Track by phone?"]
+    assert turn.ender == "ask_owner" and turn.messages[0].tool_calls[0].arguments["message"] == shown[-1]
+    assert gateway._AGENT_STREAM.get() is None                                    # nothing left behind for the next turn
 
 
 def test_the_claude_path_sends_tools_with_auto_choice_and_reads_tool_use(monkeypatch):
