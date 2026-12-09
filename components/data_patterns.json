@@ -332,8 +332,8 @@
       "switches": [
         {"id": "fulfilment", "fact": "fulfilment", "ask": true, "priority": 1, "default": "both", "question": "How do customers get their order?",
          "options": [{"value": "pickup", "label": "They pick it up"}, {"value": "delivery", "label": "We deliver it"}, {"value": "both", "label": "Both", "recommended": true}]},
-        {"id": "pickup_time", "ask": true, "quiet_when_fact": "fulfilment", "priority": 2, "default": "yes", "question": "Should customers choose when they need the order?",
-         "options": [{"value": "yes", "label": "Yes, they pick a date and time", "recommended": true}, {"value": "no", "label": "No"}]},
+        {"id": "pickup_time", "fact": "order_timing", "ask": true, "quiet_when_fact": "fulfilment", "priority": 2, "default": "yes", "question": "Should customers choose when they need the order?",
+         "options": [{"value": "yes", "label": "Yes, they pick a date and time", "recommended": true, "match": ["later"]}, {"value": "no", "label": "No, orders start right away", "match": ["asap"]}, {"value": "both", "label": "Right away, or they can pick a date"}]},
         {"id": "prep_hours", "fact": "notice_hours", "ask": false, "default": "24", "question": "How much notice do you need for an order?",
          "options": [{"value": "2", "label": "2 hours", "number": 2}, {"value": "24", "label": "1 day", "number": 24}, {"value": "48", "label": "2 days", "number": 48}]},
         {"id": "item_options", "fact": "item_options", "ask": false, "default": "no", "question": "Do items have options such as size or flavour?",
@@ -359,6 +359,7 @@
            {"name": "address", "type": "long_text", "label": "Delivery address", "personal": true, "required": false, "max_length": 500, "when": {"fulfilment": "both"}},
            {"name": "address", "type": "long_text", "label": "Delivery address", "personal": true, "max_length": 500, "when": {"fulfilment": "delivery"}},
            {"name": "needed_at", "type": "datetime", "label": "Needed on", "when": {"pickup_time": "yes"}},
+           {"name": "needed_at", "type": "datetime", "label": "Needed on (leave empty for right away)", "required": false, "when": {"pickup_time": "both"}},
            {"name": "notes", "type": "long_text", "label": "Notes", "required": false, "max_length": 1000},
            {"name": "status", "type": "choice", "label": "Status", "options": ["New", "Confirmed", "Preparing", "Out for delivery", "Delivered", "Cancelled"], "default": "New", "when": {"fulfilment": ["delivery", "both"]}},
            {"name": "status", "type": "choice", "label": "Status", "options": ["New", "Confirmed", "Ready for pickup", "Collected", "Cancelled"], "default": "New", "when": {"fulfilment": "pickup"}}

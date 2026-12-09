@@ -111,3 +111,31 @@ def test_a_failed_build_is_reported_as_failed_and_can_be_tried_again(monkeypatch
     graph.update_state(config, {"artifacts": fresh}, as_node="after_planning")   # what the retry route does
     list(graph.stream(None, config, stream_mode=["custom"]))
     assert build_outcome(graph.get_state(config).values) == {"status": "done", "reason": ""}
+
+
+def test_a_failed_planning_is_planned_again_from_the_saved_summary_without_the_chat(monkeypatch):
+    """D-327: "Try again" after a planning failure goes back to the planning step with the confirmed brief; it does not
+    start a new request from the first chat message."""
+    from agents.state import ControlState, FailureInfo, PlanningState
+    from backend.routes.requests import _envelope
+    from test_planning import salon_brief
+
+    graph = build_forge_graph().compile(checkpointer=InMemorySaver())
+    config = {"configurable": {"thread_id": "retry-plan-test"}}
+    state = initial_state(RequestInfo(request_id="req_rp", user_id="u", project_id="not-a-uuid", prompt="hi",
+                                      created_at=datetime.now(timezone.utc)))
+    state["clarification"].status = "done"
+    state["brief"] = salon_brief()
+    state["planning"] = PlanningState(status="failed", failure=FailureInfo(
+        node="design_site", category="system", message="We could not finish planning your site.", at=datetime.now(timezone.utc)))
+    state["control"].stage, state["control"].failed = Stage.FAILED, True
+    graph.update_state(config, state, as_node="after_planning")
+    values = graph.get_state(config).values
+    envelope = _envelope("req_rp", values, [])
+    assert envelope.status == "failed" and envelope.data["can_retry_plan"] is True
+
+    control = values["control"].model_copy(deep=True)
+    control.stage, control.failed, control.failure_reason = Stage.RETRIEVING, False, ""
+    graph.update_state(config, {"planning": PlanningState(), "control": control}, as_node="after_clarification")
+    assert graph.get_state(config).next == ("retrieval",)                      # the next step is planning, not the chat
+    assert graph.get_state(config).values["clarification"].status == "done"    # the chat is kept

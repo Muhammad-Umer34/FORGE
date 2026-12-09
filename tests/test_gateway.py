@@ -711,3 +711,128 @@ def test_records_reach_the_recorder_through_the_servers_async_stream(scripted):
                 pass
     asyncio.run(run())
     assert [(r.step, r.status) for r in records] == [("write_texts", "ok")]
+
+
+def test_one_client_is_built_per_model_and_reused_for_every_call(env, monkeypatch):
+    import langchain_google_genai
+    built = []
+    monkeypatch.setattr(langchain_google_genai, "ChatGoogleGenerativeAI", lambda **kw: built.append(kw) or object())
+    env.setenv("VERTEX_PROJECT", "my-project")
+    first = gateway._llm("gemini-4-hydrogen", "clarification_chat")
+    assert gateway._llm("gemini-4-hydrogen", "clarification_chat") is first and len(built) == 1
+    gateway._llm("gemini-3.5-flash-lite", "clarification_chat")
+    assert len(built) == 2                                      # another model, another client
+
+
+def test_only_the_chat_is_told_to_think_less(env, monkeypatch):
+    import langchain_google_genai
+    built = {}
+    monkeypatch.setattr(langchain_google_genai, "ChatGoogleGenerativeAI", lambda **kw: built.update({kw["model"] + "|" + str(kw.get("thinking_level")): kw}) or object())
+    env.setenv("VERTEX_PROJECT", "my-project")
+    gateway._llm("m1", "clarification_chat")
+    gateway._llm("m2", "planning")
+    assert "m1|low" in built and "m2|None" in built
+    env.setenv("CHAT_THINKING_LEVEL", "default")
+    gateway._llm("m3", "clarification_chat")
+    assert "m3|None" in built
+
+
+def test_a_throttled_model_is_tried_twice_then_the_fallback_answers(scripted):
+    records = scripted(_Transient("429 RESOURCE_EXHAUSTED"), _Transient("429 RESOURCE_EXHAUSTED"), "ok")
+    with gateway.recording(records.append):
+        gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+    assert [(r.model, r.status, r.is_fallback) for r in records] == [
+        ("gemini-2.5-pro", "error", False), ("gemini-2.5-pro", "error", False), ("gemini-3.8-flash", "ok", True)]
+
+
+def test_other_transient_errors_still_get_all_three_attempts_on_the_model(scripted):
+    records = scripted(_Transient("busy"), _Transient("busy"), "ok")
+    with gateway.recording(records.append):
+        gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
+    assert [r.model for r in records] == ["gemini-2.5-pro"] * 3
+
+
+def test_the_chat_waits_less_for_a_hung_call_than_planning(env):
+    assert gateway._timeout("clarification_chat") == 30 and gateway._timeout("planning") == 60
+    env.setenv("CHAT_TIMEOUT_SECONDS", "20")
+    assert gateway._timeout("clarification_chat") == 20
+
+
+def test_warm_up_opens_the_chat_and_planning_clients_and_never_raises(env, monkeypatch):
+    env.setenv("VERTEX_PROJECT", "my-project")
+    env.setenv("WARM_UP", "on")
+    calls = []
+
+    class Client:
+        def __init__(self, model):
+            self.model = model
+
+        def invoke(self, messages):
+            calls.append(self.model)
+    monkeypatch.setattr(gateway, "_new_llm", lambda model, task="planning": Client(model))
+    done = gateway.warm_up()
+    assert done and set(calls) == set(done) and len(done) >= 1
+    env.setenv("WARM_UP", "off")
+    assert gateway.warm_up() == []
+    env.setenv("WARM_UP", "on")
+    monkeypatch.setattr(gateway, "_new_llm", lambda model, task="planning": (_ for _ in ()).throw(RuntimeError("no login")))
+    gateway._CLIENTS.clear()
+    assert gateway.warm_up() == []                              # a failure is logged, not raised
+
+
+# ---------------------------------------------------------------- D-330: an identical step is answered from memory
+def _chat_step(monkeypatch, replies):
+    calls = []
+
+    def once(model, system, messages, tools, task, usage, attempt=1, is_fallback=False):
+        calls.append(model)
+        return replies[len(calls) - 1]
+    monkeypatch.setattr(gateway, "_agent_once", once)
+    return calls
+
+
+def test_an_identical_chat_step_is_answered_from_memory_with_no_model_call(env, monkeypatch):
+    env.setenv("VERTEX_PROJECT", "p")
+    answer = gateway.AgentReply(text="Hello! What business do you have?", tool_calls=[])
+    calls = _chat_step(monkeypatch, [answer])
+    msgs = [gateway.AgentMessage(role="user", content="hi")]
+    usage1, usage2 = gateway.CallUsage(), gateway.CallUsage()
+    records = []
+    with gateway.recording(records.append):
+        first = gateway._agent_step("system", msgs, [], "clarification_chat", usage1)
+        second = gateway._agent_step("system", msgs, [], "clarification_chat", usage2)
+    assert first is second and len(calls) == 1
+    assert usage2.calls == 1 and usage2.cost_usd == 0 and records[-1].model_used == "cache" and records[-1].input_tokens == 0
+
+
+def test_a_different_message_draft_or_task_never_hits_the_memory(env, monkeypatch):
+    env.setenv("VERTEX_PROJECT", "p")
+    a = gateway.AgentReply(text="a", tool_calls=[])
+    calls = _chat_step(monkeypatch, [a, a, a, a])
+    usage = gateway.CallUsage()
+    gateway._agent_step("system", [gateway.AgentMessage(role="user", content="hi")], [], "clarification_chat", usage)
+    gateway._agent_step("system", [gateway.AgentMessage(role="user", content="hello")], [], "clarification_chat", usage)
+    gateway._agent_step("system with another draft", [gateway.AgentMessage(role="user", content="hi")], [], "clarification_chat", usage)
+    gateway._agent_step("system", [gateway.AgentMessage(role="user", content="hi")], [], "planning", usage)
+    assert len(calls) == 4
+
+
+def test_the_memory_can_be_turned_off_and_expires_and_skips_cut_off_answers(env, monkeypatch):
+    env.setenv("VERTEX_PROJECT", "p")
+    msgs = [gateway.AgentMessage(role="user", content="hi")]
+    calls = _chat_step(monkeypatch, [gateway.AgentReply(text="x", tool_calls=[], truncated=True)] * 6)
+    usage = gateway.CallUsage()
+    gateway._agent_step("s", msgs, [], "clarification_chat", usage)
+    gateway._agent_step("s", msgs, [], "clarification_chat", usage)
+    assert len(calls) == 2                                      # a cut-off answer is not kept
+    calls.clear()
+    monkeypatch.setattr(gateway, "_agent_once", lambda *a, **k: calls.append(1) or gateway.AgentReply(text="ok", tool_calls=[]))
+    gateway._agent_step("s2", msgs, [], "clarification_chat", usage)
+    key = gateway._agent_cache_key(gateway.model_for("clarification_chat"), "s2", msgs, [], "clarification_chat")
+    gateway._AGENT_CACHE[key] = (0.0, gateway._AGENT_CACHE[key][1])           # a day old
+    gateway._agent_step("s2", msgs, [], "clarification_chat", usage)
+    assert len(calls) == 2
+    env.setenv("AGENT_CACHE", "off")
+    gateway._agent_step("s3", msgs, [], "clarification_chat", usage)
+    gateway._agent_step("s3", msgs, [], "clarification_chat", usage)
+    assert len(calls) == 4

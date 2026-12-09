@@ -20,7 +20,9 @@ API layer sets for the run with `recording()`; the API layer writes it to the da
 recorder (scripts, tests) nothing is written and everything else works the same.
 """
 import contextvars
+import hashlib
 import json
+import random
 import logging
 import os
 import re
@@ -58,6 +60,23 @@ _TASK_FALLBACK = {"frontend_custom": "planning", "frontend_fix": "frontend_custo
 _DEFAULT_MODEL = "gemini-3.8-flash"
 _TRANSIENT_CODES = {408, 429, 500, 502, 503, 504}
 _BACKOFF_SECONDS = (1.0, 3.0)          # PLACEHOLDER: waits before the 2nd and 3rd attempt
+
+
+def _is_rate_limit(error: Exception | None) -> bool:
+    text = str(error or "")
+    return "RESOURCE_EXHAUSTED" in text or " 429" in text or "RateLimit" in type(error).__name__ if error else False
+
+
+def _wait_before_retry(attempt: int, error: Exception | None) -> None:
+    """Wait a little longer, and a little differently each time, before trying the same model again (D-327): a throttled
+    model (429) gets twice the wait, and the wait carries some jitter so several runs do not retry in step."""
+    seconds = _BACKOFF_SECONDS[attempt - 1] * (2 if _is_rate_limit(error) else 1)
+    time.sleep(seconds * (0.75 + 0.5 * random.random()))
+
+
+def _stay_on_model(attempt: int, error: Exception) -> bool:
+    """False once a throttled model has been tried twice: the fallback model answers sooner than a third wait (D-327)."""
+    return not (_is_rate_limit(error) and attempt >= 1)
 # PLACEHOLDER: longest reply a call may write, thinking included. The longest real one (a site's text) is far below;
 # an OpenRouter reply once ran to 131,072 tokens and failed (KI-23).
 MAX_OUTPUT_TOKENS = 32_768
@@ -349,7 +368,29 @@ def _is_transient(error: Exception) -> bool:
     return any(s in text for s in ("UNAVAILABLE", "RESOURCE_EXHAUSTED", "DEADLINE_EXCEEDED", " 503", " 429"))
 
 
+# One client per (provider, model, task effort) is built once and reused (D-327). A new client per call cost about 2.4 s
+# each (Google login, set-up, a new secure connection). The clients hold no per-call state, and every call is made with
+# max_retries=0, so sharing them between the graph's threads is safe.
+_CLIENTS: dict[tuple, object] = {}
+
+
+def chat_thinking_level() -> str | None:
+    """How hard a Gemini model thinks in the chat (D-327). "low" took one chat call from about 25 s to about 3 s in
+    Muhammad's own timing. CHAT_THINKING_LEVEL in .env: minimal, low, medium, high, or "default" for the model's own."""
+    level = os.getenv("CHAT_THINKING_LEVEL", "low").strip().lower()
+    return level if level in ("minimal", "low", "medium", "high") else None
+
+
 def _llm(model: str, task: str = "planning"):
+    key = (provider(), model, os.getenv("VERTEX_PROJECT"), os.getenv("VERTEX_LOCATION"),
+           effort_for(task) if provider() == "openrouter" else (chat_thinking_level() if task == "clarification_chat" else None))
+    client = _CLIENTS.get(key)
+    if client is None:
+        client = _CLIENTS[key] = _new_llm(model, task)
+    return client
+
+
+def _new_llm(model: str, task: str = "planning"):
     if provider() == "openrouter":
         return _openrouter_client(model, task)
     # Vertex AI with an API key bound to the project ("express mode"): the key carries the project,
@@ -357,7 +398,7 @@ def _llm(model: str, task: str = "planning"):
     with _CLIENT_LOCK:   # the Google SDK sets GOOGLE_API_KEY for a moment while it builds a Vertex client
         if provider() == "vertex":
             _check_vertex_environment()
-        return _google_client(model)
+        return _google_client(model, task)
 
 
 def _openrouter_client(model: str, task: str):
@@ -377,7 +418,7 @@ def _openrouter_client(model: str, task: str):
     )
 
 
-def _google_client(model: str):
+def _google_client(model: str, task: str = "planning"):
     # Imported here so modules that never call a model (and unit tests) do not need the provider package.
     from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -392,7 +433,8 @@ def _google_client(model: str):
             max_output_tokens=MAX_OUTPUT_TOKENS,
             temperature=0,
             max_retries=0,
-            timeout=60,
+            timeout=_timeout(task),
+            **_thinking(task),
         )
     return ChatGoogleGenerativeAI(
         model=model,
@@ -401,8 +443,21 @@ def _google_client(model: str):
         max_output_tokens=MAX_OUTPUT_TOKENS,
         temperature=0,          # extraction should be repeatable (D-127)
         max_retries=0,          # retries are handled here
-        timeout=60,
+        timeout=_timeout(task),
+        **_thinking(task),
     )
+
+
+def _timeout(task: str) -> int:
+    """Seconds a call may wait before it counts as failed (D-327). A throttled or hung call used to hold the chat for a
+    full minute before the retry or the fallback model started; a chat reply is short, so it is cut off sooner."""
+    return int(os.getenv("CHAT_TIMEOUT_SECONDS", "30")) if task == "clarification_chat" else 60
+
+
+def _thinking(task: str) -> dict:
+    """Only the chat is told how hard to think; planning and building keep the model's own setting (quality)."""
+    level = chat_thinking_level() if task == "clarification_chat" else None
+    return {"thinking_level": level} if level else {}
 
 
 def _invoke_once(model: str, schema: type[T] | None, messages: list, usage: CallUsage, task: str = "planning",
@@ -433,6 +488,44 @@ def _invoke_once(model: str, schema: type[T] | None, messages: list, usage: Call
         _emit(record)
 
 
+def warm_up(tasks: tuple[str, ...] = ("clarification_chat", "planning")) -> list[str]:
+    """Build the clients and open the first connection to Google before the first owner message (D-327). In Muhammad's
+    timing the first call of a fresh process took 5 to 6 s (Google login, secure connection) and later calls on the same
+    client 1 to 2 s, so without this the first owner after a restart waits for it. One tiny call per model, about
+    $0.0001 each. Never raises: a failure here only means the first real call pays the set-up. WARM_UP=off turns it off."""
+    if os.getenv("WARM_UP", "on").strip().lower() in ("off", "0", "false") or provider() in ("claude",):
+        return []
+    done: list[str] = []
+    for task in tasks:
+        try:
+            model = model_for(task)
+            client = _llm(model, task)
+            if provider() != "openrouter":
+                client.invoke([("user", "Reply with the single word: ok")])
+            done.append(model)
+        except Exception as error:  # noqa: BLE001
+            logging.getLogger(__name__).warning("[warm_up] %s: %s", task, _short(error))
+    return done
+
+
+_LAST = threading.local()
+
+
+def last_answer_preview() -> str:
+    """The start of the last model answer on this thread, as the model sent it (tool-call arguments or text), for the log
+    when a design comes back empty (D-327). Never stored: only printed by the caller, cut short."""
+    return getattr(_LAST, "preview", "")
+
+
+def _remember_answer(raw) -> None:
+    try:
+        calls = getattr(raw, "tool_calls", None) or []
+        body = json.dumps(calls[0].get("args"), ensure_ascii=False, default=str) if calls else (getattr(raw, "text", "") or "")
+    except Exception:  # noqa: BLE001  (a log helper must never break a call)
+        body = ""
+    _LAST.preview = body[:3000]
+
+
 def _langchain_once(model: str, schema: type[T] | None, messages: list, task: str, record: CallRecord) -> dict:
     """Gemini (Vertex, AI Studio) and OpenRouter, through LangChain."""
     llm = _llm(model, task)
@@ -452,6 +545,7 @@ def _langchain_once(model: str, schema: type[T] | None, messages: list, task: st
         raw = llm.invoke(messages)
         result = {"raw": raw, "parsed": raw.text}
     _fill_langchain_record(model, result.get("raw"), record)
+    _remember_answer(result.get("raw"))
     return result
 
 
@@ -613,13 +707,13 @@ def _invoke_with_retries(schema: type[T] | None, messages: list, task: str, usag
 
     for attempt in range(len(_BACKOFF_SECONDS) + 1):
         if attempt:
-            time.sleep(_BACKOFF_SECONDS[attempt - 1])
+            _wait_before_retry(attempt, last_error)
         try:
             return _invoke_once(primary, schema, messages, usage, task, attempt + 1)
         except Exception as error:  # provider SDKs raise many types; classified by _is_transient
             last_error = error
-            if not _is_transient(error):
-                break  # bad request, auth or unknown model: retrying the same model will not help
+            if not _is_transient(error) or not _stay_on_model(attempt, error):
+                break  # bad request, auth or unknown model, or a throttled model tried twice: go to the fallback
 
     fallback = _fallback_model(task)
     if fallback and fallback != primary:
@@ -815,18 +909,70 @@ def _agent_once(model: str, system: str, messages: list[AgentMessage], tools: li
         _emit(record)
 
 
+# An identical step is answered from memory (D-330). The key is everything the model sees: provider, model, thinking
+# setting, the instructions (which carry the draft), the messages with their tool calls and results, and the tools. The
+# same input gives the same answer (temperature 0), so a repeat costs no tokens and no wait. Only whole-input matches
+# hit; nothing is guessed from similar words. Kept in this process only, for a day, at most 256 entries, never written
+# anywhere. AGENT_CACHE=off turns it off. Tool calls in a cached answer still go through the checking code every time.
+_AGENT_CACHE: dict[str, tuple[float, AgentReply]] = {}
+_AGENT_CACHE_TTL_SECONDS = 24 * 3600
+_AGENT_CACHE_MAX = 256
+
+
+def _agent_cache_key(model: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec], task: str) -> str | None:
+    if task != "clarification_chat" or os.getenv("AGENT_CACHE", "on").strip().lower() in ("off", "0", "false"):
+        return None
+    parts = [provider(), model, str(chat_thinking_level()), system,
+             [[m.role, m.content, m.name, [[c.name, c.arguments] for c in m.tool_calls]] for m in messages],
+             [[t.name, t.description] for t in tools]]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str, ensure_ascii=False).encode()).hexdigest()
+
+
+def _agent_cache_get(key: str | None) -> AgentReply | None:
+    hit = _AGENT_CACHE.get(key) if key else None
+    if hit is None:
+        return None
+    if time.time() - hit[0] > _AGENT_CACHE_TTL_SECONDS:
+        _AGENT_CACHE.pop(key, None)
+        return None
+    return hit[1]
+
+
+def _agent_cache_put(key: str | None, reply: AgentReply) -> None:
+    if not key or reply.truncated:
+        return
+    if len(_AGENT_CACHE) >= _AGENT_CACHE_MAX:
+        _AGENT_CACHE.pop(min(_AGENT_CACHE, key=lambda k: _AGENT_CACHE[k][0]))
+    _AGENT_CACHE[key] = (time.time(), reply)
+
+
 def _agent_step(system: str, messages: list[AgentMessage], tools: list[ToolSpec], task: str, usage: CallUsage) -> AgentReply:
     """Primary model up to 3 attempts while errors are transient, then the fallback model once (as `_invoke_with_retries`)."""
     primary = model_for(task)
+    key = _agent_cache_key(primary, system, messages, tools, task)
+    if (cached := _agent_cache_get(key)) is not None:
+        record = _new_record(primary, task)
+        record.model_used, record.input_tokens, record.output_tokens = "cache", 0, 0     # a free call; the table allows only provider|estimate
+        record.finished_at = datetime.now(timezone.utc)
+        usage.add(record)
+        _emit(record)
+        return cached
+    reply = _agent_step_uncached(primary, system, messages, tools, task, usage)
+    _agent_cache_put(key, reply)
+    return reply
+
+
+def _agent_step_uncached(primary: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec], task: str,
+                         usage: CallUsage) -> AgentReply:
     last_error: Exception | None = None
     for attempt in range(len(_BACKOFF_SECONDS) + 1):
         if attempt:
-            time.sleep(_BACKOFF_SECONDS[attempt - 1])
+            _wait_before_retry(attempt, last_error)
         try:
             return _agent_once(primary, system, messages, tools, task, usage, attempt + 1)
         except Exception as error:
             last_error = error
-            if not _is_transient(error):
+            if not _is_transient(error) or not _stay_on_model(attempt, error):
                 break
     fallback = _fallback_model(task)
     if fallback and fallback != primary:

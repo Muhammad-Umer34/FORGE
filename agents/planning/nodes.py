@@ -7,19 +7,24 @@ to the database.
 await_plan_approval does nothing with side effects before interrupt(), because LangGraph re-runs a node from
 its first line when the run resumes.
 """
+import logging
 import re
 from datetime import datetime, timezone
 from typing import Any
 
 from langgraph.types import interrupt
 
+from agents import gateway
 from agents.catalogue import load_catalogue
 from agents.clarification.prompts import sanitise
 from agents.gateway import (SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, call_structured,
                             usage_of)
 from agents.planning import assemble, checks, data_edits, data_patterns, direction, fixed, owner_words, prompts, texts
 from agents.planning.schemas import DataDesign, PlanDecision, PlanPatch, SiteDesign, SiteTexts
-from agents.state import Assumption, BuildPlan, FailureInfo, GraphState, PlanningState, UsageSummary, budget_left
+from agents.state import (Assumption, BuildPlan, FailureInfo, GraphState, PlanningState, UsageSummary, budget_left,
+                          sum_usage)
+
+logger = logging.getLogger(__name__)
 
 FAILURE_MESSAGE = "We could not finish planning your site. Please try again."
 _HERO_NOTE = "The main headline may not say clearly what you offer: pick another one or change it."
@@ -158,12 +163,23 @@ def design_site(state: GraphState) -> dict:
     user = prompts.site_user(_brief_view(state), fixed.fixed_view(brief, retrieval, cat), opts,
                              assemble.component_inputs([c for ids in opts.values() for c in ids]), limits,
                              p.start_direction)
-    try:
-        out, usage = _call(state, p, "planning", SiteDesign, prompts.site_system(cat, limits), user)
-    except InvalidOutputError as error:
-        return {"planning": _fail(p, "design_site", str(error)), "usage": _spent(error)}
+    total = None
+    for attempt in (1, 2):
+        try:
+            out, usage = _call(state, p, "planning", SiteDesign, prompts.site_system(cat, limits), user)
+        except InvalidOutputError as error:
+            return {"planning": _fail(p, "design_site", str(error)), "usage": sum_usage(total, _spent(error))}
+        total = sum_usage(total, usage)
+        if out.sections:
+            break
+        # D-327: a design with no sections at all cannot be repaired by a patch (the repair rounds took 3 minutes and did
+        # not help, seen live); ask for the design again once, then say plainly what came back.
+        logger.warning("[design_site] attempt %d returned %d pages and no sections. Parsed: %s. As the model sent it: %s",
+                       attempt, len(out.pages), out.model_dump_json()[:800], gateway.last_answer_preview())
+    else:
+        return {"planning": _fail(p, "design_site", "the page design came back with no sections twice"), "usage": total}
     p.site_design = assemble.tidy(out).model_dump(mode="json")
-    return {"planning": p, "usage": usage}
+    return {"planning": p, "usage": total}
 
 
 def design_data(state: GraphState) -> dict:
