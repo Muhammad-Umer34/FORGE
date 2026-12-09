@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/services/client";
 import { listRequests } from "@/services/projects";
 import {
-  answerQuestion, cancelRequest, confirmBrief, createRequest, decidePlan, getRequest, readImageColours, resumeRequest, retryBuild,
+  answerQuestion, cancelRequest, confirmBrief, createRequest, decidePlan, getRequest, readImageColours, resumeRequest, retryBuild, retryPlan,
   followRun, BuildEvent, sendMessage, startPreview,
 } from "@/services/requests";
 import { RequestSummary } from "@/types/auth";
@@ -411,7 +411,11 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
               <OutcomeView
                 outcome={envelope}
                 onStartOver={requestStartOver}
-                onRetry={lastPrompt ? () => start(lastPrompt) : undefined}
+                onRetry={
+                  envelope.status === "failed" && envelope.data.can_retry_plan
+                    ? () => run("confirm", () => retryPlan(projectId, envelope.request_id))   // plan again, chat kept (D-327)
+                    : lastPrompt ? () => start(lastPrompt) : undefined
+                }
               />
             )}
         </div>

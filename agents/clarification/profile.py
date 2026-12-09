@@ -203,7 +203,8 @@ def _fact(c: ClarificationState, key: str) -> BusinessFact | None:
 def _switch_value(fact: BusinessFact, switch: dict) -> str | None:
     """The option of a recipe switch that a fact means: the same value, or for a number the option with that number."""
     for o in switch["options"]:
-        if o["value"] == fact.value.lower() or ("number" in o and _same_number(o["number"], fact.value)):
+        if (o["value"] == fact.value.lower() or fact.value.lower() in o.get("match", ())
+                or ("number" in o and _same_number(o["number"], fact.value))):
             return o["value"]
     return None
 

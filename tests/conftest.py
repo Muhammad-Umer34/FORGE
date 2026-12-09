@@ -1,7 +1,11 @@
 """Shared test setup: the cost and abuse limits (D-189 - D-194) are counted in the test database
 and would build up across tests and runs, so every test starts with very high limits. The tests in
 test_limits.py lower the one they check."""
+import os
+
 import pytest
+
+os.environ.setdefault("WARM_UP", "off")      # the backend's start-up warm-up must not call a model in tests
 
 from backend.core.config import settings
 
@@ -49,3 +53,20 @@ def real_image(fmt: str = "PNG", size: tuple[int, int] = (40, 30), gps: bool = F
     else:
         image.save(buffer, fmt)
     return buffer.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_model_clients():
+    """The gateway keeps one client per model (D-327); a test that changes the environment needs a client built for it."""
+    from agents import gateway
+    gateway._CLIENTS.clear()
+    yield
+    gateway._CLIENTS.clear()
+
+
+@pytest.fixture(autouse=True)
+def _empty_agent_cache():
+    from agents import gateway
+    gateway._AGENT_CACHE.clear()
+    yield
+    gateway._AGENT_CACHE.clear()

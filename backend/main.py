@@ -1,11 +1,12 @@
 # D:\FYP\FORGE-1\backend\main.py
+import threading
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from agents import file_store, preview
+from agents import file_store, gateway, preview
 from agents.orchestrator import build_forge_graph
 from backend.core.body_limit import BodySizeLimit
 from backend.core.config import ROOT_DIR, settings
@@ -31,6 +32,7 @@ async def lifespan(app: FastAPI):
             app.state.forge_graph = build_forge_graph().compile(checkpointer=saver)
             async with app_sessionmaker()() as session:   # requests left on "processing" by a crash
                 await repair_statuses(app.state.forge_graph, session, app)
+            threading.Thread(target=gateway.warm_up, name="warm-up", daemon=True).start()   # D-327: first owner is not cold
             yield
     finally:
         preview.stop_all()                                         # live preview dev servers (D-240)

@@ -90,3 +90,14 @@ def test_a_visitor_page_passes_every_plan_check_even_with_cannot_list_words():
                               rank_and_retrieve_components(_live_brief("shop", [("order-request", "must")], ["home", "order"], ["order-request"])),
                               load_catalogue(), Limits())
     assert not [m for m in found if m.startswith(("4: ", "5: "))], found
+
+
+def test_the_summary_lists_a_visitor_page_with_the_pages_and_counts_it():
+    from agents.clarification import brief as bf
+    from agents.clarification.slots import init_slots
+    from agents.state import ClarificationState
+    brief = _live_brief("shop", [("order-request", "must")], ["home", "order"], ["order-request"])
+    brief.visitor_calls = [TRACK]
+    brief.theme = None
+    text = bf.clarified_text(brief, ClarificationState(slots=init_slots()))
+    assert f"A {len(brief.pages) + 1}-page website" in text

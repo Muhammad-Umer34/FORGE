@@ -38,6 +38,11 @@ export function retryBuild(projectId: string, requestId: string): Promise<Reques
   return apiFetch(`${one(projectId, requestId)}/retry-build`, { method: "POST" });
 }
 
+/** Plan the site again from the summary the owner confirmed; the chat is kept (D-327). */
+export function retryPlan(projectId: string, requestId: string): Promise<RequestEnvelope> {
+  return apiFetch(`${one(projectId, requestId)}/retry-plan`, { method: "POST" });
+}
+
 /** Continue a paused request from its last saved step. */
 export function resumeRequest(projectId: string, requestId: string): Promise<RequestEnvelope> {
   return apiFetch(`${one(projectId, requestId)}/resume`, { method: "POST" });

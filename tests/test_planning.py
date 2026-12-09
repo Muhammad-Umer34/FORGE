@@ -978,3 +978,28 @@ def test_max_variant_sections():                                                
     assert any("at most 3" in i for i in _issues(brief, plan))
     ok[3].customise, ok[0].showcase = None, "fresh"
     assert any("needs a library component and no showcase" in i for i in _issues(brief, plan))
+
+
+# ---------------------------------------------------------------- D-327: a design with no sections
+def _empty_site():
+    return SiteDesign(direction=CHOSEN, pages=[page("home", "/", "Home")], sections=[])
+
+
+def test_a_design_with_no_sections_is_asked_for_again_once(monkeypatch):
+    fake = FakeModel(site=salon_site())
+    fake.answers[SiteDesign] = [_empty_site(), salon_site()]
+    graph, config, result = run_graph(salon_brief(), fake, monkeypatch)
+    assert [c for c in fake.calls if c[1] == "SiteDesign"] == [("planning", "SiteDesign")] * 2
+    assert result["planning"].status != "failed"
+
+
+def test_a_design_with_no_sections_twice_fails_at_once_without_repair_rounds(monkeypatch, caplog):
+    from agents import gateway
+    monkeypatch.setattr(gateway, "last_answer_preview", lambda: "RAW-ANSWER-START")
+    fake = FakeModel(site=_empty_site())
+    with caplog.at_level("WARNING"):
+        graph, config, result = run_graph(salon_brief(), fake, monkeypatch)
+    assert "no sections" in caplog.text and "RAW-ANSWER-START" in caplog.text     # the log says what the model sent
+    p = result["planning"]
+    assert p.status == "failed" and p.failure.node == "design_site" and "no sections" in p.failure.detail
+    assert ("planning_fix", "PlanPatch") not in fake.calls

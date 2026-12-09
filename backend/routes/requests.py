@@ -120,7 +120,7 @@ def _envelope(request_id: str, values: dict, interrupts) -> RequestEnvelope:
     if c.status == "done" and p and p.status == "failed":
         return RequestEnvelope(request_id=request_id, status="failed", data={
             "category": "system", "message": p.failure.message if p.failure else "The site could not be planned.",
-            "missing": []})
+            "missing": [], "can_retry_plan": True})      # D-327: planning again needs no new chat
     if c.status == "done":     # runs that finished before planning existed keep their brief
         brief = values["brief"]
         return RequestEnvelope(request_id=request_id, status="complete", data={
@@ -531,6 +531,34 @@ async def retry_build(http: Request, request_id: str = Depends(_owned_request),
     finally:
         if held is not None:
             await held.__aexit__(None, None, None)
+
+
+@router.post("/{request_id}/retry-plan", response_model=RequestEnvelope)
+async def retry_plan(http: Request, request_id: str = Depends(_owned_request),
+                     session: AsyncSession = Depends(get_session)):
+    """Plan the site again from the summary the owner already confirmed (D-327). Nothing is asked again and the chat is
+    kept: only the planning step runs from its start, like the first time."""
+    from agents.state import ControlState, PlanningState, Stage
+    graph = http.app.state.forge_graph
+    try:
+        async with service.one_step_at_a_time(request_id):
+            snapshot = await graph.aget_state(_config(request_id))
+            values = snapshot.values or {}
+            p, c = values.get("planning"), values.get("clarification")
+            if snapshot.interrupts or not p or not c or c.status != "done" or p.status != "failed" or not values.get("brief"):
+                raise HTTPException(status.HTTP_409_CONFLICT, "The planning of this site did not fail, so there is nothing to try again.")
+            try:   # free for the owner, but limited so a plan that keeps failing is not repeated forever
+                await limits.take(session, (f"retry-plan:{request_id}", settings.LIMIT_RESUMES_PER_REQUEST_HOUR, limits.HOUR))
+            except limits.RateLimited as error:
+                raise _limited(error, "This site was planned again many times in the last hour.")
+            control = values["control"].model_copy(deep=True)
+            control.stage, control.failed, control.failure_reason = Stage.RETRIEVING, False, ""
+            await graph.aupdate_state(_config(request_id), {"planning": PlanningState(), "control": control},
+                                      as_node="after_clarification")
+            progress[request_id] = []
+            return await _record(http.app, session, await _run(http.app, request_id, None))
+    except service.RunInProgress:
+        raise HTTPException(status.HTTP_409_CONFLICT, _STILL_WORKING)
 
 
 @router.get("/{request_id}/events")

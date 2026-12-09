@@ -18,6 +18,7 @@ export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps
   const [text, setText] = useState("");
   const [pending, setPending] = useState("");     // the message just sent, shown until FORGE's reply arrives
   const endRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
   const left = chat.owner_messages_left;
 
   // the newest message (or the working line) stays in view
@@ -25,13 +26,24 @@ export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps
     endRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
   }, [chat.messages.length, busy, lines.length]);
 
+  // the box grows with what is typed, up to about eight lines; only then does a scrollbar appear
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+    box.style.height = "auto";
+    const max = 8 * 24 + 24;
+    box.style.height = `${Math.min(box.scrollHeight, max)}px`;
+    box.style.overflowY = box.scrollHeight > max ? "auto" : "hidden";
+  }, [text]);
+
   const send = async (value: string) => {
     const clean = value.trim();
     if (!clean || busy || left <= 0) return;
     setPending(clean);
+    setText("");                                  // the box empties at once: the words now show above as sent
     const sent = await onSend(clean);
     setPending("");
-    if (sent && value === text) setText("");      // typed words are cleared once FORGE has answered; a failed send keeps them
+    if (!sent) setText((now) => now || value);    // a failed send puts the words back, unless something new was typed
   };
 
   return (
@@ -97,7 +109,8 @@ export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps
         <label htmlFor="chat-text" className="sr-only">Your message to FORGE</label>
         <textarea
           id="chat-text"
-          rows={2}
+          ref={boxRef}
+          rows={3}
           maxLength={1000}
           value={text}
           disabled={busy || left <= 0}
@@ -109,7 +122,7 @@ export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps
             }
           }}
           placeholder={left > 0 ? "Write your answer, or ask FORGE anything about your site" : "No messages left"}
-          className="block w-full resize-none rounded-lg border border-line bg-surface px-4 py-3 text-[15px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none"
+          className="block w-full resize-none overflow-hidden rounded-lg border border-line bg-surface px-4 py-3 text-[15px] leading-6 text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none"
         />
         <div className="mt-3 flex items-center justify-between gap-4">
           <p className="text-[13px] text-ink-faint">{left} {left === 1 ? "message" : "messages"} left before the summary</p>

@@ -144,6 +144,7 @@ export interface OutOfScopeData {
 
 export interface FailedData {
   category: "understanding" | "missing_info" | "system";
+  can_retry_plan?: boolean;       // planning failed after the owner confirmed: plan again, keeping the chat (D-327)
   message: string;
   missing: string[];
 }

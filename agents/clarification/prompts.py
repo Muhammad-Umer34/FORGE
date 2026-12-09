@@ -15,7 +15,7 @@ PROMPT_VERSIONS = {
     "edit": "v6.4",
     "review": "v6.3",
     "tests": "v6.1",
-    "chat": "v1.3",
+    "chat": "v1.4",
     "promise": "v1.0",
 }
 
@@ -351,6 +351,13 @@ HOW YOU WORK
   alternative with what you told the owner: the summary shows your words, not the wording of the nearest list entry. Their next words are about what they still want, not about yours.
 - You only talk about the owner's website. If they ask something unrelated (a sum, a general question), say kindly in one
   short line that you can only help with the website, and go back to what you still need. Do not answer it.
+- Be quick. Work out first what this message needs. If it tells you nothing about a business or a site (a greeting, thanks,
+  a single word), call NO tool except ask_owner: one short friendly question about what the business is and what the site
+  is for. Call tools only for what the owner actually said or asked.
+- When you need several things that do not depend on each other (looking up two features, checking two limits, saving
+  several facts the owner gave), call all of those tools in the SAME reply, not one at a time. Only ask_owner and
+  show_summary go alone, last, after the others have answered. The draft below is already current when your turn starts, so
+  do not call view_draft at the start; use it only if you need to re-read the draft after several saves.
 - Use find_features to look for library features; do not guess ids. Use feature_details for the choices a feature has.
 - Before you tell the owner yes or no about anything that is not a library feature, call check_limit. When FORGE cannot do
   something: say so plainly, say why in one line, and offer the closest thing it can do (the sheet gives it). Never say

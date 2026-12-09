@@ -457,3 +457,26 @@ def test_add_visitor_call_refuses_a_second_one_with_the_same_title_and_remove_wo
     assert refused(call(b, "remove_visitor_call", title="Nothing here", owner_words="track their order"))
     assert not refused(call(b, "remove_visitor_call", title="Track your order", owner_words="a page to track their order"))
     assert b.c.visitor_calls == []
+
+
+def test_the_chat_prompt_asks_for_no_tools_on_an_empty_message_and_for_batched_tools():
+    from agents.clarification import prompts, profile
+    text = prompts.chat_system(CAT, profile.key_help(), "draft")
+    assert "call NO tool except ask_owner" in text and "in the SAME reply" in text and "do not call view_draft at the start" in text
+
+
+@pytest.mark.parametrize("timing,form_has_date,required", [("asap", False, None), ("later", True, True), ("both", True, False)])
+def test_order_timing_decides_whether_the_order_form_asks_for_a_date(timing, form_has_date, required):
+    from agents.clarification import brief as bf, profile
+    from agents.planning import data_patterns
+    b = with_orders()
+    b.c.profile = [profile.BusinessFact(key="order_timing", value=timing, owner_words="orders go right away", sure=True, source="said")]
+    locked, _ = profile.locked_choices(b.c)
+    entities, _ = data_patterns.expand([{"pattern": "orders", "switches": {}}], locked)
+    orders = next(e for e in entities if e.name == "orders")
+    field = next((f for f in orders.fields if f.name == "needed_at"), None)
+    assert (field is not None) is form_has_date
+    if field:
+        assert field.required is required
+    line = bf._timing_line(b.c.profile[0], "Your choice", locked)
+    assert line.status == "Your choice"

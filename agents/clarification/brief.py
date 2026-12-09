@@ -200,7 +200,7 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             lines.append(HeardLine(asked=_FULFILMENT_WORDS.get(value, "How customers get their order"), status=status,
                                    detail=_FULFILMENT_DETAIL.get(value) or _option_label("orders", "fulfilment", value)))
         elif key == "order_timing":                           # D-313: saved by the chat agent; the order form is built later
-            lines.append(_timing_line(fact, status))
+            lines.append(_timing_line(fact, status, {**locked, **c.data_choices}))
         elif key == "ready_in":
             lines.append(HeardLine(asked=f"Ready in {fact.value}", status="Not possible",
                                    detail="We saved it, but the site cannot show it yet. FORGE would never time an order."))
@@ -219,14 +219,17 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
     return lines
 
 
-def _timing_line(fact, status: str) -> HeardLine:
-    """When an order is for (D-313). Only "for a later date" is what the order form does today."""
-    if fact.value == "later":
-        return HeardLine(asked="Orders for a later date", status=status,
-                         detail="Customers choose the date they need the order.")
-    return HeardLine(asked="Orders placed right away" if fact.value == "asap" else "Orders right away or for later",
-                     status="Not possible",
-                     detail="We saved your choice, but the order form still asks every customer for a date.")
+def _timing_line(fact, status: str, locked: dict | None = None) -> HeardLine:
+    """When an order is for (D-313, D-327). The order form follows the choice: right away has no date, a later date asks
+    for one, and "either" makes the date optional."""
+    detail = {"no": "Orders start right away: the order form does not ask for a date.",
+              "yes": "Customers choose the date they need the order.",
+              "both": "Customers can order right away, or choose a date."}
+    value = (locked or {}).get("orders.pickup_time")
+    asked = {"asap": "Orders placed right away", "later": "Orders for a later date"}.get(fact.value, "Orders right away or for later")
+    if value in detail:
+        return HeardLine(asked=asked, status=status, detail=detail[value])
+    return HeardLine(asked=asked, status="Not possible", detail="We saved your choice, but this site does not have orders to time.")
 
 
 MADE_NEW = "This is made new for your site, not taken from our library, so it is checked when the site is built."
@@ -316,7 +319,7 @@ def chosen_theme(c: ClarificationState) -> dict:
 def clarified_text(brief: ClarifiedBrief, c: ClarificationState) -> str:
     """Plain-language summary built only from the brief, so it cannot invent anything (D-117)."""
     parts = []
-    n = len(brief.pages)
+    n = len(brief.pages) + len(brief.visitor_calls)      # D-327: a visitor page is a page of the site
     if brief.business_type:
         parts.append(f"A {n}-page website for {_article(brief.business_type)} {brief.business_type}.")
     else:
@@ -465,7 +468,7 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
     return {
         "type": "confirmation",
         "summary": brief.clarified_text,
-        "pages": [p["name"] for p in brief.pages],
+        "pages": [p["name"] for p in brief.pages] + [v.title for v in brief.visitor_calls],   # D-327: listed with the pages
         "features": [{"id": f.id, "name": f.name, "source": f.source,
                       "can_untick": f.source == "baseline_default"} for f in brief.features],
         "extras": [{"id": e.feature_id, "name": e.name, "reason": e.reason}
