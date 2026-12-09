@@ -19,6 +19,7 @@ Every attempt (retries and fallbacks included, failed ones too) becomes a CallRe
 API layer sets for the run with `recording()`; the API layer writes it to the database (D-133, D-273). Without a
 recorder (scripts, tests) nothing is written and everything else works the same.
 """
+import contextlib
 import contextvars
 import hashlib
 import json
@@ -863,11 +864,44 @@ def to_claude_messages(messages: list[AgentMessage]) -> list[dict]:
     return out
 
 
+# Where the text of the step being written goes as it arrives, so the owner can read the reply while it is written. Set
+# by the caller of a turn (a context variable, so threads of other runs never see it); None means: wait for the whole answer.
+_TEXT_SINK: contextvars.ContextVar[Callable[[str], None] | None] = contextvars.ContextVar("text_sink", default=None)
+_SINK_EVERY_CHARS = 24           # tell the sink after this many new characters (and at the end), not for every token
+
+
+@contextlib.contextmanager
+def text_sink(sink: Callable[[str], None] | None):
+    token = _TEXT_SINK.set(sink)
+    try:
+        yield
+    finally:
+        _TEXT_SINK.reset(token)
+
+
+def _stream_step(llm, messages: list, sink: Callable[[str], None]):
+    """The same answer as `llm.invoke`, read as it arrives; `sink` gets the text so far."""
+    raw, told = None, 0
+    for chunk in llm.stream(messages):
+        raw = chunk if raw is None else raw + chunk
+        text = raw.text or ""
+        if len(text) - told >= _SINK_EVERY_CHARS:
+            told = len(text)
+            sink(text)
+    if raw is None:
+        raise ModelCallError("the model sent nothing")
+    if (raw.text or "") and len(raw.text) != told:
+        sink(raw.text)
+    return raw
+
+
 def _langchain_agent_once(model: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec], task: str,
                           record: CallRecord) -> AgentReply:
     llm = _llm(model, task).bind_tools([{"type": "function", "function": {
         "name": t.name, "description": t.description, "parameters": _tool_schema(t)}} for t in tools])
-    raw = llm.invoke(to_langchain_messages(system, messages))
+    sink = _TEXT_SINK.get()
+    langchain_messages = to_langchain_messages(system, messages)
+    raw = _stream_step(llm, langchain_messages, sink) if sink else llm.invoke(langchain_messages)
     _fill_langchain_record(model, raw, record)
     calls = [ToolCall(id=str(c.get("id") or f"call_{n}"), name=c["name"], arguments=c.get("args") or {})
              for n, c in enumerate(getattr(raw, "tool_calls", None) or [])]
@@ -988,7 +1022,7 @@ TOO_LONG_NOTE = "Your last message was cut off because it was too long. Say it a
 
 def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec],
                    run_tool: Callable[[str, BaseModel], ToolResult], max_steps: int = 8,
-                   budget_usd: float | None = None) -> AgentTurn:
+                   budget_usd: float | None = None, reply_tool: str | None = None) -> AgentTurn:
     """
     One turn of a conversation with tools: the model answers, calls tools, sees their results, and so on until a tool
     ends the turn, it answers without a tool, or code stops it (`max_steps`; `budget_usd`, what the run may still
@@ -1014,6 +1048,9 @@ def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: 
         except ModelCallError as error:
             error.usage = usage
             raise
+        for call in reply.tool_calls:                    # the owner reads the text as it is written; the tool only ends the turn
+            if call.name == reply_tool and reply.text.strip() and not str(call.arguments.get("message") or "").strip():
+                call.arguments["message"] = reply.text.strip()
         added.append(AgentMessage(role="assistant", content=reply.text, tool_calls=reply.tool_calls, raw=reply.raw))
         if not reply.tool_calls:
             if reply.truncated:                         # cut off: ask again, briefly (it counts as a step)

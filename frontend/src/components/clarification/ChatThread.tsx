@@ -9,12 +9,13 @@ interface ChatThreadProps {
   busy: boolean;
   error: string | null;
   lines: string[];                 // FORGE's "Checking: ..." / "Saved: ..." lines while it works on a reply
+  draft: string;                   // the reply as written so far; shown as FORGE's message while it is still coming
   onSend: (text: string) => Promise<boolean>;   // false: the send failed, so the words stay in the box
 }
 
 /** The clarification chat (forge-chatbot plan, Day 7): the owner's words and FORGE's replies, quick replies under the
  * last FORGE message, and a box to type in. Render it with key={request_id} so a new request starts clean. */
-export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps) {
+export function ChatThread({ chat, busy, error, lines, draft, onSend }: ChatThreadProps) {
   const [text, setText] = useState("");
   const [pending, setPending] = useState("");     // the message just sent, shown until FORGE's reply arrives
   const endRef = useRef<HTMLDivElement>(null);
@@ -24,7 +25,7 @@ export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps
   // the newest message (or the working line) stays in view
   useEffect(() => {
     endRef.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });
-  }, [chat.messages.length, busy, lines.length]);
+  }, [chat.messages.length, busy, lines.length, draft.length]);
 
   // the box grows with what is typed, up to about eight lines; only then does a scrollbar appear
   useEffect(() => {
@@ -69,7 +70,14 @@ export function ChatThread({ chat, busy, error, lines, onSend }: ChatThreadProps
             </p>
           </li>
         )}
-        {busy && (
+        {busy && draft && (
+          <li className="flex justify-start" data-testid="chat-draft">
+            <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-bl-sm border border-line bg-surface px-4 py-3 text-[15px] leading-relaxed text-ink">
+              {draft}
+            </p>
+          </li>
+        )}
+        {busy && !draft && (
           <li className="flex justify-start" role="status" aria-live="polite">
             <div className="max-w-[85%] rounded-2xl rounded-bl-sm border border-line bg-surface px-4 py-3 text-[14px] text-ink-muted">
               <span aria-hidden="true" className="mr-2 inline-flex gap-1 align-middle">

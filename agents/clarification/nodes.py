@@ -25,7 +25,7 @@ from agents.fallback_log import differs, fallback_decided
 from agents.planning import data_patterns
 from agents.clarification.tools import ShowSummary, Toolbox
 from agents.gateway import (
-    AgentMessage, run_agent_turn,
+    AgentMessage, run_agent_turn, text_sink,
     SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, ModelCallError, call_structured, usage_of,
 )
 from agents.state import (
@@ -185,6 +185,15 @@ def _progress_writer():
     return lambda message: writer({"agent": "clarification", "message": message})
 
 
+def _draft_writer():
+    """Sends the reply as it is written to the screen's stream, so the owner reads it before it is finished."""
+    try:
+        writer = get_stream_writer()
+    except RuntimeError:
+        return None
+    return lambda text: writer({"agent": "clarification", "draft": text})
+
+
 def agent_turn(state: GraphState) -> dict:
     """One turn of the chat (D-315): the agent reads the chat and the draft, calls tools and either asks the owner,
     opens the summary or ends the chat. Everything it saves is on a copy, so a turn that fails halfway changes nothing.
@@ -213,8 +222,9 @@ def agent_turn(state: GraphState) -> dict:
         usage = UsageSummary()
     else:
         system = prompts.chat_system(cat, profile.key_help(), tb.view_draft(None).content)
-        turn = run_agent_turn("clarification_chat", system, _chat_history(request, c), tb.specs(), tb.run,
-                              max_steps=limits.max_chat_steps, budget_usd=budget_left(state))
+        with text_sink(_draft_writer()):
+            turn = run_agent_turn("clarification_chat", system, _chat_history(request, c), tb.specs(), tb.run,
+                                  max_steps=limits.max_chat_steps, budget_usd=budget_left(state), reply_tool="ask_owner")
         usage = _summary(turn.usage)
         text, stopped, ender = turn.text, turn.stopped_by, turn.ender
     total = sum_usage(usage, None)

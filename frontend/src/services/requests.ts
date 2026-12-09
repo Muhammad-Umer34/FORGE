@@ -67,6 +67,7 @@ export type BuildEvent = {
   agent?: "database" | "backend" | "integration";   // the frontend's lines carry `stage` instead
   stage?: string;
   message?: string;
+  draft?: string;      // the chat reply as written so far (the whole text so far, not only the new part)
   url?: string;
   file?: string;
   input?: FrontendInput;

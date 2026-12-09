@@ -111,6 +111,7 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
   const [composerKey, setComposerKey] = useState(0);
   const [confirmingStartOver, setConfirmingStartOver] = useState(false);
   const [buildEvents, setBuildEvents] = useState<BuildEvent[]>([]);
+  const [chatDraft, setChatDraft] = useState("");               // FORGE's reply as it is written, before it is complete
   const [chatLines, setChatLines] = useState<string[]>([]);   // FORGE's "Checking / Saved" lines for the chat reply in progress
   const replayed = useRef<string | null>(null);
   const openedCurrent = useRef(false);
@@ -229,8 +230,10 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
     let sent = false;
     await run("message", async () => {
       setChatLines([]);
+      setChatDraft("");
       new Promise<void>((resolve) => window.setTimeout(resolve, 400))
         .then(() => followRun(projectId, id, (event) => {
+          if (event.draft) setChatDraft(event.draft);
           if (event.message) setChatLines((lines) => [...lines, event.message as string]);
         }))
         .catch(() => undefined);                   // the lines are a convenience; the reply does not depend on them
@@ -363,7 +366,7 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
           )}
 
           {envelope?.status === "needs_clarification" && envelope.data.type === "chat" && (
-            <ChatThread key={envelope.request_id} chat={envelope.data} busy={busy !== null} error={error} lines={chatLines} onSend={send} />
+            <ChatThread key={envelope.request_id} chat={envelope.data} busy={busy !== null} error={error} lines={chatLines} draft={chatDraft} onSend={send} />
           )}
 
           {envelope?.status === "needs_clarification" && envelope.data.type === "question" && (

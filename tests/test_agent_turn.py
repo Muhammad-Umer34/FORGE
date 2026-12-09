@@ -270,3 +270,31 @@ def test_every_step_of_a_turn_is_one_record_through_the_real_wrapper(monkeypatch
                               lambda n, a: ToolResult("sent", ends_turn=n == "ask_owner"))
     assert len(records) == 2 and {r.agent for r in records} == {"clarification"} and {r.task for r in records} == {"clarification_chat"}
     assert turn.usage.calls == 2 and round(turn.usage.cost_usd, 4) == 0.02 and all(r.finished_at for r in records)
+
+
+# ---------------------------------------------------------------- the reply is read as it is written
+def test_the_text_of_the_last_step_becomes_the_message_of_the_reply_tool(monkeypatch):
+    turn, calls, _ = play(monkeypatch, say("Welcome! What do you sell?", ("ask_owner", {"message": ""})), reply_tool="ask_owner")
+    assert calls[0][1].message == "Welcome! What do you sell?" and turn.ender == "ask_owner"
+
+
+def test_a_message_the_model_wrote_in_the_tool_is_kept(monkeypatch):
+    _, calls, _ = play(monkeypatch, say("thinking aloud", ("ask_owner", {"message": "The real question?"})), reply_tool="ask_owner")
+    assert calls[0][1].message == "The real question?"
+
+
+def test_text_is_streamed_to_the_sink_and_the_whole_answer_is_the_same_as_without_streaming():
+    from langchain_core.messages import AIMessageChunk
+
+    class Llm:
+        def stream(self, messages):
+            for part in ("Welcome to ", "FORGE! ", "What kind of business ", "do you run, and what should the site do?"):
+                yield AIMessageChunk(content=part)
+            yield AIMessageChunk(content="", tool_call_chunks=[{"name": "ask_owner", "args": '{"quick_replies": ["Shop"]}', "id": "c1", "index": 0}])
+
+    seen = []
+    raw = gateway._stream_step(Llm(), [], seen.append)
+    assert raw.text == "Welcome to FORGE! What kind of business do you run, and what should the site do?"
+    assert raw.tool_calls[0]["name"] == "ask_owner" and raw.tool_calls[0]["args"] == {"quick_replies": ["Shop"]}
+    assert seen and seen[-1] == raw.text and all(raw.text.startswith(t) for t in seen)      # growing text, ending whole
+    assert len(seen) < 4                                                                        # not one call per token
