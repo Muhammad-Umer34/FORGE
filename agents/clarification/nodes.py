@@ -249,7 +249,9 @@ def agent_turn(state: GraphState) -> dict:
     else:
         system = prompts.chat_system(cat, profile.key_help(), tb.view_draft(None).content)
         turn = run_agent_turn("clarification_chat", system, _chat_history(request, c), tb.specs(), tb.run,
-                              max_steps=limits.max_chat_steps, budget_usd=budget_left(state))
+                              max_steps=limits.max_chat_steps, budget_usd=budget_left(state),
+                              last_step_tools={"ask_owner", "show_summary"},    # never end a turn with nothing said (D-335)
+                              stream_to=("ask_owner", "message", stream) if (stream := _stream_writer()) else None)   # D-336
         usage = _summary(turn.usage)
         text, stopped, ender = turn.text, turn.stopped_by, turn.ender
     total = sum_usage(usage, None)

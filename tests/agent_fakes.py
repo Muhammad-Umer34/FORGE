@@ -15,12 +15,13 @@ class ScriptedModel:
     """Each item of `script` is an AgentReply, or an exception to raise at that step. `cost` is charged per attempt."""
 
     def __init__(self, *script, cost: float = 0.0, models: list[str] | None = None):
-        self.script, self.cost, self.seen, self.attempts = list(script), cost, [], []
+        self.script, self.cost, self.seen, self.attempts, self.offered = list(script), cost, [], [], []
 
     def __call__(self, model, system, messages, tools, task, usage, attempt=1, is_fallback=False):
         record = gateway._new_record(model, task, attempt, is_fallback)
         record.input_tokens, record.output_tokens, record.cost_usd = 100, 20, self.cost
         self.attempts.append((model, attempt, is_fallback))
+        self.offered.append([t.name for t in tools])
         self.seen.append([(m.role, m.content, [c.name for c in m.tool_calls]) for m in messages])
         try:
             item = self.script.pop(0)

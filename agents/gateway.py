@@ -873,11 +873,77 @@ def to_claude_messages(messages: list[AgentMessage]) -> list[dict]:
     return out
 
 
+# Words of the agent's reply as they arrive (D-336): run_agent_turn sets (tool name, argument, callback); the step then
+# streams and sends the text so far of that one argument (ask_owner's message), or plain text before any tool call.
+_AGENT_STREAM: contextvars.ContextVar[tuple[str, str, Callable[[str], None]] | None] = contextvars.ContextVar(
+    "agent_stream", default=None)
+_JSON_ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+
+
+def partial_json_string(text: str, key: str) -> str | None:
+    """The value of string `key` in JSON that may still be arriving: '{"message": "Hel' gives 'Hel'. None until the
+    value starts. An escape cut in half is left out until its rest arrives."""
+    match = re.search(r'"' + re.escape(key) + r'"\s*:\s*"', text)
+    if not match:
+        return None
+    out, i = [], match.end()
+    while i < len(text):
+        ch = text[i]
+        if ch == '"':
+            break
+        if ch == "\\":
+            if i + 1 >= len(text):
+                break
+            nxt = text[i + 1]
+            if nxt == "u":
+                if i + 6 > len(text):
+                    break
+                try:
+                    out.append(chr(int(text[i + 2:i + 6], 16)))
+                except ValueError:
+                    pass
+                i += 6
+                continue
+            out.append(_JSON_ESCAPES.get(nxt, nxt))
+            i += 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _stream_agent_reply(llm, messages: list, target: tuple[str, str, Callable[[str], None]]):
+    """Stream one step and send the reply's words as they come; returns the whole message, as invoke would."""
+    tool_name, key, on_text = target
+    whole, args, names, shown = None, {}, {}, ""
+    for chunk in llm.stream(messages):
+        whole = chunk if whole is None else whole + chunk
+        for part in getattr(chunk, "tool_call_chunks", None) or []:
+            n = part.get("index") or 0
+            names[n] = names.get(n) or part.get("name") or ""
+            args[n] = args.get(n, "") + (part.get("args") or "")
+        if names:
+            text = next((partial_json_string(args[n], key) for n in sorted(names) if names[n] == tool_name), None)
+        else:
+            text = whole.text if whole is not None else ""
+        if text and text != shown:
+            shown = text
+            try:
+                on_text(text)
+            except Exception:                            # the screen going away never stops the reply
+                pass
+    if whole is None:
+        raise RuntimeError("the model sent an empty stream")
+    return whole
+
+
 def _langchain_agent_once(model: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec], task: str,
                           record: CallRecord) -> AgentReply:
     llm = _llm(model, task).bind_tools([{"type": "function", "function": {
         "name": t.name, "description": t.description, "parameters": _tool_schema(t)}} for t in tools])
-    raw = llm.invoke(to_langchain_messages(system, messages))
+    target = _AGENT_STREAM.get()
+    prepared = to_langchain_messages(system, messages)
+    raw = _stream_agent_reply(llm, prepared, target) if target else llm.invoke(prepared)
     _fill_langchain_record(model, raw, record)
     calls = [ToolCall(id=str(c.get("id") or f"call_{n}"), name=c["name"], arguments=c.get("args") or {})
              for n, c in enumerate(getattr(raw, "tool_calls", None) or [])]
@@ -1037,9 +1103,16 @@ def stream_reply(task: str, system: str, messages: list[AgentMessage], on_text: 
 TOO_LONG_NOTE = "Your last message was cut off because it was too long. Say it again more briefly."
 
 
+LAST_STEP_NOTE = ("This is your last step for this message. Use one of these tools now: {tools}. If something is "
+                  "still unclear or was refused, tell the owner plainly what you have and ask one short question.")
+REPEAT_NOTE = ("Not run again: you already made this exact call in this turn. Its answer was: {answer} "
+               "Do something different, or tell the owner and ask.")
+
+
 def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec],
                    run_tool: Callable[[str, BaseModel], ToolResult], max_steps: int = 8,
-                   budget_usd: float | None = None) -> AgentTurn:
+                   budget_usd: float | None = None, last_step_tools: set[str] | None = None,
+                   stream_to: tuple[str, str, Callable[[str], None]] | None = None) -> AgentTurn:
     """
     One turn of a conversation with tools: the model answers, calls tools, sees their results, and so on until a tool
     ends the turn, it answers without a tool, or code stops it (`max_steps`; `budget_usd`, what the run may still
@@ -1051,17 +1124,40 @@ def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: 
     gives the model a plain failure. A ModelCallError raised by a tool (it may call a model itself) or by a step
     (provider failure, after retries and the fallback) is not caught: `error.usage` holds what was spent, and the
     caller must drop what the tools changed, because the turn will be run again from the saved chat.
+
+    Two guards keep a turn from running out of steps with nothing said (D-335): the same tool call with the same
+    arguments is not run twice in one turn (the model is told its earlier answer instead; tools that end the turn
+    are exempt, their checks may pass on a second try), and on the last step only
+    `last_step_tools` (the tools that end a turn) are offered, with a note that this is the last step.
+
+    `stream_to` = (tool, argument, callback): the words of that tool argument (the message to the owner) are sent to
+    the callback as the model writes them (D-336). A step answered from the cache is not streamed.
     """
+    token = _AGENT_STREAM.set(stream_to)
+    try:
+        return _run_agent_turn(task, system, messages, tools, run_tool, max_steps, budget_usd, last_step_tools)
+    finally:
+        _AGENT_STREAM.reset(token)
+
+
+def _run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec],
+                    run_tool: Callable[[str, BaseModel], ToolResult], max_steps: int, budget_usd: float | None,
+                    last_step_tools: set[str] | None) -> AgentTurn:
     by_name = {t.name: t for t in tools}
     usage, added = CallUsage(), []
+    answered: dict[str, str] = {}                       # (tool, arguments) -> what it answered, this turn
     ender, text, stopped, steps = None, "", "step_limit", 0
     for steps in range(1, max_steps + 1):
         if budget_usd is not None and budget_usd - usage.cost_usd <= 0:
             _budget_blocked(task)                          # recorded as budget_blocked; not raised: the turn ends
             stopped, steps = "budget", steps - 1
             break
+        offered = tools
+        if last_step_tools and steps == max_steps and max_steps > 1:
+            offered = [t for t in tools if t.name in last_step_tools] or tools
+            added.append(AgentMessage(role="user", content=LAST_STEP_NOTE.format(tools=", ".join(t.name for t in offered))))
         try:
-            reply = _agent_step(system, messages + added, tools, task, usage)
+            reply = _agent_step(system, messages + added, offered, task, usage)
         except ModelCallError as error:
             error.usage = usage
             raise
@@ -1078,6 +1174,11 @@ def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: 
                 added.append(AgentMessage(role="tool", content="Not run: the turn had already ended.",
                                           tool_call_id=call.id, name=call.name))
                 continue
+            key = f"{call.name}:{json.dumps(call.arguments, sort_keys=True, default=str)}"
+            if key in answered and call.name not in (last_step_tools or ()):   # a repeat: the model reads its first answer
+                added.append(AgentMessage(role="tool", tool_call_id=call.id, name=call.name,
+                                          content=REPEAT_NOTE.format(answer=answered[key])))
+                continue
             try:
                 result = _run_tool(by_name, run_tool, call)
             except ModelCallError as error:              # a tool that called a model: add its spending to the turn's
@@ -1093,6 +1194,7 @@ def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: 
                 error.usage = usage
                 raise
             added.append(AgentMessage(role="tool", content=result.content, tool_call_id=call.id, name=call.name))
+            answered[key] = result.content
             if result.ends_turn:
                 ended, ender = True, call.name
         if ended:
