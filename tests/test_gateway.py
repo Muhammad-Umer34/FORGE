@@ -711,3 +711,28 @@ def test_records_reach_the_recorder_through_the_servers_async_stream(scripted):
                 pass
     asyncio.run(run())
     assert [(r.step, r.status) for r in records] == [("write_texts", "ok")]
+
+
+# ---------------------------------------------------------------- speed of the chat (2026-12-09)
+def test_a_client_is_built_once_per_model_and_task_and_rebuilt_when_a_setting_changes(env):
+    env.setenv("VERTEX_API_KEY", "vertex-key")
+    first = gateway._llm("gemini-3.1-flash-lite", "planning")
+    assert gateway._llm("gemini-3.1-flash-lite", "planning") is first          # reused: building one costs about 2 s
+    assert gateway._llm("gemini-3.1-flash-lite", "other") is not first
+    env.setenv("VERTEX_API_KEY", "another-key")
+    assert gateway._llm("gemini-3.1-flash-lite", "planning") is not first
+
+
+@pytest.mark.parametrize("model, task, level, expect", [
+    ("gemini-4-hydrogen", "clarification_chat", None, {"thinking_level": "low"}),
+    ("gemini-4-hydrogen", "planning", None, {}),                               # planning keeps the model's own thinking
+    ("gemini-3.5-flash-lite", "clarification_chat", None, {"thinking_level": "low"}),
+    ("gemini-2.5-flash", "clarification_chat", None, {}),                      # older models do not take a level
+    ("gemini-4-hydrogen", "clarification_chat", "", {}),                       # switched off in .env
+])
+def test_only_the_chat_gets_a_low_thinking_level(env, model, task, level, expect):
+    if level is not None:
+        env.setenv("CHAT_THINKING_LEVEL", level)
+    assert gateway._thinking(model, task) == expect
+
+

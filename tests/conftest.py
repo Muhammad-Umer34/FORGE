@@ -49,3 +49,12 @@ def real_image(fmt: str = "PNG", size: tuple[int, int] = (40, 30), gps: bool = F
     else:
         image.save(buffer, fmt)
     return buffer.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_model_clients():
+    """The gateway keeps one client per model for speed; a test that patches how clients are built needs a clean slate."""
+    from agents import gateway
+    gateway._CLIENTS.clear()
+    yield
+    gateway._CLIENTS.clear()

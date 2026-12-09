@@ -349,15 +349,29 @@ def _is_transient(error: Exception) -> bool:
     return any(s in text for s in ("UNAVAILABLE", "RESOURCE_EXHAUSTED", "DEADLINE_EXCEEDED", " 503", " 429"))
 
 
+_CLIENTS: dict[tuple, object] = {}
+_CLIENT_ENV = ("VERTEX_API_KEY", "VERTEX_PROJECT", "VERTEX_LOCATION", "STUDIO_API_KEY", "OPENROUTER_API_KEY",
+               "CLAUDE_API_KEY", "CHAT_THINKING_LEVEL")
+
+
 def _llm(model: str, task: str = "planning"):
+    """One client per model and task, kept for the life of the process: building a Vertex client costs about 2 s, and
+    the clients keep no state between calls. A change to any setting that shapes a client gives a new one."""
+    key = (provider(), model, task, *(os.getenv(name) for name in _CLIENT_ENV))
+    with _CLIENT_LOCK:   # the Google SDK sets GOOGLE_API_KEY for a moment while it builds a Vertex client
+        if key not in _CLIENTS:
+            _CLIENTS[key] = _new_client(model, task)
+        return _CLIENTS[key]
+
+
+def _new_client(model: str, task: str):
     if provider() == "openrouter":
         return _openrouter_client(model, task)
     # Vertex AI with an API key bound to the project ("express mode"): the key carries the project,
     # and project/location would require a service-account login instead of a key.
-    with _CLIENT_LOCK:   # the Google SDK sets GOOGLE_API_KEY for a moment while it builds a Vertex client
-        if provider() == "vertex":
-            _check_vertex_environment()
-        return _google_client(model)
+    if provider() == "vertex":
+        _check_vertex_environment()
+    return _google_client(model, task)
 
 
 def _openrouter_client(model: str, task: str):
@@ -377,7 +391,16 @@ def _openrouter_client(model: str, task: str):
     )
 
 
-def _google_client(model: str):
+def _thinking(model: str, task: str) -> dict:
+    """The chat needs speed, not long reasoning: on Gemini 3 and 4 a low thinking level cut a short turn from about 25 s
+    to about 3 s (measured 2026-12-09). CHAT_THINKING_LEVEL= (empty) turns it off; planning and building keep the default."""
+    level = os.getenv("CHAT_THINKING_LEVEL", "low").strip()
+    if task == "clarification_chat" and level and model.startswith(("gemini-3", "gemini-4")):
+        return {"thinking_level": level}
+    return {}
+
+
+def _google_client(model: str, task: str = "planning"):
     # Imported here so modules that never call a model (and unit tests) do not need the provider package.
     from langchain_google_genai import ChatGoogleGenerativeAI
 
@@ -393,6 +416,7 @@ def _google_client(model: str):
             temperature=0,
             max_retries=0,
             timeout=60,
+            **_thinking(model, task),
         )
     return ChatGoogleGenerativeAI(
         model=model,
@@ -402,6 +426,7 @@ def _google_client(model: str):
         temperature=0,          # extraction should be repeatable (D-127)
         max_retries=0,          # retries are handled here
         timeout=60,
+        **_thinking(model, task),
     )
 
 
