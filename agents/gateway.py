@@ -268,18 +268,19 @@ CLAUDE_FALLBACK_MODEL = "claude-opus-5-5"
 CLAUDE_TIMEOUT_SECONDS = 120          # a high-effort code call can pass Gemini's 60 s
 
 
-# OpenRouter per task (D-272, Muhammad 2026-12-05): Sonnet 5.5 where much reasoning is needed, GPT-6 Luna where a
-# small model is enough. (model, fallback model, reasoning effort). Overridable in .env: OPENROUTER_<TASK>_MODEL,
-# OPENROUTER_<TASK>_FALLBACK, OPENROUTER_<TASK>_EFFORT.
+# OpenRouter per task (D-272, D-333; Muhammad 2026-12-09): GPT-6 Luna for everything, Claude Haiku 5.5 for the chat's
+# front reply (greetings). (model, fallback model, reasoning effort). A failing Luna falls back to Sonnet 5.5, and a
+# failing Haiku to Luna. Overridable in .env: OPENROUTER_<TASK>_MODEL, OPENROUTER_<TASK>_FALLBACK, OPENROUTER_<TASK>_EFFORT.
+_LUNA, _SONNET, _HAIKU = "openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"
 OPENROUTER_TASKS = {
-    "clarification": ("openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "low"),   # short extraction (D-218)
-    # the chat agent judges and uses tools: the stronger model first (forge-chatbot Day 2; Muhammad: cost is no reason)
-    "clarification_chat": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "low"),
-    "planning": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
-    "planning_fix": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
-    "frontend_custom": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "high"),
-    "frontend_fix": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
-    "frontend_variant": ("anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5", "medium"),
+    "clarification": (_LUNA, _SONNET, "low"),                # short extraction (D-218)
+    "clarification_front": (_HAIKU, _LUNA, "none"),           # greetings and small talk: no thinking (D-331)
+    "clarification_chat": (_LUNA, _SONNET, "low"),            # the chat agent: judgement and tools
+    "planning": (_LUNA, _SONNET, "medium"),
+    "planning_fix": (_LUNA, _SONNET, "medium"),
+    "frontend_custom": (_LUNA, _SONNET, "high"),
+    "frontend_fix": (_LUNA, _SONNET, "medium"),
+    "frontend_variant": (_LUNA, _SONNET, "medium"),
 }
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_TIMEOUT_SECONDS = 120
@@ -416,7 +417,9 @@ def _openrouter_client(model: str, task: str):
         max_tokens=MAX_OUTPUT_TOKENS,
         max_retries=0,          # retries are handled here
         timeout=OPENROUTER_TIMEOUT_SECONDS,
-        extra_body={"reasoning": {"effort": effort_for(task)}},
+        # "none": no thinking at all (the front reply); otherwise how hard the model thinks
+        extra_body={"reasoning": {"enabled": False} if effort_for(task) == "none" else {"effort": effort_for(task)}},
+        stream_usage=True,      # a streamed reply still reports its tokens and cost (the front reply)
         http_socket_options=(),  # keep the system proxy settings (langchain-openai drops them otherwise)
     )
 
@@ -991,8 +994,8 @@ def _agent_step_uncached(primary: str, system: str, messages: list[AgentMessage]
 
 
 def front_enabled() -> bool:
-    """The front reply (D-331) runs on Vertex and AI Studio; FRONT_REPLY=off turns it off."""
-    return provider() in ("vertex", "studio") and os.getenv("FRONT_REPLY", "on").strip().lower() not in ("off", "0", "false")
+    """The front reply (D-331) runs on Vertex, AI Studio and OpenRouter; FRONT_REPLY=off turns it off."""
+    return provider() in ("vertex", "studio", "openrouter") and os.getenv("FRONT_REPLY", "on").strip().lower() not in ("off", "0", "false")
 
 
 def stream_reply(task: str, system: str, messages: list[AgentMessage], on_text: Callable[[str], None],

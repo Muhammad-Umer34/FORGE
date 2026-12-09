@@ -422,14 +422,23 @@ def openrouter(env):
     return env
 
 
-def test_openrouter_uses_sonnet_for_reasoning_and_luna_for_clarification(openrouter):
+def test_openrouter_uses_luna_everywhere_and_haiku_for_the_front_reply(openrouter):
     assert gateway.api_key() == "sk-or-test"
-    assert gateway.model_for("clarification") == "openai/gpt-6-luna"
-    assert gateway._fallback_model("clarification") == "anthropic/claude-sonnet-5.5"
-    for task in ("planning", "planning_fix", "frontend_custom", "frontend_fix"):
-        assert gateway.model_for(task) == "anthropic/claude-sonnet-5.5"
-        assert gateway._fallback_model(task) == "anthropic/claude-opus-5.5"
-    assert gateway.effort_for("frontend_custom") == "high"
+    for task in ("clarification", "clarification_chat", "planning", "planning_fix", "frontend_custom", "frontend_fix",
+                 "frontend_variant"):
+        assert gateway.model_for(task) == "openai/gpt-6-luna"
+        assert gateway._fallback_model(task) == "anthropic/claude-sonnet-5.5"
+    assert gateway.model_for("clarification_front") == "anthropic/claude-haiku-5.5"
+    assert gateway._fallback_model("clarification_front") == "openai/gpt-6-luna"
+    assert gateway.effort_for("frontend_custom") == "high" and gateway.effort_for("clarification_front") == "none"
+    openrouter.setenv("FRONT_REPLY", "on")
+    assert gateway.front_enabled()
+
+
+def test_the_front_reply_client_turns_thinking_off_and_streams_usage(openrouter):
+    client = gateway._new_llm("anthropic/claude-haiku-5.5", "clarification_front")
+    assert client.extra_body == {"reasoning": {"enabled": False}} and client.stream_usage
+    assert gateway._new_llm("openai/gpt-6-luna", "planning").extra_body == {"reasoning": {"effort": "medium"}}
 
 
 def test_openrouter_settings_can_be_changed_in_env(openrouter):
@@ -500,8 +509,9 @@ def test_openrouter_cost_is_the_real_charge_it_reports(openrouter):
 def test_openrouter_cost_is_estimated_when_the_reply_has_none(openrouter):
     _fake_openrouter(openrouter, _openrouter_reply(cost=None, cached=4_000, written=1_000))
     _, usage = gateway.call_structured("planning", Small, "s", "u", budget_usd=1.0)
-    # Sonnet 5.5: 5,000 uncached at $2, 4,000 cache reads at $0.10, 1,000 cache writes at $2.50, 2,000 out at $10
-    assert usage.cost_usd == pytest.approx((5_000 * 2.0 + 4_000 * 0.10 + 1_000 * 2.50 + 2_000 * 10.0) / 1e6)
+    # Luna (planning's model now): 5,000 uncached at $0.10, 4,000 cache reads at $0.01, 1,000 cache writes at $0.125,
+    # 2,000 out at $0.50
+    assert usage.cost_usd == pytest.approx((5_000 * 0.10 + 4_000 * 0.01 + 1_000 * 0.125 + 2_000 * 0.50) / 1e6)
 
 
 def test_openrouter_file_mode_counts_cost_too(openrouter):
