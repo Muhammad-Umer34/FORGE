@@ -42,6 +42,7 @@ class SectionOut(BaseModel):
     rationale: str = ""
     showcase: Optional[str] = None             # a reason to write this section fresh for this site (D-224), or null
     customise: Optional[CustomiseOut] = None   # a small change to this library component for this site (D-285), or null
+    visitor_call: Optional[str] = None         # a call_id from the brief's visitor_calls: code draws it (D-334), or null
 
 
 class ItemFieldOut(BaseModel):

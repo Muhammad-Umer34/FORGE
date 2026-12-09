@@ -6,6 +6,11 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-09 · Visitor pages owned by the planner, phases 0 and 1 (D-334)
+- Branch `planner-owns-visitor-pages` (from `recipe-page-types`), uncommitted. `agents/frontend_generator/compiler.py` (writes `lib/routes.json`), `agents/integration/checks.py` (I13), `agents/backend_generator/gate.py` (two-visitor probe), `agents/planning/schemas.py` (`SectionOut.visitor_call`), `assemble.py` (planner-placed call sections, fallback page, `_take_off`), `checks.py` (one section per call), `prompts.py` (rule), `nodes.py` (calls shown to the planner).
+- Checked: `tests/test_visitor_calls.py` 23 passed with a local PostgreSQL; full suite 1427 passed, the same 29 container failures as the base commit.
+- Left: a real-model planning run to see the planner use `visitor_call`; storing the planner's raw answer.
+
 ## 2026-12-08 · FORGE chatbot, Day 7: the chat screen (D-317)
 - Branch `forge-chatbot`, uncommitted. `frontend/src/types/request.ts` (`ChatData`), `services/requests.ts` (`sendMessage`), new `components/clarification/ChatThread.tsx`, `ForgeStudio.tsx` (chat branch, `chatTurn`, no dimming for a chat turn).
 - Checked: `eslint` (only the older error in the build replay effect), `tsc` (only the two missing Next-generated types), and a browser render of `ChatThread` on a temporary page (removed): thread, quick replies, working line, sent message, counter. Not run against the real backend.

@@ -58,6 +58,11 @@ def _structure(plan: BuildPlan, brief: ClarifiedBrief, retrieval: RetrievalResul
             out.append(f"4: '{c.component_id}' was not found for feature '{c.feature_id}'")
         elif c.component_id not in cat.components and c.component_id not in fixed.CODE_PART_NAMES:
             out.append(f"4: '{c.component_id}' is not a catalogue component")
+    # 4b. every visitor call is drawn exactly once, on a real page (D-334)
+    for call in plan.visitor_calls:
+        n = sum(c.section_id == f"{call.call_id}.call" for c in plan.components)
+        if n != 1:
+            out.append(f"4: the visitor call '{call.call_id}' has {n} sections; it needs exactly one")
     own = [s for s in plan.custom_specs if s.spec_id != "custom-review-form"
            and not s.spec_id.startswith("custom-call-")]                            # both are drawn by code
     if len(own) > limits.max_custom_features:

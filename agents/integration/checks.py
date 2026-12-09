@@ -16,6 +16,7 @@ I9  model-written parts call no API and read no environment
 I10 every page of the plan has its file, and every link goes to a real page
 I11 every dashboard view's table exists
 I12 .env.example names what lib/forge.ts reads
+I13 every visitor call a page makes (RecipePage) is a recipe in lib/routes.json, so the site does not refuse it (D-334)
 
 Every side is made by code, so a failure is a FORGE bug, except I9: a model part that breaks it is replaced by its
 plain section (the agent does that; here it is reported).
@@ -29,6 +30,7 @@ from agents.state import BuildPlan
 
 FORBIDDEN_IN_MODEL_PARTS = re.compile(r"\bfetch\s*\(|['\"`]/api/|process\.env|@/lib/forge|XMLHttpRequest|axios")
 _DATAFORM = "<DataForm {..."
+_RECIPE_PAGE = "<RecipePage {..."
 _HREF = re.compile(r'"href":\s*"(/[^"]*)"|\bhref="(/[^"]*)"')
 _SCHEMA_TABLE = re.compile(r"^  (\w+): z\.object\(\{$")
 _SCHEMA_FIELD = re.compile(r"^    (\w+): ")
@@ -56,6 +58,20 @@ def page_forms(files: dict[str, str]) -> list[tuple[str, dict]]:
             props, _ = decoder.raw_decode(text, at + len(_DATAFORM))
             out.append((path, props["spec"]))
             at = text.find(_DATAFORM, at + 1)
+    return out
+
+
+def page_calls(files: dict[str, str]) -> list[tuple[str, str]]:
+    """(page file, call name) for every RecipePage the compiler placed; its props are JSON in the page."""
+    out, decoder = [], json.JSONDecoder()
+    for path, text in files.items():
+        if not (path.startswith("app/") and path.endswith(".tsx")):
+            continue
+        at = text.find(_RECIPE_PAGE)
+        while at >= 0:
+            props, _ = decoder.raw_decode(text, at + len(_RECIPE_PAGE))
+            out.append((path, props.get("call", "")))
+            at = text.find(_RECIPE_PAGE, at + 1)
     return out
 
 
@@ -175,6 +191,10 @@ def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = f
         forge = (TEMPLATE / "lib" / "forge.ts").read_text(encoding="utf-8")
         for var in re.findall(r"process\.env\.(\w+)", forge):
             check("I12", f"{var}=" in files.get(".env.example", ""), f".env.example does not name {var}")
+    # I13
+    listed = {r.get("name") for r in (_json(files, "lib/routes.json").get("routes") or []) if r.get("kind") == "recipe"}
+    for path, call in page_calls(files):
+        check("I13", call in listed, f"{path} makes the visitor call '{call}', which lib/routes.json does not list")
     return out
 
 

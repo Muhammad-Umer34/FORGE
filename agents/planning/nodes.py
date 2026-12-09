@@ -73,6 +73,8 @@ def _brief_view(state: GraphState) -> dict:
     view = brief.model_dump(mode="json", exclude={"theme", "clarified_text", "frozen_at", "status", "version", "profile"})
     view["features"] = [f for f in view["features"] if f["tier"] != "unsupported"]
     view["test_cases"] = [{"test_id": t.test_id, "feature": t.requirement_ref, "then": t.then} for t in brief.test_cases]
+    view["visitor_calls"] = [{"call_id": c.call_id, "title": c.title, "what_it_does": c.plain}
+                             for c in brief.visitor_calls]          # where it goes is the planner's call (D-334)
     return view
 
 
