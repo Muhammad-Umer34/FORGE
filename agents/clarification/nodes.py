@@ -281,7 +281,7 @@ def await_owner(state: GraphState) -> dict:
     raw = interrupt(chat_payload(state), response_schema=ChatAnswer)
     answer = ChatAnswer.model_validate(raw if isinstance(raw, dict) else raw.model_dump())
     c = state["clarification"].model_copy(deep=True)
-    clean, flags = prompts.sanitise(answer.text, prompts.MAX_ANSWER_CHARS)
+    clean, flags = prompts.sanitise(answer.text, prompts.MAX_PROMPT_CHARS)
     c.input_flags += [f for f in flags if f not in c.input_flags]
     if category := next((f.split(":", 1)[1] for f in flags if f.startswith("prohibited:")), None):
         return {"clarification": _reply(c, "prohibited", "", category)}
