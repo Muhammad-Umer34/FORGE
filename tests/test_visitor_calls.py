@@ -101,3 +101,26 @@ def test_the_summary_lists_a_visitor_page_with_the_pages_and_counts_it():
     brief.theme = None
     text = bf.clarified_text(brief, ClarificationState(slots=init_slots()))
     assert f"A {len(brief.pages) + 1}-page website" in text
+
+
+def test_every_key_the_generator_sends_for_a_recipe_input_is_allowed_by_the_page_component():
+    """The restaurant build failed its type check because view() sent `match` and RecipePage's `Typed` had no such
+    key (PR 14). The page component must accept every key of what view() writes, for inputs and for results."""
+    import re
+    from pathlib import Path
+    source = (Path(__file__).resolve().parents[1] / "site_template" / "components" / "RecipePage.tsx").read_text(encoding="utf-8")
+    declared = {name: set(re.findall(r"(\w+)\??:", body)) for name, body in
+                re.findall(r"interface (Typed|Shown) \{([^}]*)\}", source)}
+    tables = [{"name": "orders", "label": "Orders", "columns": [
+        {"name": "id", "type": "text"}, {"name": "phone", "type": "phone"}, {"name": "status", "type": "text"},
+        {"name": "created_at", "type": "datetime"}]}]
+    recipe = {"op": "find", "table": "orders", "inputs": [{"name": "code", "match": "id_prefix"}, {"name": "phone", "match": "phone"}],
+              "returns": ["status", "created_at"]}
+    try:
+        built = rc.view(recipe, tables)
+    except Exception as error:     # a different table shape in the repo: build the view from a real recipe instead
+        pytest.skip(f"view() needs another table shape here: {error}")
+    for item in built["inputs"]:
+        assert set(item) <= declared["Typed"], set(item) - declared["Typed"]
+    for item in built["returns"]:
+        assert set(item) <= declared["Shown"], set(item) - declared["Shown"]

@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
 
-interface Typed { name: string; label: string; kind: "text" | "phone" | "email" }
+interface Typed { name: string; match?: string; label: string; kind: "text" | "phone" | "email" }   // match: the recipe's own rule, sent by the generator, not drawn
 interface Shown { name: string; label: string; kind: "text" | "datetime" }
 export interface RecipePageProps {
   call: string
