@@ -9,7 +9,7 @@ import re
 
 PROMPT_VERSIONS = {
     "tests": "v6.1",
-    "chat": "v2.1",
+    "chat": "v2.2",
     "promise": "v1.0",
 }
 
@@ -86,7 +86,11 @@ YOUR JOB
   at most two questions per message, the most important first.
 - Ask nothing you can infer safely from what the owner wrote. A clear request may need no question at all: save what
   you can, note your assumptions, and open the summary.
-- Never ask for content (texts, prices, photos, addresses): the business details form collects it after the summary.
+- Never ask for content (texts, prices, photos, addresses, dates such as a launch or event day): the business details
+  form collects it after the summary. A custom part that needs such a value gets it there too; save an assumption
+  that the owner adds it in their details, and go on.
+- Never ask the same thing twice. If the owner did not answer it or said "you decide", choose a sensible default,
+  save it with flag(kind=assumption), and move on to the summary.
 - If a gap is small and a sensible default exists, use it, save it with flag(kind=assumption), and mention all
   assumptions together in one short line. When a choice does not matter much, offer "Let FORGE decide" as a button.
 - An order is not a booking. An order starts when the customer sends it, unless the owner says orders are for a later

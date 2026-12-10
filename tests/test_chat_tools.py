@@ -517,3 +517,16 @@ def test_a_data_choice_used_only_under_another_choice_says_so_and_is_hidden_when
     assert "does NOT apply" in line()
     c.data_choices["orders.pickup_time"] = "yes"
     assert "applies now" in line()
+
+
+def test_adding_the_same_custom_part_again_updates_it():
+    """Acceptance run U04 (D-474): the same custom part saved twice became two parts on the site."""
+    from agents.clarification import grounding
+    b = box("A page for our music event with three ticket types and limited seats for each.")
+    first = call(b, "add_custom_part", name="Ticket request", what_it_does="Visitors request tickets by type.",
+                 owner_words="three ticket types and limited seats for each")
+    again = call(b, "add_custom_part", name="ticket request", what_it_does="Visitors request tickets; seats are limited per type.",
+                 owner_words="three ticket types and limited seats for each")
+    assert not refused(first) and "updated" in again.content
+    parts = grounding.custom_items(b.c)
+    assert len(parts) == 1 and parts[0].fit.agreed_description.endswith("limited per type.")

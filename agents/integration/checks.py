@@ -172,7 +172,7 @@ def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = f
         role = t and t["role"]
         if r["method"] == "POST":
             ok = role == "submission"
-        elif r["path"].endswith("/availability"):
+        elif r["path"].endswith(f"/{r.get('entity')}/availability"):   # not a list of a table named "availability"
             ok = role == "submission" and ({x["kind"] for x in t.get("rules", [])} & {"within_hours", "no_overlap"}
                                            or slot_pick_contract(list(tables.values()), t["name"]))
         else:

@@ -35,7 +35,7 @@ from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer  # noqa: E402
 from langgraph.types import Command  # noqa: E402
 
-from agents import file_store, preview  # noqa: E402
+from agents import file_store, gateway, preview  # noqa: E402
 from agents.database_generator import agent as database_agent, provision  # noqa: E402
 from agents.orchestrator import build_forge_graph  # noqa: E402
 from agents.state import RequestInfo, initial_state, msgpack_allowlist  # noqa: E402
@@ -69,6 +69,21 @@ async def _usage(graph, config):
 
 
 async def run_one(graph, case: dict, project: str, build: bool) -> dict:
+    calls: list = []                     # every model call of this request (gateway records: model, task, cost)
+    with gateway.recording(calls.append):
+        row = await _run_one(graph, case, project, build)
+    by: dict[str, dict] = {}
+    for c in calls:
+        key = f"{c.task} / {c.model_used or c.model}{' (fallback)' if c.is_fallback else ''}"
+        slot = by.setdefault(key, {"calls": 0, "cost": 0.0, "failed": 0})
+        slot["calls"] += 1
+        slot["cost"] = round(slot["cost"] + (c.cost_usd or 0.0), 4)
+        slot["failed"] += c.status != "ok"
+    row["model_calls"] = by
+    return row
+
+
+async def _run_one(graph, case: dict, project: str, build: bool) -> dict:
     rid = f"acc_{case['id']}_{uuid.uuid4().hex[:6]}"
     config = {"configurable": {"thread_id": rid}}
     run_config = _run_config()
@@ -110,6 +125,10 @@ async def run_one(graph, case: dict, project: str, build: bool) -> dict:
         extras_offered=[e["name"] for e in pause["extras"]], business_type=pause["business_type"],
         heard=[f'{h["asked"]}: {h["status"]}' for h in pause["heard"]],
     )
+    snapshot = await graph.aget_state(config, subgraphs=True)
+    c_state = next((t.state.values.get("clarification") for t in snapshot.tasks if t.state is not None), None)
+    loc = getattr(c_state, "locale", None)
+    row["locale"] = loc.model_dump() if loc is not None else None
 
     # 2. confirm, then planning up to the plan screen
     t = time.perf_counter()
@@ -170,6 +189,9 @@ def verdict(row: dict) -> str:
         "pay" in (r["asked"] + r["reason"]).lower() for r in refused))
     if wrong_refusal:
         return "FAIL (refusal)"
+    features = row.get("features") or []
+    if len(features) != len(set(features)):
+        return "FAIL (duplicate parts)"
     if row.get("error") and row.get("stopped_at") in ("chat", "plan"):
         return f"FAIL ({row['stopped_at']})"
     if row.get("stopped_at") == "plan screen (--no-build)":

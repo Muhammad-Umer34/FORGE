@@ -950,18 +950,22 @@ class Toolbox(_SevenTools):
         cap = self.cat.capabilities.get(cap_id) if cap_id else self._cannot(a.owner_words)
         if cap:
             return self._no(self._cannot_text(cap) + " A custom part cannot do this either.")
+        cannot = [_line(x, 120) for x in a.cannot_promise if _line(x, 120)][:5]
+        fit = WishFit(decision="accept_with_reason", build="custom", agreed_name=name, agreed_description=what,
+                      cannot_promise=cannot, page=_line(a.page, 40) or None, visitor_action=_line(a.visitor_action, 200),
+                      needs_data=a.needs_data)
+        same = next((i for i in grounding.custom_items(c)
+                     if i.fit and i.fit.agreed_name.casefold() == name.casefold()), None)
+        if same:                                     # D-474: the same part again is an update, never a second copy
+            same.fit, same.text = fit, name
+            return ToolResult(f"Saved: custom part '{name}' updated (it was already on the site; still one part).")
         if len(grounding.custom_items(c)) >= self.limits.max_custom_features:
             return self._no(f"a site can have {self.limits.max_custom_features} custom parts. Ask the owner which to keep.")
         docs = {f.feature_id: " ".join([f.name, *f.user_phrases, *(self.cat.components[cid].description for cid in f.component_ids)])
                 for f in self.cat.features.values() if f.inclusion != "always"}
         close = _ranked(f"{name} {what}", docs, 1)
-        cannot = [_line(x, 120) for x in a.cannot_promise if _line(x, 120)][:5]
         item = RequestedItem(item_id=f"i{len(c.requested_items) + 1}", text=name, kind="feature",
-                             evidence=_line(a.owner_words, 200), resolution="custom",
-                             fit=WishFit(decision="accept_with_reason", build="custom", agreed_name=name,
-                                         agreed_description=what, cannot_promise=cannot,
-                                         page=_line(a.page, 40) or None, visitor_action=_line(a.visitor_action, 200),
-                                         needs_data=a.needs_data))
+                             evidence=_line(a.owner_words, 200), resolution="custom", fit=fit)
         c.requested_items.append(item)
         if "custom_item" not in c.risk_flags:
             c.risk_flags.append("custom_item")
