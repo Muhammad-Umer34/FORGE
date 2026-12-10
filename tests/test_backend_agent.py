@@ -159,3 +159,14 @@ def test_a_missing_field_gets_the_owners_words_not_zods():
     """Live: a booking without a phone got zod's 'expected string, received undefined'."""
     ts = schemas_ts(form_specs(salon_plan()))
     assert "phone: z.string({ error: \"Please fill in 'Phone'.\" })" in ts
+
+
+def test_a_field_named_like_the_consent_box_is_written_once():
+    """Acceptance run U08 (D-475): lib/schemas.ts had the same property twice, which the type check refuses."""
+    from agents.backend_generator.agent import schemas_ts
+    spec = {"table": "signups", "consent": True, "fields": [
+        {"name": "email", "kind": "email", "label": "Email", "required": True},
+        {"name": "email", "kind": "email", "label": "Email", "required": True},
+        {"name": "consent", "kind": "boolean", "label": "I agree", "required": True}]}
+    out = schemas_ts({"s1": spec})
+    assert out.count("email:") == 1 and out.count("consent:") == 1

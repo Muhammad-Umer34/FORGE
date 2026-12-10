@@ -181,7 +181,7 @@ def design_site(state: GraphState) -> dict:
                        attempt, len(out.pages), out.model_dump_json()[:800], gateway.last_answer_preview())
     else:
         return {"planning": _fail(p, "design_site", "the page design came back with no sections twice"), "usage": total}
-    p.site_design = assemble.tidy(out).model_dump(mode="json")
+    p.site_design = assemble.tidy(out, assemble.one_page(state.get("brief"))).model_dump(mode="json")
     return {"planning": p, "usage": total}
 
 
@@ -401,7 +401,8 @@ def _redesign(state: GraphState, p: PlanningState, node: str, user: str) -> dict
         room = state["run_config"].limits.max_data_edits - len(p.data_edits)
         p.data_edits += [{"op": "add_field", "entity": f.entity, "label": f.label.strip()[:60], "type": f.type,
                           "options": f.options, "required": f.required} for f in out.add_fields[:max(room, 0)]]
-    site, data = assemble.apply_patch(p.site_design, p.data_design, out)     # only the named items change (D-220)
+    site, data = assemble.apply_patch(p.site_design, p.data_design, out,      # only the named items change (D-220)
+                                      assemble.one_page(state.get("brief")))
     p.site_design = site.model_dump(mode="json")
     p.data_design = data.model_dump(mode="json") if data else None
     result = {"planning": p, "usage": usage}

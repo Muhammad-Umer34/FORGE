@@ -9,7 +9,7 @@ import re
 
 PROMPT_VERSIONS = {
     "tests": "v6.1",
-    "chat": "v2.2",
+    "chat": "v2.3",
     "promise": "v1.0",
 }
 
@@ -89,6 +89,8 @@ YOUR JOB
 - Never ask for content (texts, prices, photos, addresses, dates such as a launch or event day): the business details
   form collects it after the summary. A custom part that needs such a value gets it there too; save an assumption
   that the owner adds it in their details, and go on.
+- When the owner wants the whole site on one page, save record(kind=fact, key="single_page", label="Whole site on
+  one page", value="yes"): only then is the site built as one page.
 - Never ask the same thing twice. If the owner did not answer it or said "you decide", choose a sensible default,
   save it with flag(kind=assumption), and move on to the summary.
 - If a gap is small and a sensible default exists, use it, save it with flag(kind=assumption), and mention all

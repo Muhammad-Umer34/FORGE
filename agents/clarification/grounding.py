@@ -171,7 +171,10 @@ def _core_feature(candidates: tuple[str, ...], c: ClarificationState, cat: Catal
 
 
 def site_pages(c: ClarificationState, cat: Catalogue) -> list[str]:
-    """Home first, then the baseline's pages, then each feature's main page, in catalogue page order."""
+    """Home first, then the baseline's pages, then each feature's main page, in catalogue page order. Only Home when
+    the owner asked for one page (D-475)."""
+    if any(p.key == "single_page" for p in c.profile):
+        return ["home"]
     pages = {"home"}
     baseline = _baseline(cat, choose_baseline(c, cat))
     if baseline:

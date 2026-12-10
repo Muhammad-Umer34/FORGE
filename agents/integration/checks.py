@@ -182,8 +182,8 @@ def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = f
     # I8
     zod = schema_fields(files.get("lib/schemas.ts", "")) if forms else {}
     for spec in forms.values():
-        want = ([f["name"] for f in spec["fields"]] + (["items"] if spec.get("items") else [])
-                + (["consent"] if spec.get("consent") else []))
+        want = list(dict.fromkeys([f["name"] for f in spec["fields"]] + (["items"] if spec.get("items") else [])
+                                  + (["consent"] if spec.get("consent") else [])))
         got = zod.get(spec["table"])
         check("I8", got is not None and sorted(got) == sorted(want),
               f"lib/schemas.ts: the {spec['table']} schema has {sorted(got or [])}, the form sends {sorted(want)}")
