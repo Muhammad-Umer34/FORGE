@@ -8,17 +8,18 @@ and shared (no install per build, P9). Then the gate ladder runs: `tsc --noEmit`
 
 Safety (P8, P14): a time limit per step, after which the whole process tree is killed; the build's environment
 holds only the system variables Node needs, never FORGE's secrets; files may be written only inside the build folder
-and never over the template's or the catalogue's files; at most MAX_PARALLEL builds at once and one per user.
+and never over the template's or the catalogue's files; at most MAX_PARALLEL builds at once (one run per user is
+already the run lock's job).
 Model-written code is never run here: it passes the safety scan first and the site loads it with `ssr: false`, so
 `tsc` and `next build` only read and bundle it (D-401). shortcut: no network blocking for the build itself (only
 allowed packages, already installed, so nothing is downloaded); Docker adds it before real users.
 """
-import asyncio
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -31,6 +32,7 @@ BUILDS = ROOT / "builds"
 
 STEP_TIMEOUT_SECONDS = 300         # PLACEHOLDER: a real build of a 6-section page took 40 s (spike, 2026-11-14)
 MAX_PARALLEL = 2                   # PLACEHOLDER: builds at the same time on one server
+_SLOTS = threading.BoundedSemaphore(MAX_PARALLEL)   # every build waits for a slot (the old async queue was never used)
 _NOT_COPIED = {"node_modules", ".next", "next-env.d.ts", "tsconfig.tsbuildinfo", "package-lock.json"}
 # Windows needs SYSTEMROOT and friends or Node cannot even start (found in the spike); nothing else is passed on.
 _KEPT_ENV = {"PATH", "SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "TEMP", "TMP", "HOME", "USERPROFILE", "APPDATA",
@@ -242,29 +244,66 @@ def run_step(folder: Path, name: str, command: list[str], parser, timeout: float
     return Step(name, ok, seconds, issues, output[-4000:], timed_out)
 
 
+CACHES = BUILDS / "_cache"
+_CACHED = ("tsconfig.tsbuildinfo", ".next/cache")       # what the tools reuse between builds of one site (D-404)
+
+
+def _cache_dir(cache: str) -> Path:
+    return CACHES / re.sub(r"[^A-Za-z0-9_-]", "_", cache)[:60]
+
+
+def _restore(folder: Path, cache: str | None) -> None:
+    """Put the site's last type-check info and Next's build cache into a new build folder (D-404)."""
+    if not cache or not _cache_dir(cache).is_dir():
+        return
+    for rel in _CACHED:
+        src = _cache_dir(cache) / rel
+        if src.is_dir():
+            shutil.copytree(src, folder / rel, dirs_exist_ok=True)
+        elif src.is_file():
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, folder / rel)
+
+
+def _keep_cache(folder: Path, cache: str | None) -> None:
+    if not cache:
+        return
+    target = _cache_dir(cache)
+    for rel in _CACHED:
+        src, dst = folder / rel, target / rel
+        try:
+            if src.is_dir():
+                shutil.rmtree(dst, ignore_errors=True)
+                shutil.copytree(src, dst)
+            elif src.is_file():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dst)
+        except OSError:
+            pass                                          # a cache is a speed-up, never a reason to fail a build
+
+
 def build(files: dict[str, str], build_id: str | None = None, keep: bool = False,
-          typecheck_only: bool = False) -> BuildResult:
+          typecheck_only: bool = False, cache: str | None = None) -> BuildResult:
     """Build one site: type check, then `next build` (not with `typecheck_only`). The folder is deleted afterwards
-    unless `keep`."""
+    unless `keep`. `cache`: a name per site (its request or project); the type checker's and Next's caches are kept
+    under builds/_cache/<name> and reused by the next build of the same site (D-404)."""
+    with _SLOTS:                                     # at most MAX_PARALLEL builds at once on this server (D-404)
+        return _build(files, build_id, keep, typecheck_only, cache)
+
+
+def _build(files, build_id, keep, typecheck_only, cache) -> BuildResult:
     started = time.perf_counter()
     folder = prepare(files, build_id)
     try:
+        _restore(folder, cache)
         steps = [run_step(folder, "typecheck", [_tool(folder, "tsc"), "--noEmit", "--pretty", "false"], parse_tsc)]
         if steps[0].ok and not typecheck_only:
             steps.append(run_step(folder, "build", [_tool(folder, "next"), "build"], parse_next))
+        if all(s.ok for s in steps):
+            _keep_cache(folder, cache)
     finally:
         if not keep:
             cleanup(folder)
     return BuildResult(all(s.ok for s in steps), steps, round(time.perf_counter() - started, 1))
 
 
-# ---------------------------------------------------------------- the queue
-_slots = asyncio.Semaphore(MAX_PARALLEL)
-_per_user: dict[str, asyncio.Lock] = {}
-
-
-async def build_queued(user_id: str, files: dict[str, str], build_id: str | None = None) -> BuildResult:
-    """At most MAX_PARALLEL builds at once and one per user; the others wait their turn."""
-    lock = _per_user.setdefault(user_id, asyncio.Lock())
-    async with lock, _slots:
-        return await asyncio.to_thread(build, files, build_id)

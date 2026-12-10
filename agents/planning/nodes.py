@@ -9,6 +9,7 @@ its first line when the run resumes.
 """
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
@@ -70,9 +71,9 @@ def _spent(error: BaseException) -> UsageSummary:
 def _brief_view(state: GraphState) -> dict:
     """The brief as the model sees it: no theme colours, no clarified text written for the user."""
     brief = state["brief"]
-    view = brief.model_dump(mode="json", exclude={"theme", "clarified_text", "frozen_at", "status", "version", "profile"})
+    view = brief.model_dump(mode="json", exclude={"theme", "clarified_text", "frozen_at", "status", "version", "profile",
+                                                  "heard", "covered", "test_cases"})   # D-404: code uses those, not the model
     view["features"] = [f for f in view["features"] if f["tier"] != "unsupported"]
-    view["test_cases"] = [{"test_id": t.test_id, "feature": t.requirement_ref, "then": t.then} for t in brief.test_cases]
     view["visitor_calls"] = [{"call_id": c.call_id, "title": c.title, "what_it_does": c.plain}
                              for c in brief.visitor_calls]          # where it goes is the planner's call (D-334)
     return view
@@ -200,13 +201,51 @@ def design_data(state: GraphState) -> dict:
         candidates += [r for r in data_patterns.recipes_for(fid, brief.business_type)[:2] if r not in candidates]
     recipes = [data_patterns.prompt_view(r, locked) for r in candidates]
     others = [data_patterns.one_line(r["id"]) for r in data_patterns.load().values() if r["id"] not in candidates]
+    texts_job = _start_texts(state, p, draft)                # D-404: the texts are written while the data is designed
     try:
         out, usage = _call(state, p, "planning", DataDesign, prompts.data_system(state["run_config"].limits),
                            prompts.data_user(_brief_view(state), sections, recipes, others))
     except InvalidOutputError as error:
-        return {"planning": _fail(p, "design_data", str(error)), "usage": _spent(error)}
+        return {"planning": _fail(p, "design_data", str(error)), "usage": sum_usage(_spent(error), _finish_texts(p, texts_job))}
     p.data_design = out.model_dump(mode="json")
-    return {"planning": p, "usage": usage}
+    return {"planning": p, "usage": sum_usage(usage, _finish_texts(p, texts_job))}
+
+
+_TEXT_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="plan-texts")
+
+
+def _start_texts(state: GraphState, p: PlanningState, draft: BuildPlan):
+    """The text call for the draft's sections, started in the background (D-404). Its sections come from the site
+    design alone, so they are the plan's unless a fix round changes the design (then write_texts writes again)."""
+    p.prewritten_texts = None
+    if not draft.texts:
+        return None
+    rules = texts.rules_for(state["brief"], draft)
+    user = prompts.text_user(_text_context(state), _slot_view(draft), sorted(rules.placeholders))
+    budget = budget_left(state, p.spent_before_usd)
+    return _TEXT_POOL.submit(call_structured, "planning", SiteTexts, prompts.TEXT_SYSTEM, user, budget)
+
+
+def _finish_texts(p: PlanningState, job) -> UsageSummary | None:
+    """Keep the background texts with the design they were written for; a failed text call is only lost time,
+    write_texts then makes its own call."""
+    if job is None:
+        return None
+    try:
+        out, usage = job.result()
+    except Exception as error:                            # noqa: BLE001: write_texts tries again on its own
+        p.calls_used += 1
+        logger.info("background text call failed: %s", type(error).__name__)
+        return _spent(error)
+    p.calls_used += max(usage.calls, 1)
+    p.prewritten_texts = {"design": _design_key(p.site_design), "texts": out.model_dump(mode="json")}
+    return _summary(usage)
+
+
+def _design_key(site_design: dict | None) -> str:
+    import hashlib
+    import json as _json
+    return hashlib.sha256(_json.dumps(site_design, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def assemble_plan(state: GraphState) -> dict:
@@ -332,11 +371,25 @@ def fix_plan(state: GraphState) -> dict:
     p.fix_rounds_used += 1
     p.before_fix = {"site_design": p.site_design, "data_design": p.data_design, "issues": p.issues,
                     "plan": state["plan"].model_dump(mode="json")}
-    return _redesign(state, p, "fix_plan", prompts.fix_user(_design(p), p.issues))
+    return _redesign(state, p, "fix_plan", prompts.fix_user(_design(p, p.issues), p.issues))
 
 
-def _design(p: PlanningState) -> dict:
-    return {"site": p.site_design, "data": p.data_design or {}}
+_SITE_ONLY = {"1", "2", "3", "4", "5", "6", "7", "13", "14", "15", "16", "17", "18", "19"}
+_DATA_ONLY = {"24", "25", "27", "28", "29", "30", "31", "32", "33"}
+
+
+def _design(p: PlanningState, problems: list[str] | None = None) -> dict:
+    """The design a fix call reads. For code's problems only the half they are about is sent (D-404): a patch
+    leaves everything it does not name as it is, so the other half needs no tokens. A user's change sees both."""
+    whole = {"site": p.site_design, "data": p.data_design or {}}
+    numbers = {re.match(r"(\d+)", x).group(1) for x in problems or [] if re.match(r"\d+", x)}
+    if not problems or len(numbers) < len(problems):
+        return whole
+    if numbers <= _SITE_ONLY:
+        return {"site": p.site_design}
+    if numbers <= _DATA_ONLY:
+        return {"data": p.data_design or {}}
+    return whole
 
 
 def _redesign(state: GraphState, p: PlanningState, node: str, user: str) -> dict:
@@ -426,6 +479,13 @@ def write_texts(state: GraphState) -> dict:
     if only == set():
         p.issues = [f"{k}: {'; '.join(v)}" for k, v in texts.text_problems(plan, rules).items()]
         return {"planning": p, "plan": plan}
+    pre, p.prewritten_texts = p.prewritten_texts, None
+    if only is None and pre and pre["design"] == _design_key(p.site_design):    # written during the data call (D-404)
+        _apply_texts(plan, SiteTexts.model_validate(pre["texts"]), rules)
+        only = {t.slot_id for t in plan.texts if not t.text.strip()}            # sections the data step added
+        if not only:
+            p.issues = [f"{k}: {'; '.join(v)}" for k, v in texts.text_problems(plan, rules).items()]
+            return {"planning": p, "plan": plan}
     try:
         out, usage = _call(state, p, "planning", SiteTexts, prompts.TEXT_SYSTEM,
                            prompts.text_user(context, _slot_view(plan, only), sorted(rules.placeholders)))

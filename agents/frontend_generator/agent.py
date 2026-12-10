@@ -11,6 +11,7 @@ Model-written code only enters a site through the gate: with the gate off (tests
 fallback section and no model is called. It reaches the live preview only after the safety scan passed (D-401), and it
 always runs in the visitor's browser only (the compiler's client wrapper), never in Node on FORGE's machine."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
 from agents import preview
@@ -66,9 +67,21 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
             part_files[part.section_id], _, _ = postprocess(hit, part.folder, part.allowed_imports)
             cache_hits += 1
             say(f"Took {part.name} from the part cache, no model call")
+    customised = [c for c in plan.components if c.customise] if config.build_gate else []
+    failed_variants = 0
+    # D-404: custom parts and customised library parts are written at the same time (one pool, at most 3 calls of
+    # each kind at once); each job gets its share of the budget, so together they stay inside it
+    jobs = len(to_write) + len(customised)
+    share = budget_usd / jobs if jobs else budget_usd
     if to_write:
         say(f"Writing {len(to_write)} custom part{'s' if len(to_write) > 1 else ''} with AI, up to 3 at a time")
-        for part, accepted, why, usage in write_parts(to_write, budget_usd):
+    if customised:
+        say(f"Customising {len(customised)} library component{'s' if len(customised) > 1 else ''} with AI")
+    site = Site(plan, business_type, request_id)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        written_parts = pool.submit(write_parts, to_write, share * len(to_write)) if to_write else None
+        variants = [(c, pool.submit(write_variant, c, plan, site.props(c), share, say)) for c in customised]
+        for part, accepted, why, usage in (written_parts.result() if written_parts else []):
             usages.append(usage)
             if accepted:
                 part_files[part.section_id], fixes, issues = postprocess(accepted, part.folder, part.allowed_imports)
@@ -78,13 +91,8 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
             else:
                 not_written.add(part.section_id)
                 say(f"Could not write {part.name} ({why}); a plain section takes its place")
-    customised = [c for c in plan.components if c.customise] if config.build_gate else []
-    failed_variants = 0
-    if customised:                                  # library components patched for this site (D-285), a call at a time
-        say(f"Customising {len(customised)} library component{'s' if len(customised) > 1 else ''} with AI")
-        site = Site(plan, business_type, request_id)
-        for c in customised:
-            part, files_of_part, why, used = write_variant(c, plan, site.props(c), budget_usd - sum(u.cost_usd for u in usages), say)
+        for c, job in variants:                     # library components patched for this site (D-285)
+            part, files_of_part, why, used = job.result()
             usages += used
             if part:
                 parts, part_files[c.section_id] = parts + [part], files_of_part
@@ -120,7 +128,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
         say("Checking the site: type check, then a production build")
         spent = sum(u.cost_usd for u in usages)
         g = run_gate(compile_with, written, {sid: part_files[sid] for sid in written}, budget_usd - spent, say,
-                     build_id=f"gate-{request_id[-12:]}")
+                     build_id=f"gate-{request_id[-12:]}", cache=request_id)
         usages += g.usage
         files = g.files
         stats.update(rounds=g.rounds, check_rounds=g.check_rounds, safety_rounds=g.safety_rounds, tiers=g.tiers, code_fixes=g.code_fixes, builds=g.builds, gate_message=g.message,

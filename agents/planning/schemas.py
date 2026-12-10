@@ -281,10 +281,10 @@ FieldKind = Literal["Short text", "Long text", "Number", "Price", "Date", "Time"
 
 
 class FieldRequest(BaseModel):
-    """A field the owner asked for in plain words ("add cake flavour and size"). Code applies it exactly like
+    """A field the owner asked for in plain words ("add number of guests and a note"). Code applies it exactly like
     "+ Add a field" on the plan screen, with the same checks (D-269)."""
     entity: str = Field(description="The name of a record type from SITE DATA, e.g. the one visitors' orders go to.")
-    label: str = Field(description="The field's label in the owner's words, e.g. 'Cake flavour'.")
+    label: str = Field(description="The field's label in the owner's words, e.g. 'Number of guests'.")
     type: FieldKind
     options: list[str] = Field(default_factory=list, description="Only for 'Choice from a list': 2 to 20 answers.")
     required: bool = False

@@ -93,6 +93,27 @@ async def total_cost(session: AsyncSession) -> float:
         return float(await conn.scalar(text("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls")) or 0)
 
 
+async def request_cost(session: AsyncSession, request_id: str) -> float:
+    """What the recorded model calls of one request have cost (KI-45)."""
+    async with session.bind.connect() as conn:
+        return float(await conn.scalar(text("SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls WHERE request_id = :id"),
+                                       {"id": request_id}) or 0)
+
+
+def saved_spend(snapshot) -> float:
+    """What a saved run knows it spent: the run's total plus the total of a subgraph (planning, the chat) paused
+    inside it, which reaches the run's total only when that subgraph ends."""
+    def of(values) -> float:
+        usage = (values or {}).get("usage")
+        return float(getattr(usage, "estimated_cost_usd", 0.0) or 0.0)
+    total = of(snapshot.values)
+    for task in getattr(snapshot, "tasks", ()) or ():
+        inner = getattr(task, "state", None)
+        if inner is not None and hasattr(inner, "values"):
+            total += of(inner.values)
+    return total
+
+
 def _plain(row) -> dict:
     out = dict(row._mapping)
     for key, value in out.items():

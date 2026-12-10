@@ -54,7 +54,18 @@ def run(plan: BuildPlan, request_id: str, project_id: str, config: RunConfig, pr
         files["db/seed.sql"] = gate.seed_sql(plan.data_entities, provision.schema_for(project_id), site_locale.effective(plan.locale).time_zone)
         return _save(request_id, files, "done", report, None)
     url = url or database_url()
-    result, _ = gate.run_gate(plan.data_entities, provision.plain_url(url), request_id, site_locale.effective(plan.locale).time_zone)
+    registry = registry_url or app_url()
+    if provision.plain_url(registry) == provision.plain_url(url):    # one connection for all three steps (D-404)
+        with provision.connect(url) as conn:
+            return _store(plan, request_id, project_id, url, registry, say, report, conn)
+    return _store(plan, request_id, project_id, url, registry, say, report, None)
+
+
+def _store(plan: BuildPlan, request_id: str, project_id: str, url: str, registry: str, say, report: dict | None,
+           conn) -> AgentArtifacts:
+    """Gate, provision and register. `conn` is shared by the three when the site data lives in FORGE's database."""
+    result, _ = gate.run_gate(plan.data_entities, provision.plain_url(url), request_id,
+                              site_locale.effective(plan.locale).time_zone, conn=conn)
     if report is not None:
         report.update(db_gate=result.ok, db_tables=result.tables, db_rules=result.rules,
                       db_tests=len(result.tests), db_tests_passed=result.passed)
@@ -62,13 +73,14 @@ def run(plan: BuildPlan, request_id: str, project_id: str, config: RunConfig, pr
     if not result.ok:
         say(f"Database: {result.message}. This is a FORGE bug, not yours.")
         raise DatabaseBuildError(result.message)
-    made = provision.provision(plan.data_entities, url, project_id, site_locale.effective(plan.locale).time_zone, recipes=calls_for(plan))
+    made = provision.provision(plan.data_entities, url, project_id, site_locale.effective(plan.locale).time_zone,
+                               recipes=calls_for(plan), conn=conn)
     if report is not None:                               # the Backend Agent's gate runs on this storage (D-247)
         report.update(db_role=made["role"], db_contract=made["contract"])
     if made["kept_old_schema"]:
         say(f"Database: your earlier data was kept in {made['kept_old_schema']}")
     from agents import preview                          # the run may have made the key already (D-253)
-    key = provision.register(registry_url or app_url(), project_id, made, request_id, preview.site_key(request_id))
+    key = provision.register(registry, project_id, made, request_id, preview.site_key(request_id), conn=conn)
     if key:                                              # the live preview's server talks to FORGE with it (D-247)
         preview.set_site_key(request_id, key)
     say("Database: site storage ready")

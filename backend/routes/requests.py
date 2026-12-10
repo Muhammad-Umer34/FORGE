@@ -42,7 +42,7 @@ from backend.db.session import app_sessionmaker, get_session
 from backend.models.requests import (
     ChatAnswer, ConfirmationDecision, CreateRequest, PlanDecision, RequestEnvelope, RequestSummary, UserAnswer,
 )
-from backend.services import call_records, limits
+from backend.services import call_records, limits, progress_log
 from backend.services import requests as service
 
 router = APIRouter(prefix="/api/projects/{project_id}/requests", tags=["Requests"])
@@ -154,7 +154,8 @@ async def _run(app, request_id: str, graph_input, durability: str = "sync") -> R
     saves once, when the run pauses: for a question answer, whose few quick steps would otherwise cost about 40 round
     trips to the database (12 s); a crash then only asks the same question again (D-262)."""
     graph = app.state.forge_graph
-    events = progress.setdefault(request_id, [])
+    if request_id not in progress:
+        progress_log.fresh(request_id)
     recorder = await _call_recorder(app, request_id)
     try:   # "sync": each step is saved before the next one starts, so a crash loses at most the current step
         with gateway.recording(recorder) if recorder else nullcontext():   # every model call to llm_calls (D-273)
@@ -162,8 +163,7 @@ async def _run(app, request_id: str, graph_input, durability: str = "sync") -> R
                                              durability=durability, stream_mode="custom", subgraphs=True):
                 # subgraphs=True: the chat's "FORGE is checking" lines are written inside the clarification subgraph
                 # (D-316); each chunk is then (where it came from, the line)
-                events.append(chunk[1] if isinstance(chunk, tuple) else chunk)   # progress lines (D-233)
-                del events[:-_MAX_EVENTS]
+                progress_log.add(request_id, chunk[1] if isinstance(chunk, tuple) else chunk)   # D-233, D-404
     except Exception as error:   # a bug or an outage, never the user's fault
         logger.exception("Run %s stopped", request_id)
         state, _ = await service.run_state(graph, request_id, count_running=False)
@@ -172,6 +172,7 @@ async def _run(app, request_id: str, graph_input, durability: str = "sync") -> R
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR,
                             "FORGE had a technical problem. Your request was fine. Please try again.") from error
     finally:
+        progress_log.ended(request_id)
         if recorder:
             await recorder.flush()                   # the step's rows are saved before its answer is sent
     snapshot = await graph.aget_state(_config(request_id))
@@ -188,6 +189,10 @@ async def _call_recorder(app, request_id: str) -> call_records.CallRecorder | No
 async def _current(graph, session: AsyncSession, request_id: str, count_running: bool = True) -> RequestEnvelope:
     """What the user should see now, read from the saved run."""
     state, snapshot = await service.run_state(graph, request_id, count_running)
+    if state == "missing" and count_running and request_id in service.running_ids():
+        state = "working"                                # a background start that has saved nothing yet
+    if state == "working" and _working_as.get(request_id):
+        return _message(request_id, _working_as[request_id], _WORKING)   # "planning" while the plan is made
     if state == "missing":
         if await service.stored_status(session, request_id) == "cancelled":
             return RequestEnvelope(request_id=request_id, status="cancelled")
@@ -245,11 +250,12 @@ def _limited(error: limits.RateLimited, message: str) -> HTTPException:
 
 _STILL_WORKING = "FORGE is still working on your last step. Please wait for it to finish."
 _BUILDING = "FORGE is building your site."
+_READING = "FORGE is reading your request."
+_PLANNING = "FORGE is planning your site."
 
 # Progress lines of each request's latest run, read by GET .../events (D-233). In memory: a run belongs to this one
 # server process (see services.requests.one_step_at_a_time); a restarted build starts a fresh list.
-progress: dict[str, list[dict]] = {}
-_MAX_EVENTS = 200
+progress = progress_log.progress            # request id -> its progress lines (backend/services/progress_log.py)
 _background: set[asyncio.Task] = set()      # keeps running build tasks referenced until they end
 
 
@@ -274,21 +280,30 @@ async def _thumbnail(request_id: str) -> None:
         logger.warning("No thumbnail for %s", request_id, exc_info=True)
 
 
-def start_in_background(app, request_id: str, graph_input, held) -> None:
-    """Run the rest of the graph without the HTTP request waiting (the build can outlast the proxy's 180 s, D-181).
-    `held` is the request's one-step lock, already taken by the caller and released when the run ends."""
-    progress[request_id] = []
+_working_as: dict[str, str] = {}             # request id -> the status a GET shows while its background step runs
+
+
+def start_in_background(app, request_id: str, graph_input, held, working_as: str = "processing",
+                        durability: str = "sync", built: bool = True) -> None:
+    """Run the rest of the graph without the HTTP request waiting (the build can outlast the proxy's 180 s, D-181;
+    planning and the first chat turn too, D-404). `held` is the request's one-step lock, already taken by the caller
+    and released when the run ends. `built`: a build ran, so a thumbnail of the site is taken afterwards."""
+    progress_log.fresh(request_id)
+    _working_as[request_id] = working_as
 
     async def go() -> None:
         try:
-            envelope = await _run(app, request_id, graph_input)
+            envelope = await _run(app, request_id, graph_input, durability)
             async with app_sessionmaker()() as session:
                 await _record(app, session, envelope)
         except Exception:   # _run already turned outages into "paused"; anything else is logged, the run stays saved
             logger.exception("Background run %s stopped", request_id)
         finally:
+            _working_as.pop(request_id, None)
             await held.__aexit__(None, None, None)
-        await _thumbnail(request_id)
+            progress_log.ended(request_id)
+        if built:
+            await _thumbnail(request_id)
 
     task = asyncio.create_task(go())
     _background.add(task)
@@ -346,6 +361,16 @@ async def create_request(project_id: uuid.UUID, body: CreateRequest, http: Reque
                     prompt=body.prompt, created_at=datetime.now(timezone.utc)),
         config=_run_config(),
     )
+    if settings.FORGE_ASYNC_STEPS:                         # answers at once; the studio follows .../events (D-404)
+        held = service.one_step_at_a_time(request_id)
+        await held.__aenter__()
+        try:                                               # the status is saved first, so the run's own end comes last
+            envelope = await _record(http.app, session, _message(request_id, "processing", _READING))
+        except BaseException:
+            await held.__aexit__(None, None, None)
+            raise
+        start_in_background(http.app, request_id, state, held, built=False)
+        return envelope
     try:
         async with service.one_step_at_a_time(request_id):   # so a GET meanwhile says "working"
             envelope = await _run(http.app, request_id, state)
@@ -382,9 +407,23 @@ async def resume_request(http: Request, request_id: str = Depends(_owned_request
                 await limits.take(session, (f"resume:{request_id}", settings.LIMIT_RESUMES_PER_REQUEST_HOUR, limits.HOUR))
             except limits.RateLimited as error:
                 raise _limited(error, "This request was continued many times in the last hour.")
-            return await _record(http.app, session, await _run(http.app, request_id, None))
+            unsaved = await _unsaved_spend(graph, session, request_id)
+            with gateway.counting_unsaved_spend(unsaved):      # the failed step's calls count toward the cap (KI-45)
+                return await _record(http.app, session, await _run(http.app, request_id, None))
     except service.RunInProgress:
         raise HTTPException(status.HTTP_409_CONFLICT, _STILL_WORKING)
+
+
+async def _unsaved_spend(graph, session: AsyncSession, request_id: str) -> float:
+    """Recorded spend of the request that its saved run does not know about: the calls of the step that stopped the
+    run (KI-45). 0 when there are no records (no database) or they cannot be read."""
+    try:
+        recorded = await call_records.request_cost(session, request_id)
+        snapshot = await graph.aget_state(_config(request_id), subgraphs=True)
+    except Exception:            # the cap then works as before; never stop a resume for this
+        logger.exception("Could not read the spend of request %s", request_id)
+        return 0.0
+    return max(recorded - call_records.saved_spend(snapshot), 0.0)
 
 
 @router.post("/{request_id}/cancel", response_model=RequestEnvelope)
@@ -436,7 +475,7 @@ async def send_message(body: ChatAnswer, http: Request, request_id: str = Depend
     try:
         async with service.one_step_at_a_time(request_id):
             await _pending(http, request_id, "chat")
-            progress[request_id] = []                           # the "FORGE is checking" lines of this turn only
+            progress_log.fresh(request_id)                           # the "FORGE is checking" lines of this turn only
             return await _record(http.app, session, await _run(http.app, request_id, Command(resume=body.model_dump()),
                                                                durability="exit"))
     except service.RunInProgress:
@@ -446,6 +485,23 @@ async def send_message(body: ChatAnswer, http: Request, request_id: str = Depend
 @router.post("/{request_id}/confirmation", response_model=RequestEnvelope)
 async def confirm_brief(body: ConfirmationDecision, http: Request, request_id: str = Depends(_owned_request),
                         user_id: uuid.UUID = Depends(get_verified_user_id), session: AsyncSession = Depends(get_session)):
+    if settings.FORGE_ASYNC_STEPS and body.decision == "confirm":   # planning runs on in the background (D-404)
+        held = service.one_step_at_a_time(request_id)
+        try:
+            await held.__aenter__()
+        except service.RunInProgress:
+            raise HTTPException(status.HTTP_409_CONFLICT, _STILL_WORKING)
+        try:
+            payload = await _pending(http, request_id, "confirmation")
+            if body.decision not in payload["actions"]:
+                raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"'{body.decision}' is not available now")
+            envelope = await _record(http.app, session, _message(request_id, "planning", _PLANNING))
+            start_in_background(http.app, request_id, Command(resume=body.model_dump()), held, "planning", built=False)
+            held = None
+            return envelope
+        finally:
+            if held is not None:
+                await held.__aexit__(None, None, None)
     try:
         async with service.one_step_at_a_time(request_id):
             return await _confirm(body, http, request_id, user_id, session)
@@ -474,7 +530,7 @@ async def _confirm(body: ConfirmationDecision, http: Request, request_id: str, u
             except limits.RateLimited as error:
                 raise _limited(error, "You have reached today's limit for reading websites.")
     if body.decision == "edit":
-        progress[request_id] = []                                # a change is a chat turn: its own progress lines (D-316)
+        progress_log.fresh(request_id)                                # a change is a chat turn: its own progress lines (D-316)
     return await _record(http.app, session, await _run(http.app, request_id, Command(resume=body.model_dump())))
 
 
@@ -498,7 +554,16 @@ async def decide_plan(body: PlanDecision, http: Request, request_id: str = Depen
             start_in_background(http.app, request_id, Command(resume=body.model_dump()), held)
             held = None
             return await _record(http.app, session, _message(request_id, "processing", _BUILDING))
-        return await _record(http.app, session, await _run(http.app, request_id, Command(resume=body.model_dump())))
+        if body.decision == "change" and settings.FORGE_ASYNC_STEPS:     # the plan is changed in the background (D-404)
+            envelope = await _record(http.app, session, _message(request_id, "planning", _PLANNING))
+            start_in_background(http.app, request_id, Command(resume=body.model_dump()), held, "planning",
+                                durability="exit", built=False)
+            held = None
+            return envelope
+        # saved once at the end, not after each of its quick steps (KI-39: a data edit took about 10 s of saving);
+        # a crash meanwhile only loses this one edit or change, which the owner makes again
+        return await _record(http.app, session, await _run(http.app, request_id, Command(resume=body.model_dump()),
+                                                           durability="exit"))
     finally:
         if held is not None:
             await held.__aexit__(None, None, None)
@@ -556,7 +621,7 @@ async def retry_plan(http: Request, request_id: str = Depends(_owned_request),
             control.stage, control.failed, control.failure_reason = Stage.RETRIEVING, False, ""
             await graph.aupdate_state(_config(request_id), {"planning": PlanningState(), "control": control},
                                       as_node="after_clarification")
-            progress[request_id] = []
+            progress_log.fresh(request_id)
             return await _record(http.app, session, await _run(http.app, request_id, None))
     except service.RunInProgress:
         raise HTTPException(status.HTTP_409_CONFLICT, _STILL_WORKING)
@@ -564,20 +629,32 @@ async def retry_plan(http: Request, request_id: str = Depends(_owned_request),
 
 @router.get("/{request_id}/events")
 async def events(http: Request, request_id: str = Depends(_owned_request)):
-    """Server-sent events: the progress lines of the request's run while it works, then "end" (D-233)."""
+    """Server-sent events: the progress lines of the request's run while it works, then "end" (D-233). Each line
+    carries its id; a reader that reconnects with Last-Event-ID gets only the lines after it (D-404)."""
+    try:
+        start = int(http.headers.get("last-event-id") or 0)
+    except ValueError:
+        start = 0
+
     async def stream():
-        sent = 0
-        while True:
-            lines = progress.get(request_id, [])
-            for event in lines[sent:]:
-                yield f"data: {json.dumps(event)}\n\n"
-            sent = len(lines)
-            if request_id not in service.running_ids():
-                yield 'event: end\ndata: {}\n\n'
-                return
-            await asyncio.sleep(0.1)         # short, so streamed words reach the screen quickly (D-331)
-            if await http.is_disconnected():
-                return
+        last, woken = start, progress_log.reader(request_id)
+        try:
+            while True:
+                woken.clear()                # before reading: a line added meanwhile wakes the wait below at once
+                for line_id, event in progress_log.lines_after(request_id, last):
+                    yield f"id: {line_id}\ndata: {json.dumps(event)}\n\n"
+                    last = line_id
+                if request_id not in service.running_ids():
+                    yield 'event: end\ndata: {}\n\n'
+                    return
+                try:                         # woken by the next line; at most 1 s, to notice the run's end
+                    await asyncio.wait_for(woken.wait(), 1.0)
+                except asyncio.TimeoutError:
+                    pass
+                if await http.is_disconnected():
+                    return
+        finally:
+            progress_log.leave(request_id, woken)
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
@@ -607,6 +684,13 @@ async def read_image_colours(http: Request, project_id: uuid.UUID, request_id: s
         from backend.routes.business_details import keep_logo
         colours["kept_as_logo"] = bool(await keep_logo(session, project_id, data, file.filename or "logo"))
     return colours
+
+
+@router.get("/{request_id}/preview")
+async def preview_status(request_id: str = Depends(_owned_request)):
+    """Whether the request's live preview still runs (KI-47): {"running": true, "url"} or {"running": false,
+    "stopped": "too_many_previews" | "not_running"}. When it is not running, the studio starts it again with POST."""
+    return preview.status(request_id)
 
 
 @router.post("/{request_id}/preview")

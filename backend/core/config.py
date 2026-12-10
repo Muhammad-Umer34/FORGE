@@ -34,6 +34,10 @@ class Settings:
     # Clarification as a chat with tools (forge-chatbot, D-315, D-316). On unless set "off" (D-400): "off" runs
     # the old fixed questions.
     FORGE_CHAT_AGENT: bool = os.getenv("FORGE_CHAT_AGENT", "on").lower() == "on"
+    # Long steps in the background (contract 6.5, D-404): starting a request, confirming the summary and asking for a
+    # plan change answer within about 1 s with status "processing" or "planning"; the studio follows .../events and
+    # then reads the request again. Off until the studio follows those steps: "off" keeps them waiting for the work.
+    FORGE_ASYNC_STEPS: bool = os.getenv("FORGE_ASYNC_STEPS", "off").lower() == "on"
 
 
     # PostgreSQL (Supabase). App database and a separate one for the integration tests (D-172).

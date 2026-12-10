@@ -794,6 +794,7 @@ class PlanningState(BaseModel):
     start_direction: Optional[dict[str, Any]] = None         # dealt by code once per site, reused by re-plans (D-239)
     site_design: Optional[dict[str, Any]] = None             # model output of the site design call, as fixed
     data_design: Optional[dict[str, Any]] = None             # model output of the data and API call
+    prewritten_texts: Optional[dict[str, Any]] = None        # texts written while the data call ran (D-404)
     before_change: Optional[dict[str, Any]] = None           # designs and plan before a user change, to undo it
     before_fix: Optional[dict[str, Any]] = None              # designs, plan and issues before a fix round
     pending_change: Optional[str] = None                     # the user's change, waiting to be applied

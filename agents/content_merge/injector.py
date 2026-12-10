@@ -80,11 +80,14 @@ def merge_business_facts_into_artifacts(plan: BuildPlan, request_id: str, busine
     result = {"ok": not bad, "checks": len(checks), "failed": [c.message for c in bad[:3]], "built": None,
               "images": len(paths)}
     if build and not bad:
-        progress("Checking the site: type check, then a production build")
-        built = build_worker.build({**site, **images}, build_id=f"details-{request_id[-12:]}")
+        # no model-written code: the template is known to build, so the type check is enough (D-404)
+        only_types = not model_files
+        progress("Checking the site: type check" if only_types else "Checking the site: type check, then a production build")
+        built = build_worker.build({**site, **images}, build_id=f"details-{request_id[-12:]}", typecheck_only=only_types,
+                                   cache=request_id)
         result["built"] = built.ok
         result["ok"] = built.ok
-        progress("Production build passed" if built.ok else "The site did not build. This is a FORGE bug, not yours.")
+        progress(("Type check passed" if only_types else "Production build passed") if built.ok else "The site did not build. This is a FORGE bug, not yours.")
     from agents.backend_generator.site_lists import owner_fields
     done, total = filled(owner_fields(plan), details)
     result.update(required_filled=done, required_total=total,
