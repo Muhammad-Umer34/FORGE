@@ -130,7 +130,7 @@ def test_all_chat_tools_convert_to_gemini_function_declarations():
     tools = [{"type": "function", "function": {"name": t.name, "description": t.description, "parameters": gateway._tool_schema(t)}}
              for t in box.specs()]
     declared = fu.convert_to_genai_function_declarations(tools)[0].function_declarations
-    assert [d.name for d in declared] == [t["function"]["name"] for t in tools] and len(declared) == 24
+    assert [d.name for d in declared] == [t["function"]["name"] for t in tools] and len(declared) == 7
 
 
 def test_the_new_gemini_models_have_their_own_prices():
@@ -422,23 +422,22 @@ def openrouter(env):
     return env
 
 
-def test_openrouter_uses_luna_everywhere_and_haiku_for_the_front_reply(openrouter):
+def test_openrouter_uses_luna_everywhere(openrouter):
     assert gateway.api_key() == "sk-or-test"
     for task in ("clarification", "clarification_chat", "planning", "planning_fix", "frontend_custom", "frontend_fix",
                  "frontend_variant"):
         assert gateway.model_for(task) == "openai/gpt-6-luna"
         assert gateway._fallback_model(task) == "anthropic/claude-sonnet-5.5"
-    assert gateway.model_for("clarification_front") == "anthropic/claude-haiku-5.5"
-    assert gateway._fallback_model("clarification_front") == "openai/gpt-6-luna"
-    assert gateway.effort_for("frontend_custom") == "high" and gateway.effort_for("clarification_front") == "none"
-    openrouter.setenv("FRONT_REPLY", "on")
-    assert gateway.front_enabled()
+    assert gateway.effort_for("frontend_custom") == "high"
+    assert not hasattr(gateway, "front_enabled")              # no greeting model: every message goes to Luna (D-341)
+    client = gateway._new_llm("openai/gpt-6-luna", "planning")
+    assert client.extra_body == {"reasoning": {"effort": "medium"}} and client.stream_usage
 
 
-def test_the_front_reply_client_turns_thinking_off_and_streams_usage(openrouter):
-    client = gateway._new_llm("anthropic/claude-haiku-5.5", "clarification_front")
-    assert client.extra_body == {"reasoning": {"enabled": False}} and client.stream_usage
-    assert gateway._new_llm("openai/gpt-6-luna", "planning").extra_body == {"reasoning": {"effort": "medium"}}
+def test_a_streamed_replys_joined_model_name_is_one_name():
+    assert gateway._one_name("openai/gpt-6-lunaopenai/gpt-6-luna") == "openai/gpt-6-luna"
+    assert gateway._one_name("anthropic/claude-sonnet-5.5" * 3) == "anthropic/claude-sonnet-5.5"
+    assert gateway._one_name("gemini-4-hydrogen") == "gemini-4-hydrogen" and gateway._one_name(None) is None
 
 
 def test_openrouter_settings_can_be_changed_in_env(openrouter):

@@ -9,7 +9,7 @@ import pytest
 
 from agents.catalogue import load_catalogue
 from agents.clarification import tools
-from agents.clarification.tools import Toolbox
+from agents.clarification.tools import PUBLIC_TOOLS, Toolbox
 from agents.gateway import ToolResult
 from agents.state import ChatTurn, ClarificationState, Limits
 from agents.clarification.slots import init_slots
@@ -35,7 +35,7 @@ def refused(result: ToolResult) -> bool:
 
 def test_every_tool_has_a_schema_and_a_description():
     specs = box().specs()
-    assert len(specs) == len({s.name for s in specs}) == 24
+    assert [s.name for s in specs] == list(PUBLIC_TOOLS)     # the model sees seven tools (D-342)
     for s in specs:
         assert s.description and s.args.model_json_schema()["type"] == "object"
 
@@ -376,9 +376,9 @@ def test_the_toolbox_runs_inside_the_agent_loop():
     from agent_fakes import ScriptedModel, say
     b = box()
     script = ScriptedModel(
-        say("", ("set_business", {"business_type": "bakery", "goal": "Take cake orders", "owner_words": "small bakery in Johar Town"}),
-         ("add_feature", {"feature_id": "gallery", "owner_words": "never said", "reason": "x"})),
-        say("", ("ask_owner", {"message": "Cakes to order or ready each day?", "quick_replies": ["To order", "Ready each day"]})))
+        say("", ("save_business", {"what": "bakery", "goal": "Take cake orders", "owner_words": "small bakery in Johar Town"}),
+         ("add_part", {"kind": "library", "feature_id": "gallery", "owner_words": "never said", "reason": "x"})),
+        say("", ("reply", {"kind": "wait", "message": "Cakes to order or ready each day?", "buttons": ["To order", "Ready each day"]})))
     original = gateway._agent_once
     gateway._agent_once = script
     try:
@@ -386,7 +386,7 @@ def test_the_toolbox_runs_inside_the_agent_loop():
                                       b.specs(), b.run)
     finally:
         gateway._agent_once = original
-    assert turn.stopped_by == "tool" and turn.ender == "ask_owner" and b.outbox.quick_replies == ["To order", "Ready each day"]
+    assert turn.stopped_by == "tool" and turn.ender == "reply" and b.outbox.quick_replies == ["To order", "Ready each day"]
     assert b.c.business_type == "bakery" and not b.c.matches
     refusal = [m for m in turn.messages if m.role == "tool"][1].content
     assert refusal.startswith("Not saved")
@@ -462,7 +462,8 @@ def test_add_visitor_call_refuses_a_second_one_with_the_same_title_and_remove_wo
 def test_the_chat_prompt_asks_for_no_tools_on_an_empty_message_and_for_batched_tools():
     from agents.clarification import prompts, profile
     text = prompts.chat_system(CAT, profile.key_help(), "draft")
-    assert "call NO tool except ask_owner" in text and "in the SAME reply" in text and "do not call view_draft at the start" in text
+    assert "call no tool except reply(kind=wait)" in text and "together in one step" in text
+    assert "reply always goes alone" in text and "do not call look_up(kind=draft) at the start" in text
 
 
 @pytest.mark.parametrize("timing,form_has_date,required", [("asap", False, None), ("later", True, True), ("both", True, False)])

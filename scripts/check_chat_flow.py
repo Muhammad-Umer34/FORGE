@@ -10,6 +10,9 @@ promise check call the model. Stops at the summary (nothing is planned or built)
     python scripts/check_chat_flow.py main       # the main test set (scripts/chat_cases.py), what MUST happen printed under each
     python scripts/check_chat_flow.py main 1 4   # only these main cases
     python scripts/check_chat_flow.py old main   # the same cases through the OLD fixed questions (side-by-side table)
+    add --judge to also ask a model whether each question was specific (a few cents more)
+
+Each case ends with a PASS/FAIL line (turns, refused tool calls, unresolved promises; scripts/chat_checks.py).
 """
 import sys
 import uuid
@@ -22,6 +25,7 @@ from langgraph.checkpoint.memory import InMemorySaver  # noqa: E402
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer  # noqa: E402
 from langgraph.types import Command  # noqa: E402
 
+import chat_checks  # noqa: E402
 from agents.orchestrator import build_forge_graph  # noqa: E402
 from agents.state import Limits, RequestInfo, RunConfig, initial_state, msgpack_allowlist  # noqa: E402
 
@@ -40,7 +44,16 @@ CASES = [
 ]
 
 
-def run_case(graph, title: str, prompt: str, owner_lines: list[str], must: str = "", old: bool = False) -> float:
+def run_case(graph, title: str, prompt: str, owner_lines: list[str], must: str = "", old: bool = False,
+             judge: bool = False) -> float:
+    log = chat_checks.ToolLog()
+    with log:
+        return _run_case(graph, title, prompt, owner_lines, must, old, judge, log)
+
+
+def _run_case(graph, title, prompt, owner_lines, must, old, judge, log) -> float:
+    questions: list[str] = []
+    final: dict | None = None
     print(f"\n=== {title} ===\nOWNER: {prompt}")
     if must:
         print(f"MUST: {must}")
@@ -59,6 +72,8 @@ def run_case(graph, title: str, prompt: str, owner_lines: list[str], must: str =
         if pause["type"] == "chat":
             for m in pause["messages"][seen:]:
                 print(f"{m['who'].upper()}: {m['text']}  {m.get('quick_replies') or ''}")
+                if m['who'] == 'forge' and '?' in m['text']:
+                    questions.append(m['text'])
             seen = len(pause["messages"])
             turns += 1
             if turns > 8:
@@ -82,6 +97,7 @@ def run_case(graph, title: str, prompt: str, owner_lines: list[str], must: str =
             result = graph.invoke(Command(resume=answer), config)
             continue
         if pause["type"] == "confirmation":
+            final = pause
             print("--- SUMMARY ---\n" + pause["summary"])
             for h in pause.get("heard") or []:
                 print(f"  heard [{h['status']}] {h['asked']}: {h['detail']}")
@@ -100,6 +116,11 @@ def run_case(graph, title: str, prompt: str, owner_lines: list[str], must: str =
     except Exception:  # noqa: BLE001
         pass
     cost = getattr(usage, "estimated_cost_usd", 0.0) if usage else 0.0
+    report = chat_checks.check(turns, log, final)
+    print(report.line())
+    if judge and questions:
+        specific, total, vague = chat_checks.judge_specific(questions)
+        print(f"specific questions: {specific} of {total}" + (f"; vague: {vague}" if vague else ""))
     print(f"cost so far: ${cost:.4f}")
     return cost
 
@@ -107,6 +128,7 @@ def run_case(graph, title: str, prompt: str, owner_lines: list[str], must: str =
 def main() -> int:
     args = sys.argv[1:]
     old = "old" in args
+    judge = "--judge" in args
     main_set = "main" in args
     numbers = {int(a) for a in args if a.isdigit()}
     if main_set:
@@ -119,7 +141,7 @@ def main() -> int:
     total = 0.0
     for i, (title, prompt, lines, must) in enumerate(cases, 1):
         if i in wanted:
-            total += run_case(graph, f"{'OLD ' if old else ''}{title if main_set else f'{i}. {title}'}", prompt, list(lines), must, old)
+            total += run_case(graph, f"{'OLD ' if old else ''}{title if main_set else f'{i}. {title}'}", prompt, list(lines), must, old, judge)
     print(f"\nTOTAL reported cost: ${total:.4f} (the llm_calls table, if the database is on, is the real record)")
     return 0
 

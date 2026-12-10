@@ -14,7 +14,7 @@ from fastapi import FastAPI
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 
-from agent_fakes import ScriptedModel, say
+from agent_fakes import ScriptedModel, say, steps
 from agents import gateway
 from agents.clarification import nodes
 from agents.clarification.schemas import GeneratedTests, PromiseFindings
@@ -85,7 +85,7 @@ URL = "/api/projects/00000000-0000-0000-0000-000000000001/requests"
 @sync
 async def test_the_chat_runs_through_the_api_and_a_message_continues_it(saver, monkeypatch):
     monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", True)
-    script = ScriptedModel(say("", SAVE_BAKERY, SAVE_ORDERS, ask("Pick up or delivery?", "Pick up", "Delivery")),
+    script = ScriptedModel(*steps(SAVE_BAKERY, SAVE_ORDERS, ask("Pick up or delivery?", "Pick up", "Delivery")),
                            say("", SUMMARY))
     script_and_fakes(monkeypatch, script)
     async with client_for(make_graph(saver), monkeypatch) as client:
@@ -109,7 +109,7 @@ async def test_the_chat_runs_through_the_api_and_a_message_continues_it(saver, m
 @sync
 async def test_the_waiting_chat_is_still_there_after_a_restart(saver, monkeypatch):
     monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", True)
-    script_and_fakes(monkeypatch, ScriptedModel(say("", SAVE_BAKERY, SAVE_ORDERS, ask("Pick up or delivery?", "Pick up", "Delivery"))))
+    script_and_fakes(monkeypatch, ScriptedModel(*steps(SAVE_BAKERY, SAVE_ORDERS, ask("Pick up or delivery?", "Pick up", "Delivery"))))
     async with client_for(make_graph(saver), monkeypatch) as client:
         rid = (await client.post(URL, json={"prompt": REQUEST})).json()["request_id"]
     script_and_fakes(monkeypatch, ScriptedModel(say("", SUMMARY)))
@@ -124,7 +124,7 @@ async def test_the_waiting_chat_is_still_there_after_a_restart(saver, monkeypatc
 @sync
 async def test_a_change_on_the_summary_goes_back_into_the_chat(saver, monkeypatch):
     monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", True)
-    script = ScriptedModel(say("", SAVE_BAKERY, SAVE_ORDERS, SUMMARY),
+    script = ScriptedModel(*steps(SAVE_BAKERY, SAVE_ORDERS, SUMMARY),
                            say("", ask("Should the gallery show your cakes or your shop?", "Cakes", "Shop")))
     script_and_fakes(monkeypatch, script)
     async with client_for(make_graph(saver), monkeypatch) as client:
@@ -140,7 +140,7 @@ async def test_a_change_on_the_summary_goes_back_into_the_chat(saver, monkeypatc
 @sync
 async def test_progress_lines_say_what_was_checked_and_saved(saver, monkeypatch):
     monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", True)
-    script = ScriptedModel(say("", ("check_limit", {"need": "accept card payments"}), SAVE_BAKERY),
+    script = ScriptedModel(say("", ("look_up", {"kind": "limit", "need": "accept card payments"}), SAVE_BAKERY),
                            say("", ask("Is pay on delivery all right?", "Yes")))
     script_and_fakes(monkeypatch, script)
     async with client_for(make_graph(saver), monkeypatch) as client:
@@ -153,7 +153,7 @@ async def test_progress_lines_say_what_was_checked_and_saved(saver, monkeypatch)
 async def test_with_the_switch_off_the_old_questions_still_run(saver, monkeypatch):
     from agents.clarification.schemas import IntakeOutput
     from test_clarification_flow import BAKERY_INTAKE
-    assert settings.FORGE_CHAT_AGENT is False
+    monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", False)      # whatever .env says
     monkeypatch.setattr(nodes, "call_structured", fake_model({IntakeOutput: BAKERY_INTAKE}))
     async with client_for(make_graph(saver), monkeypatch) as client:
         made = (await client.post(URL, json={"prompt": "a bakery website with our menu"})).json()

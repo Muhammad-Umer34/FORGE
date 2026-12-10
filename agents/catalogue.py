@@ -83,6 +83,7 @@ class Provided:
     name: str
     what: str
     covers: bool                         # True: a request for exactly this is already done; False: information only
+    made_with_tool: bool = False         # a custom part or a visitor page: the chat adds it, every site does not get it (D-342)
 
 
 @dataclass(frozen=True)
@@ -154,6 +155,15 @@ class Catalogue:
         return "\n".join(f"- {p.provided_id}: {p.name}. {p.what}" + ("" if p.covers else " (information only)")
                          for p in self.provided.values())
 
+    def every_site_summary(self) -> str:
+        """What every site gets, without the entries the chat adds with a tool (the chat prompt, D-342)."""
+        return "\n".join(f"- {p.name}. {p.what}" for p in self.provided.values() if not p.made_with_tool)
+
+    def library_summary(self) -> str:
+        """The ready parts an owner can ask for, one line each (the chat prompt, D-342)."""
+        return "\n".join(f"- {f.feature_id}: {f.name}. " + _first_sentence(self.components[f.component_ids[0]].description)
+                         for f in self.features.values() if f.inclusion != "always")
+
     def halfway_summary(self) -> str:
         return "\n".join(f"- {h.need} -> {h.offer}" for h in self.halfway)
 
@@ -170,6 +180,10 @@ class Catalogue:
             "UNSUPPORTED LIST (id: example phrases. Why FORGE cannot build it):\n"
             f"{self.unsupported_summary()}"
         )
+
+
+def _first_sentence(text: str) -> str:
+    return (text.strip().split(". ")[0].rstrip(".") + ".") if text.strip() else ""
 
 
 def _read(path: Path) -> tuple[Any, str]:
@@ -251,7 +265,8 @@ def load_catalogue() -> Catalogue:
         key=lambda b: b.priority,
     ))
 
-    provided = {p["id"]: Provided(provided_id=p["id"], name=p["name"], what=p["what"], covers=bool(p.get("covers"))) for p in sheet["provided"]}
+    provided = {p["id"]: Provided(provided_id=p["id"], name=p["name"], what=p["what"], covers=bool(p.get("covers")),
+                             made_with_tool=bool(p.get("made_with_tool"))) for p in sheet["provided"]}
     halfway = tuple(Halfway(halfway_id=h["id"], need=h["need"], offer=h["offer"]) for h in sheet["halfway"])
     clash = (set(provided) | {h.halfway_id for h in halfway}) & set(capabilities)
     if clash or len(provided) != len(sheet["provided"]):

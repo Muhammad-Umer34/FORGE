@@ -183,6 +183,10 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             lines[-1].detail = (f'{lines[-1].detail} You first said "{talk.first_said}", then '
                                 f'"{talk.changed_mind}"; we went with "{talk.changed_mind}".').strip()
     locked, _ = profile.locked_choices(c)
+    for fact in (f for f in c.profile if f.key == "count" and f.sure):         # counted facts (D-342)
+        lines.append(HeardLine(asked=f"{fact.value} {fact.unit}", status="Included" if fact.source == "said" else "Your choice",
+                               detail="The site shows one card for each; add their details in your business details."
+                               if fact.sizes else "Noted for the site."))
     for key in _FACT_LINES:
         fact = next((f for f in c.profile if f.key == key and f.sure), None)
         if fact is None or any(fact.owner_words.lower() in l.asked.lower() or l.asked.lower() in fact.owner_words.lower()

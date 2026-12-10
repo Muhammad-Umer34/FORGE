@@ -122,6 +122,7 @@ _SAMPLE_BY_TYPE = {
     "image": "/sample-image.svg",
 }
 SAMPLE_LIST_LENGTH = 3
+MAX_SIZED_LIST = 12        # a counted fact sizes its list up to this: "200 products" never makes 200 sample cards (D-342)
 
 
 def _sample(field_type: str, label: str, business: str):
@@ -129,16 +130,30 @@ def _sample(field_type: str, label: str, business: str):
     return value.format(label=label.lower(), business=business) if isinstance(value, str) else value
 
 
-def sample_content(fields: list[ContentField], business_type: str | None) -> dict[str, Any]:
-    """{content key: sample value}. The site shows a "sample content" banner while these are in use."""
+def list_sizes(sections: list[PlannedComponent], facts: list, implied: dict[str, str] | None = None) -> dict[str, int]:
+    """{section id: rows} from the owner's counted facts (D-342): "2 branches" saved with sizes = the feature that lists
+    branches makes that feature's lists 2 rows long, capped at MAX_SIZED_LIST. `implied` ({feature id: fact key}, from
+    the catalogue's implied_by) does the same for a typed fact that brings its feature in (branches -> location map)."""
+    sure = [f for f in facts if f.sure and str(f.value).isdigit()]
+    counts = {fid: int(f.value) for fid, key in (implied or {}).items() for f in sure if f.key == key}
+    counts |= {f.sizes: int(f.value) for f in sure if getattr(f, "sizes", "")}
+    return {s.section_id: max(1, min(counts[s.feature_id], MAX_SIZED_LIST))
+            for s in sections if s.feature_id in counts}
+
+
+def sample_content(fields: list[ContentField], business_type: str | None,
+                   sizes: dict[str, int] | None = None) -> dict[str, Any]:
+    """{content key: sample value}. The site shows a "sample content" banner while these are in use. A list needed
+    by a section in `sizes` gets that many rows instead of SAMPLE_LIST_LENGTH."""
     business = (business_type or "business").strip()
     out: dict[str, Any] = {}
     for f in fields:
         if f.key == "business_name":
             out[f.key] = f"Your {business.title()}"
         elif f.kind == "list":
+            rows = next((sizes[s] for s in f.needed_by if s in (sizes or {})), SAMPLE_LIST_LENGTH)
             out[f.key] = [{i.name: _sample(i.type, f"{i.name.replace('_', ' ')} {n}", business) for i in f.item_fields}
-                          for n in range(1, SAMPLE_LIST_LENGTH + 1)]
+                          for n in range(1, rows + 1)]
         else:
             out[f.key] = _sample("image" if f.kind == "image" else f.type, f.label, business)
     return out

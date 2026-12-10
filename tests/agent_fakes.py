@@ -11,6 +11,13 @@ def say(text: str = "", *calls: tuple[str, dict], truncated: bool = False) -> Ag
                       tool_calls=[ToolCall(id=f"call_{n}", name=name, arguments=args) for n, (name, args) in enumerate(calls)])
 
 
+def steps(*calls: tuple[str, dict]) -> list[AgentReply]:
+    """The reply goes alone in its step (D-343): the other tools in one step, the ending reply in the next."""
+    if len(calls) > 1 and calls[-1][0] == "reply":
+        return [say("", *calls[:-1]), say("", calls[-1])]
+    return [say("", *calls)]
+
+
 class ScriptedModel:
     """Each item of `script` is an AgentReply, or an exception to raise at that step. `cost` is charged per attempt."""
 

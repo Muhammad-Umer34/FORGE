@@ -121,6 +121,16 @@ def _one(conn, schema, e, r, base, rows, by_name, tz) -> tuple[bool, str]:
     t = f"{ident(schema)}.{ident(e.name)}"
 
     if k == "unique_together":
+        empty = [f for f in e.fields if f.name in p["fields"] and row.get(f.name) is None]
+        if empty:   # NULLs never clash in a unique index: first a row with every field of the rule filled in (D-340)
+            filled = _fresh(e, row, move=False)
+            for f in empty:
+                ref = (rows.get(f.reference) or [{}])[0].get("id") if f.type == "reference" else None
+                filled[f.name] = ref or (f"test{uuid.uuid4().hex[:6]}@example.com" if f.type == "email" else f"test {uuid.uuid4().hex[:6]}")
+            made, error = _try(conn, _insert(schema, e.name, filled))
+            if not made:
+                return False, f"test could not run: {error}"
+            row = made[0]
         return _refused(conn, _insert(schema, e.name, _fresh(e, row, keep=set(p["fields"]), move=False)), r.rule_id)
     if k == "no_overlap":
         return _refused(conn, _insert(schema, e.name, _fresh(e, row, move=False)), r.rule_id)

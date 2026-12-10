@@ -438,6 +438,8 @@ def one(label: str) -> str:
         return "item " + label[len("items "):]
     if label.endswith("ies"):
         return label[:-3] + "y"
+    if label.endswith(("ches", "shes", "xes", "sses", "zzes")):       # "branches" -> "branch", not "branche" (D-342)
+        return label[:-2]
     return label[:-1] if label.endswith("s") and not label.endswith("ss") else label
 
 

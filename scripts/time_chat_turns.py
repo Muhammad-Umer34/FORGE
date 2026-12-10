@@ -1,7 +1,7 @@
 """Real time of each chat turn with the real models (D-331). Paid, about $0.05 for the default script.
-Run on the machine that runs FORGE, with the same .env:   python scripts/time_chat_turns.py [--no-front] [--runs 2]
-For every owner message it prints: seconds until the first words appeared (streamed front reply), seconds until the
-whole reply, who answered (front model or agent), and each model call (model, seconds, cost).
+Run on the machine that runs FORGE, with the same .env:   python scripts/time_chat_turns.py [--runs 2]
+For every owner message it prints: seconds until the first words appeared, seconds until the
+whole reply, and each model call (model, seconds, cost).
 Stops at the summary or after the script's messages. Nothing is planned or built."""
 import argparse
 import sys
@@ -44,16 +44,11 @@ def turn(graph, config, first: bool, text: str):
 def main() -> None:
     global initial
     ap = argparse.ArgumentParser()
-    ap.add_argument("--no-front", action="store_true")
     ap.add_argument("--runs", type=int, default=1)
     args = ap.parse_args()
-    if args.no_front:
-        import os
-        os.environ["FRONT_REPLY"] = "off"
     print(f"provider={gateway.provider()} chat={gateway.model_for('clarification_chat')} "
-          f"front={'off' if not gateway.front_enabled() else gateway.model_for('clarification_front')} "
           f"thinking={gateway.chat_thinking_level()}")
-    gateway.warm_up(("clarification_chat", "clarification_front") if gateway.front_enabled() else ("clarification_chat",))
+    gateway.warm_up(("clarification_chat",))
     serde = JsonPlusSerializer(allowed_msgpack_modules=msgpack_allowlist())
     total = 0.0
     for run in range(args.runs):
@@ -71,9 +66,8 @@ def main() -> None:
             reply = c.chat[-1].text if c and c.chat else "(no reply)"
             cost = sum(r.cost_usd or 0 for r in calls)
             total += cost
-            who = "front" if calls and all(r.task == "clarification_front" for r in calls) else "agent"
             print(f"[{kind:<10}] {text[:48]!r}\n   total {seconds:5.1f} s | first words {'%.1f s' % first if first else '-':>7} | "
-                  f"answered by {who} | {len(calls)} calls | ${cost:.4f}")
+                  f"{len(calls)} calls | ${cost:.4f}")
             for r in calls:
                 print(f"      {r.task:<20}{(r.model_used or r.model):<26}{(r.latency_ms or 0) / 1000:5.1f} s  "
                       f"in {r.input_tokens or 0} out {r.output_tokens or 0}  cached {r.cached_tokens or 0}")

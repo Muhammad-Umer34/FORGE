@@ -9,7 +9,7 @@ import re
 
 from agents.catalogue import Catalogue
 from agents.planning import data_patterns, direction, fixed
-from agents.planning.content_schema import derive_content_schema, load_needs, needs_of, sample_content
+from agents.planning.content_schema import derive_content_schema, list_sizes, load_needs, needs_of, sample_content
 from agents.planning.schemas import DataDesign, PlanPatch, SiteDesign
 from agents.state import (
     ApiRoute, Assumption, BuildPlan, DesignDirection, ClarifiedBrief, CustomComponentSpec, Customise, DashboardView, FormRule, Need, NotBuilt,
@@ -600,7 +600,9 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
     else:
         _follow_reference(plan, brief.style_reference)
     _vary_neighbours(plan)
-    plan.sample_content = sample_content(plan.content_schema, brief.business_type)
+    plan.sample_content = sample_content(plan.content_schema, brief.business_type,
+                                         list_sizes(plan.components, brief.profile,
+                                                    {f.feature_id: k for f in cat.features.values() for k, _ in f.implied_by}))     # "2 branches" -> 2 cards (D-342)
     use_stated_name(plan)
     for c in plan.components:                            # code-placed parts take their layout from the direction
         if c.component_id == fixed.HERO[1]:

@@ -18,6 +18,7 @@ from typing import Any
 
 from agents.frontend_generator.photos import Dealer
 from agents.planning import direction as design
+from agents.planning.data_patterns import one
 from agents.planning import fixed
 from agents.planning.content_schema import load_needs, needs_of, section_keys, snake
 from agents.state import BuildPlan, PlannedComponent
@@ -245,7 +246,7 @@ class Site:
 
     def sample_text(self, field: str, key: str, n: int) -> str:
         last = key.split("_")[-1]
-        noun = NOUNS.get(last) or (last[:-3] + "y" if last.endswith("ies") else last.rstrip("s")).capitalize() or "Item"
+        noun = NOUNS.get(last) or one(last).capitalize() or "Item"     # one shared plural rule (D-342)
         if field == "iconName":
             return ICONS[(n - 1) % len(ICONS)]
         if field in ("name", "title", "label", "question") or field.endswith(("_name", "_title", "_label", "Name")):
