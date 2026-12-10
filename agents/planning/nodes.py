@@ -199,7 +199,7 @@ def design_data(state: GraphState) -> dict:
     for fid in dict.fromkeys(s["feature_id"] for s in sections):
         candidates += [r for r in data_patterns.recipes_for(fid, brief.business_type)[:2] if r not in candidates]
     recipes = [data_patterns.prompt_view(r, locked) for r in candidates]
-    others = [{"pattern": r["id"], "label": r["label"]} for r in data_patterns.load().values() if r["id"] not in candidates]
+    others = [data_patterns.one_line(r["id"]) for r in data_patterns.load().values() if r["id"] not in candidates]
     try:
         out, usage = _call(state, p, "planning", DataDesign, prompts.data_system(state["run_config"].limits),
                            prompts.data_user(_brief_view(state), sections, recipes, others))

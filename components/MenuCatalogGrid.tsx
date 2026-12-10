@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Plus, Minus, Sparkles, ShoppingBag, Check } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { useCart } from "@/lib/cart"
+import { lineId, optionsOf, useCart } from "@/lib/cart"
 
 export interface CatalogItem {
   id?: string
@@ -19,6 +19,8 @@ export interface CatalogItem {
   imageUrl?: string
   tags?: string[]
   isPopular?: boolean
+  /** Sizes or flavours the visitor picks before adding it ("Small, Medium, Large"), from the owner's list (D-403). */
+  options?: string | string[]
 }
 
 export interface MenuCatalogGridProps {
@@ -105,15 +107,21 @@ export function MenuCatalogGrid({
   const cart = useCart(cartKey)
   const [activeCategory, setActiveCategory] = useState("All")
   const [orderedItems, setOrderedItems] = useState<Record<string, boolean>>({})
+  const [picked, setPicked] = useState<Record<string, string>>({})          // item -> chosen option
 
   const filteredItems =
     activeCategory === "All"
       ? items
       : items.filter((item) => item.category === activeCategory)
 
+  const chosenOf = (item: CatalogItem) => {
+    const opts = optionsOf(item.options)
+    return opts.length ? picked[item.id || item.name] ?? opts[0] : undefined
+  }
+
   const handleOrder = (item: CatalogItem) => {
     const key = item.id || item.name
-    if (cartKey) return cart.add(item)
+    if (cartKey) return cart.add(item, chosenOf(item))
     setOrderedItems((prev) => ({ ...prev, [key]: true }))
     setTimeout(() => {
       setOrderedItems((prev) => ({ ...prev, [key]: false }))
@@ -176,8 +184,10 @@ export function MenuCatalogGrid({
         {/* 2-Column Responsive Item Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
           {filteredItems.map((item, idx) => {
-            const key = item.id || item.name
-            const isAdded = Boolean(orderedItems[key])
+            const itemKey = item.id || item.name
+            const opts = cartKey ? optionsOf(item.options) : []
+            const key = lineId(item, chosenOf(item))          // each size is its own cart line
+            const isAdded = Boolean(orderedItems[itemKey])
 
             return (
               <Card
@@ -230,6 +240,15 @@ export function MenuCatalogGrid({
                       ))}
                     </div>
 
+                    {opts.length > 0 && (
+                      <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <span className="sr-only">Option for {item.name}</span>
+                        <select className="h-8 rounded-md border border-border bg-background px-2 text-xs text-foreground"
+                                value={chosenOf(item)} onChange={(e) => setPicked((p) => ({ ...p, [itemKey]: e.target.value }))}>
+                          {opts.map((o) => <option key={o} value={o}>{o}</option>)}
+                        </select>
+                      </label>
+                    )}
                     {cartKey && cart.lines.find((l) => l.id === key) ? (
                       <div className="flex items-center gap-2" role="group" aria-label={`${item.name} quantity`}>
                         <Button size="icon" variant="outline" className="h-8 w-8" aria-label={`One less ${item.name}`}
@@ -238,7 +257,7 @@ export function MenuCatalogGrid({
                         </Button>
                         <span className="w-6 text-center text-sm font-medium" aria-live="polite">{cart.lines.find((l) => l.id === key)?.quantity}</span>
                         <Button size="icon" variant="outline" className="h-8 w-8" aria-label={`One more ${item.name}`}
-                                onClick={() => cart.add(item)}>
+                                onClick={() => cart.add(item, chosenOf(item))}>
                           <Plus className="h-3.5 w-3.5" />
                         </Button>
                       </div>

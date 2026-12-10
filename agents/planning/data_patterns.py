@@ -210,6 +210,15 @@ def prompt_view(recipe_id: str, locked: dict[str, str]) -> dict:
     }
 
 
+def one_line(recipe_id: str) -> str:
+    """A recipe in one line for call 2 (D-403), so the model can choose any of them, not only the ones the business
+    type's words put first: its label, the features it serves and the record types it makes."""
+    recipe = load()[recipe_id]
+    makes = ", ".join(f"{e['name']} ({e.get('role', 'submission')})" for e in recipe.get("entities", []))
+    serves = ", ".join(recipe.get("features") or []) or "no fixed feature (choose it by its label)"
+    return f"{recipe_id}: {recipe['label']}; serves {serves}; makes {makes}"
+
+
 def build(design, locked: dict[str, str], status_steps: dict[str, list[str]] | None = None,
           owner_rules: list[str] | None = None) -> tuple[list[DataEntity], list[dict], list[str]]:
     """Call 2's choices -> (record types, the recipes with their final switch values, problems). `design` is a
@@ -333,6 +342,15 @@ def reshape(entities: list[DataEntity], design) -> tuple[list[DataEntity], list[
                         continue
                     e.rules.remove(r)
                     changed = True
+    for x in getattr(design, "optional_fields", []) or []:   # a standard field this business does not insist on (D-403)
+        e = next((k for k in kept if k.name == x.entity), None)
+        f = next((g for g in e.fields if g.name == x.field), None) if e else None
+        if not f:
+            problems.append(f"optional_fields names '{x.entity}.{x.field}', which the plan does not have")
+        elif f.locked:
+            problems.append(f"'{x.entity}.{x.field}' was set by the owner's answers and can't be made optional")
+        else:
+            f.required = False
     return kept, problems
 
 

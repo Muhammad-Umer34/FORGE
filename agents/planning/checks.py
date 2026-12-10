@@ -108,7 +108,8 @@ def _completeness(plan: BuildPlan, with_texts: bool, rules: texts.TextRules | No
             if kind == "copy" and (f"{c.section_id}.{n['name']}" not in slots or
                                    (with_texts and not slots[f"{c.section_id}.{n['name']}"].text.strip())):
                 out.append(f"6: {where} has no text")
-            elif kind in ("fact", "list", "image") and keys.get(n["name"]) not in fields:
+            elif kind in ("fact", "list", "image") and keys.get(n["name"]) not in fields \
+                    and keys.get(n["name"]) not in plan.left_out_details:      # a detail the business has none of
                 out.append(f"6: {where} is not in the business details form")
             elif kind == "live" and c.section_id not in served:
                 out.append(f"6: {where} needs live data, but no API route serves this section")
@@ -152,6 +153,15 @@ def _data(plan: BuildPlan, limits: Limits, cat: Catalogue | None = None) -> list
         out += [f"9: '{e.name}' links to '{link}', which is not defined" for link in e.links if link not in entities]
     if len(entities) != len(plan.data_entities):
         out.append("9: two data types share a name")
+    # 9b. a custom part reads only lists visitors may see and sends only to a table visitors send to (D-403)
+    for spec in plan.custom_specs:
+        for t in spec.reads:
+            e = entities.get(t)
+            if e and not (e.role in ("catalogue", "setting") or e.public_status):
+                out.append(f"9: custom part '{spec.spec_id}' reads '{t}', a {e.role} table visitors may not see; "
+                           f"give it a GET route only on a list (catalogue or setting)")
+        if spec.sends_to and spec.sends_to in entities and entities[spec.sends_to].role != "submission":
+            out.append(f"9: custom part '{spec.spec_id}' sends to '{spec.sends_to}', which is not a table visitors send to")
     # 10. no forms and no live data: no data model and no API
     if not forms and not live_sections(plan) and (plan.data_entities or plan.api_routes):
         out.append("10: the site sends and shows no data, so it must have no data model and no API")

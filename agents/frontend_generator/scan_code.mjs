@@ -1,6 +1,6 @@
 // The hard safety scan of model-written code (D-401, Plan A Phase 1). Read by code_scan.py, never by a model.
 // Input on stdin: {"files": {path: source}, "allowed": [module, ...], "allowedPrefixes": [module prefix, ...],
-//                  "embeds": [url prefix, ...]}
+//                  "embeds": [url prefix, ...], "data": {"list": [table], "send": [table], "call": [name]}}
 // Output on stdout: {path: [{"rule", "line", "text"}]}, empty lists for clean files.
 // It walks TypeScript's own syntax tree, so comments, strings and JSX text never cause a match, and `process["env"]`
 // is caught as well as `process.env`.
@@ -13,6 +13,11 @@ const input = JSON.parse(readFileSync(0, "utf-8"))
 const allowed = new Set(input.allowed)
 const allowedPrefixes = input.allowedPrefixes
 const embeds = input.embeds
+// The data client (D-403): each function may only be called, with a table or call name its plan gave the part.
+const DATA_MODULE = "@/lib/site-data"
+const DATA_FNS = { listRows: "list", submitRow: "send", callRecipe: "call" }
+const DATA_TYPES = new Set(["Row", "Sent"])
+const data = input.data || { list: [], send: [], call: [] }
 
 // Globals a part may never name: they reach the server, the network, or run text as code.
 const BANNED_GLOBALS = new Set(["process", "globalThis", "eval", "fetch", "XMLHttpRequest", "WebSocket", "EventSource",
@@ -77,6 +82,29 @@ function scan(path, source) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
       const spec = nameOf(node.moduleSpecifier)
       if (spec === null || !moduleAllowed(spec)) add(node, `import from '${spec}' is not allowed`)
+    }
+    if (ts.isImportDeclaration(node) && nameOf(node.moduleSpecifier) === DATA_MODULE && moduleAllowed(DATA_MODULE)) {
+      const b = node.importClause && node.importClause.namedBindings
+      if (!node.importClause || node.importClause.name || !b || !ts.isNamedImports(b)) {
+        add(node, `import only named functions from ${DATA_MODULE}`)
+      } else {
+        for (const el of b.elements) {
+          if (el.propertyName) add(el, `do not rename what ${DATA_MODULE} exports`)
+          else if (!(el.name.text in DATA_FNS) && !DATA_TYPES.has(el.name.text)) add(el, `${DATA_MODULE} has no '${el.name.text}'`)
+        }
+      }
+    }
+    if (ts.isIdentifier(node) && Object.hasOwn(DATA_FNS, node.text) && isReference(node) && !ts.isImportSpecifier(node.parent)) {
+      const call = node.parent
+      if (!(ts.isCallExpression(call) && call.expression === node)) {
+        add(node, `${node.text} may only be called directly`)
+      } else {
+        const kind = DATA_FNS[node.text]
+        const first = call.arguments[0]
+        const name = first && ts.isStringLiteral(first) ? first.text : null
+        if (name === null) add(call, `${node.text} needs the table or call name as a plain string`)
+        else if (!data[kind].includes(name)) add(call, `${node.text}("${name}") is not a ${kind === "call" ? "call" : "table"} this part may use`)
+      }
     }
     if (ts.isImportEqualsDeclaration(node)) add(node, "import = require() is not allowed")
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) add(node, "dynamic import() is not allowed")

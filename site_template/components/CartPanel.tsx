@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation"
 import { Minus, Plus, ShoppingBag } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { money, useCart } from "@/lib/cart"
+import { locale } from "@/lib/locale"
 
 export function CartPanel({ cartKey, orderHref }: { cartKey: string; orderHref: string }) {
   const { lines, count, total, setQuantity } = useCart(cartKey)
@@ -19,7 +20,7 @@ export function CartPanel({ cartKey, orderHref }: { cartKey: string; orderHref: 
         <ul className="space-y-2">
           {lines.map((l) => (
             <li key={l.id} className="flex items-center justify-between gap-2 text-sm">
-              <span className="min-w-0 flex-1 truncate text-foreground">{l.name}</span>
+              <span className="min-w-0 flex-1 truncate text-foreground">{l.name}{l.option && <span className="ml-1 text-muted-foreground">({l.option})</span>}</span>
               <span className="flex items-center gap-1">
                 <Button type="button" size="icon" variant="outline" className="h-6 w-6" aria-label={`One less ${l.name}`} onClick={() => setQuantity(l.id, l.quantity - 1)}><Minus className="h-3 w-3" /></Button>
                 <span className="w-5 text-center" aria-live="polite">{l.quantity}</span>
@@ -28,13 +29,13 @@ export function CartPanel({ cartKey, orderHref }: { cartKey: string; orderHref: 
             </li>
           ))}
         </ul>
-        {total !== undefined && <p className="flex justify-between border-t border-border pt-2 text-sm font-semibold"><span>Total</span><span>{money(total)}</span></p>}
+        {total !== undefined && <p className="flex justify-between border-t border-border pt-2 text-sm font-semibold"><span>Total</span><span>{money(total, locale)}</span></p>}
         <Button asChild><Link href={orderHref}>Review order</Link></Button>
       </aside>
       <div className="fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-3 shadow-lg xl:hidden">
         <p className="text-sm text-foreground" aria-live="polite">
           <span className="font-semibold">{count} {count === 1 ? "item" : "items"}</span>
-          {total !== undefined && <> · {money(total)}</>}
+          {total !== undefined && <> · {money(total, locale)}</>}
         </p>
         <Button asChild size="sm"><Link href={orderHref}>Review order</Link></Button>
       </div>

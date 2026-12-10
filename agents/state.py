@@ -548,6 +548,13 @@ class CustomComponentSpec(BaseModel):
     limitation: Optional[str] = None           # copied from BriefFeature.limitation
     satisfies: list[str] = Field(default_factory=list)
     sends: list[str] = Field(default_factory=list)           # fields it sends to the site's backend: it is a form (KI-07)
+    # Its data (D-403), filled by code from the API routes that serve its section: the tables it shows live, the table
+    # it sends to, and the visitor calls it runs. `own_form`: a part that sends with its own interface (a calculator,
+    # a step-by-step picker) instead of the code-built form.
+    own_form: bool = False
+    reads: list[str] = Field(default_factory=list)
+    sends_to: Optional[str] = None
+    calls: list[str] = Field(default_factory=list)
     # The contract, fixed by code before any code is written (D-228): the page imports `export_name` from `file`
     # before the file exists; the writer may add files only inside the part's own folder.
     file: str = ""                             # e.g. "components/custom/custom-loyalty-card/custom-loyalty-card.tsx"
@@ -748,6 +755,8 @@ class BuildPlan(BaseModel):
     accessibility: list[str] = Field(default_factory=list)   # rules every builder follows (D-221)
     components: list[PlannedComponent] = Field(default_factory=list)
     custom_specs: list[CustomComponentSpec] = Field(default_factory=list)
+    left_out_details: list[str] = Field(default_factory=list)   # business details it does not have (no phone, D-403)
+    locale: SiteLocale = Field(default_factory=SiteLocale)     # copied from the brief (D-403); see agents/site_locale.py
     theme: dict[str, Any] = Field(default_factory=dict)      # exact copy of brief.theme; never written by a model
     profile: list[BusinessFact] = Field(default_factory=list)  # exact copy of brief.profile; never written by a model
     content_schema: list[ContentField] = Field(default_factory=list)  # drives the business details form

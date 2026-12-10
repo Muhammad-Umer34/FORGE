@@ -73,6 +73,8 @@ class CustomSpecOut(BaseModel):
     needs: list[NeedOut] = Field(default_factory=list)
     ui_notes: str = ""
     sends: list[str] = Field(default_factory=list)   # fields it sends to the site's backend, if it is a form
+    own_form: bool = False                            # sends with its own interface, not the standard form (D-403)
+    calls: list[str] = Field(default_factory=list)    # visitor call ids it runs itself (D-403)
 
 
 class DirectionChangeOut(BaseModel):
@@ -89,7 +91,8 @@ class SiteDesign(BaseModel):
     direction: Optional[DesignDirection] = None              # the site's shape (D-224); set chosen=true
     direction_changes: list[DirectionChangeOut] = Field(default_factory=list)   # changes to the start (D-239)
     unsure: list[str] = Field(default_factory=list)         # choices made without enough information
-    no_hero_reason: str = ""                   # D-402: set only when the brief asks for no big banner on Home; Home
+    no_hero_reason: str = ""
+    left_out_details: list[str] = Field(default_factory=list)   # content keys the business has none of (D-403)                   # D-402: set only when the brief asks for no big banner on Home; Home
     # then starts with a plain page title (it keeps its one H1). Empty = the hero banner, as before.
 
 
@@ -253,6 +256,7 @@ class DataDesign(BaseModel):
     # a recipe is a first draft (data blocks): drop what this business does not use, add rules it needs
     drop_entities: list[str] = Field(default_factory=list)            # record types a recipe makes, e.g. working_hours
     remove_fields: list[FieldRef] = Field(default_factory=list)       # recipe fields; rules that use them go too
+    optional_fields: list[FieldRef] = Field(default_factory=list)     # recipe fields visitors may leave empty (D-403)
     remove_rules: list[str] = Field(default_factory=list)             # rule ids as listed, e.g. appointments.within_hours
     extra_rules: list[ExtraRule] = Field(default_factory=list)
     owner_rules: list[OwnerRuleOut] = Field(default_factory=list)     # one per owner rule in the brief

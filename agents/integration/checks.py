@@ -12,7 +12,8 @@ I5  every dropdown's list is a table visitors may read (catalogue or setting)
 I6  order items: the items table links to the order table
 I7  a form that collects personal data has the consent box; one that does not, has none
 I8  lib/schemas.ts has one zod schema per form, with exactly the form's fields
-I9  model-written parts call no API and read no environment
+I9  model-written parts call no API and read no environment; their data calls (@/lib/site-data, D-403) name only
+    the tables their spec declares, each a call lib/routes.json lists
 I10 every page of the plan has its file, and every link goes to a real page
 I11 every dashboard view's table exists
 I12 .env.example names what lib/forge.ts reads
@@ -30,6 +31,7 @@ from agents.database_generator.slots import slot_pick_contract
 from agents.state import BuildPlan
 
 FORBIDDEN_IN_MODEL_PARTS = re.compile(r"\bfetch\s*\(|['\"`]/api/|process\.env|@/lib/forge|XMLHttpRequest|axios")
+_DATA_CALL = re.compile(r"\b(listRows|submitRow|callRecipe)\s*\(\s*(?:\"([^\"]*)\"|'([^']*)'|`([^`$]*)`)?")
 _DATAFORM = "<DataForm {..."
 _RECIPE_PAGE = "<RecipePage {..."
 _HREF = re.compile(r'"href":\s*"(/[^"]*)"|\bhref="(/[^"]*)"')
@@ -94,6 +96,17 @@ def _json(files: dict[str, str], path: str) -> dict:
         return json.loads(files.get(path) or "{}")
     except ValueError:
         return {}
+
+
+def _listed_routes(files: dict[str, str]) -> set[tuple[str, str]] | None:
+    """(kind, table or call name) of every call in lib/routes.json; None when the site has no list (an older site)."""
+    try:
+        routes = json.loads(files.get("lib/routes.json", "")).get("routes")
+    except ValueError:
+        return None
+    if not isinstance(routes, list):
+        return None
+    return {(r["kind"], r["name"] if r["kind"] == "recipe" else r.get("table")) for r in routes}
 
 
 def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = frozenset()) -> list[Check]:
@@ -178,6 +191,17 @@ def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = f
     for path in sorted(model_paths):
         if hit := FORBIDDEN_IN_MODEL_PARTS.search(files.get(path, "")):
             check("I9", False, f"{path} (written by AI) uses '{hit.group(0)}'; only FORGE's own forms may reach the API")
+    owners = {s.file.rsplit("/", 1)[0] + "/": s for s in plan.custom_specs if s.file}
+    listed = _listed_routes(files)
+    for path in sorted(model_paths):
+        spec = next((sp for folder, sp in owners.items() if path.startswith(folder)), None)
+        allowed = {"listRows": set(spec.reads) if spec else set(), "submitRow": {spec.sends_to} if spec and spec.sends_to else set(),
+                   "callRecipe": set(spec.calls) if spec else set()}
+        for m in _DATA_CALL.finditer(files.get(path, "")):
+            fn, name = m.group(1), m.group(2) or m.group(3) or m.group(4)
+            kind = {"listRows": "list", "submitRow": "submit", "callRecipe": "recipe"}[fn]
+            check("I9", name in allowed[fn] and (listed is None or (kind, name) in listed),
+                  f"{path} (written by AI) calls {fn}({name!r}), which its plan does not give it or the site does not list")
     # I10
     pages = {p.route.rstrip("/") or "/" for p in plan.pages}
     for p in plan.pages:

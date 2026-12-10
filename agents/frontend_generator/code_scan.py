@@ -54,8 +54,8 @@ class ScanUnavailable(RuntimeError):
     """Node or the template's typescript package is missing: model code cannot be checked, so it is not used."""
 
 
-def scan_files(files: dict[str, str], folder: str = "", extra_imports: frozenset = frozenset()
-               ) -> dict[str, list[Violation]]:
+def scan_files(files: dict[str, str], folder: str = "", extra_imports: frozenset = frozenset(),
+               data: dict | None = None) -> dict[str, list[Violation]]:
     """Violations per file (only files that have some). `folder` is the part's own folder (components/custom/x/):
     imports from it by its `@/` path are allowed. `extra_imports`: modules a customised library file already used."""
     code = {p: c for p, c in files.items() if p.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs"))}
@@ -66,7 +66,8 @@ def scan_files(files: dict[str, str], folder: str = "", extra_imports: frozenset
     if not node or not (modules / "typescript").exists():
         raise ScanUnavailable("the code scan needs Node and site_template/node_modules (run npm install there)")
     payload = {"files": code, "allowed": sorted(ALLOWED_IMPORTS | set(extra_imports)),
-               "allowedPrefixes": ["@/" + folder] if folder else [], "embeds": list(embed_prefixes())}
+               "allowedPrefixes": ["@/" + folder] if folder else [], "embeds": list(embed_prefixes()),
+               "data": {k: list((data or {}).get(k, [])) for k in ("list", "send", "call")}}   # D-403
     done = subprocess.run([node, str(SCRIPT), str(modules)], input=json.dumps(payload), capture_output=True,
                           text=True, encoding="utf-8", timeout=60)
     if done.returncode != 0:
@@ -76,9 +77,9 @@ def scan_files(files: dict[str, str], folder: str = "", extra_imports: frozenset
 
 
 def scan_model_code(source: str, path: str = "part.tsx", folder: str = "",
-                    extra_imports: frozenset = frozenset()) -> list[Violation]:
+                    extra_imports: frozenset = frozenset(), data: dict | None = None) -> list[Violation]:
     """The violations in one file of model-written code (empty = allowed)."""
-    return scan_files({path: source}, folder, extra_imports).get(path, [])
+    return scan_files({path: source}, folder, extra_imports, data).get(path, [])
 
 
 def describe(found: dict[str, list[Violation]]) -> str:

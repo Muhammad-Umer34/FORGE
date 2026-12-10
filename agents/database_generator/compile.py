@@ -332,9 +332,15 @@ class _Rules:
                     f"      {self.raise_(r)};\n    END IF;\n") if off else ""
         body = (f"  IF NEW.{ident(p['start'])} IS NOT NULL AND EXISTS (SELECT 1 FROM {self.table(hours)}) THEN\n"
                 f"{days_off}"
-                f"    IF {end}::date <> {start}::date OR NOT EXISTS (SELECT 1 FROM {self.table(hours)} h\n"
-                f"        WHERE h.{ident('day')} = trim(to_char({start}, 'FMDay')){who_h}\n"
-                f"          AND {start}::time >= h.{ident('opens')} AND {end}::time <= h.{ident('closes')}) THEN\n"
+                # D-403 (KI-48): hours that close before they open run past midnight; a booking fits the day it
+                # starts on, or the night before's late hours when it starts after midnight
+                f"    IF NOT EXISTS (SELECT 1 FROM {self.table(hours)} h\n"
+                f"        WHERE ((h.{ident('day')} = trim(to_char({start}, 'FMDay')) AND h.{ident('closes')} > h.{ident('opens')}\n"
+                f"                AND {end}::date = {start}::date AND {start}::time >= h.{ident('opens')} AND {end}::time <= h.{ident('closes')})\n"
+                f"            OR (h.{ident('day')} = trim(to_char({start}, 'FMDay')) AND h.{ident('closes')} <= h.{ident('opens')}\n"
+                f"                AND {start}::time >= h.{ident('opens')} AND {end} <= ({start}::date + 1) + h.{ident('closes')})\n"
+                f"            OR (h.{ident('day')} = trim(to_char({start} - interval '1 day', 'FMDay')) AND h.{ident('closes')} <= h.{ident('opens')}\n"
+                f"                AND {start}::time < h.{ident('closes')} AND {end}::date = {start}::date AND {end}::time <= h.{ident('closes')})){who_h}) THEN\n"
                 f"      {self.raise_(r)};\n    END IF;\n  END IF;")
         return self.trigger(r, "c", "INSERT OR UPDATE", body)
 

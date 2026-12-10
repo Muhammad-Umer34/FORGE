@@ -48,6 +48,7 @@ class Part:
     allowed_imports: frozenset = frozenset() # a variant may keep the imports its library file already had
     base: str = ""                            # a variant: the prepared library copy that patches are measured against
     cache_key: str = ""                       # the part cache (D-402): same spec, props, direction and prompt = same part
+    data: dict = field(default_factory=dict)  # D-403: {"list": [tables], "send": [table], "call": [names]} it may use
 
     @property
     def folder(self) -> str:
@@ -108,6 +109,39 @@ def cache_key(*pieces: str) -> str:
     return hashlib.sha256("\x1f".join(pieces).encode("utf-8")).hexdigest()
 
 
+DATA_MODULE = "@/lib/site-data"
+_TYPES = {"number": "number", "money": "number", "duration": "number", "boolean": "boolean"}
+
+
+def data_brief(plan: BuildPlan, site: Site, section_id: str, spec) -> str:
+    """What the writer is told about the part's data (D-403): the exact functions and the fields of each table."""
+    entities = {e.name: e for e in plan.data_entities}
+
+    def fields(table: str, visitor_only: bool) -> str:
+        e = entities[table]
+        hidden = e.not_from_visitor() if visitor_only else set()
+        shown = [f for f in e.fields if f.name not in hidden and (visitor_only or not f.personal)]
+        return "; ".join(f"{f.name}: {_TYPES.get(f.type, 'string')}"
+                         + (" (optional)" if visitor_only and not f.required else "")
+                         + (f" one of {', '.join(f.options)}" if f.options else "") for f in shown)
+    out = [f'\nIts data: import only what it uses from "{DATA_MODULE}", and name tables with these exact strings:']
+    for t in spec.reads:
+        out.append(f'- listRows("{t}"): Promise<Row[]>, rows of {entities[t].label or t} with: id: string; {fields(t, False)}. '
+                   f"Load them in useEffect, show a loading state, and an empty state when there are none.")
+    if spec.sends_to:
+        out.append(f'- submitRow("{spec.sends_to}", values): Promise<{{ ok, message, code?, field? }}>; values has: '
+                   f"{fields(spec.sends_to, True)}"
+                   + ("; consent: true (a required checkbox the visitor ticks, labelled with how their details are used)"
+                      if site.forms.get(section_id, {}).get("consent") else "")
+                   + ". Show `message` after sending; on ok, a thank-you. Send nothing else.")
+    for name in spec.calls:
+        call = next(c for c in plan.visitor_calls if c.call_id == name)
+        args = ", ".join(i.get("name", "") for i in call.recipe.get("inputs", []))
+        out.append(f'- callRecipe("{name}", {{ {args} }}): {call.title}; returns {{ ok, ... }}.')
+    out.append("Never build a URL or call fetch yourself; these functions are the only way to the business's data.")
+    return "\n".join(out) + "\n"
+
+
 def cached(part: Part) -> dict[str, str] | None:
     """The part's files from the part cache (D-402), moved into this part's folder, or None. A cached part whose main
     file has another name, or a store that fails, is a miss."""
@@ -140,7 +174,8 @@ def parts_to_write(plan: BuildPlan, site: Site) -> list[Part]:
     for c in plan.components:
         if c.section_id in site.calls:
             continue                     # a visitor call is drawn by code from its recipe (D-326)
-        if c.custom and c.custom_spec_id in site.specs and c.section_id in site.forms:
+        if c.custom and c.custom_spec_id in site.specs and c.section_id in site.forms \
+                and not site.specs[c.custom_spec_id].own_form:
             continue                     # a form on a recipe table is drawn by code (D-248): nothing for a model to write
         if c.custom and c.custom_spec_id in site.specs:
             spec = site.specs[c.custom_spec_id]
@@ -149,7 +184,12 @@ def parts_to_write(plan: BuildPlan, site: Site) -> list[Part]:
             task = (f"Part: {spec.name}\nWhat it is for: {spec.purpose}\nWhat it must do:\n"
                     + "".join(f"- {b}\n" for b in spec.behaviour)
                     + (f"Layout notes: {spec.ui_notes}\n" if spec.ui_notes else "")
-                    + (f"It is a form that sends: {', '.join(spec.sends)}\n" if spec.sends else ""))
+                    + (f"It is a form that sends: {', '.join(spec.sends)}\n" if spec.sends and not spec.sends_to else ""))
+            if spec.reads or spec.sends_to or spec.calls:              # its data (D-403)
+                part.data = {"list": list(spec.reads), "send": [spec.sends_to] if spec.sends_to else [],
+                             "call": list(spec.calls)}
+                part.allowed_imports = frozenset({DATA_MODULE})
+                task += data_brief(plan, site, c.section_id, spec)
         elif c.showcase and c.component_id in load_needs():
             entry = load_needs()[c.component_id]
             file, export = custom_file(f"showcase-{c.section_id.replace('.', '-')}")
@@ -190,7 +230,8 @@ Tailwind CSS 4. Rules:
   no process.env), no external URLs. Never use eval, document.cookie, dangerouslySetInnerHTML, <script>, or
   code that changes window.location (use a link); use window and document only as window.x or document.x.
   Code that breaks these rules is removed from the site.
-- A part that sends something is a form: labelled fields and, on submit, a thank-you message. It sends nothing yet.
+- A part with no data section below sends and loads nothing. A part that has one uses only the functions it lists,
+  from "@/lib/site-data", with the table names written exactly as given.
 - Accessible: semantic HTML, a label for every input, alt text on images, buttons with visible text. Anything
   clickable is a <button type="button"> or a checkbox <input> with a <label>, never a <div onClick>: a keyboard
   cannot reach a div.

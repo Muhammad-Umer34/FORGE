@@ -154,7 +154,25 @@ def _spec(spec, page_ids: set[str]) -> CustomComponentSpec:
     return CustomComponentSpec(spec_id=spec.spec_id, feature_id=spec.feature_id, name=spec.name,
                                page=spec.page_id if spec.page_id in page_ids else "home", purpose=spec.purpose,
                                behaviour=spec.behaviour, needs=needs, ui_notes=spec.ui_notes,
-                               sends=[f.strip() for f in spec.sends if f.strip()], file=file, export_name=export_name)
+                               sends=[f.strip() for f in spec.sends if f.strip()], file=file, export_name=export_name,
+                               own_form=spec.own_form and bool(spec.sends), calls=list(dict.fromkeys(spec.calls)))
+
+
+def custom_data(plan: BuildPlan) -> None:
+    """Each custom part's data, from the API routes that serve its section (D-403): the tables it shows (GET), the
+    table it sends to (POST) and the visitor calls it may run (only calls the plan has). The writer, the safety scan
+    and integration check I9 read these; a part may touch nothing else."""
+    specs = {s.spec_id: s for s in plan.custom_specs}
+    calls = {c.call_id for c in plan.visitor_calls}
+    tables = {e.name for e in plan.data_entities}
+    for c in plan.components:
+        spec = specs.get(c.custom_spec_id or "") if c.custom else None
+        if not spec or spec.spec_id.startswith("custom-call-"):
+            continue
+        mine = [r for r in plan.api_routes if c.section_id in r.used_by and r.entity in tables]
+        spec.reads = sorted({r.entity for r in mine if r.method == "GET"})
+        spec.sends_to = next((r.entity for r in mine if r.method == "POST"), None)
+        spec.calls = [x for x in spec.calls if x in calls]
 
 
 def _sample(p) -> object:
@@ -571,6 +589,15 @@ def _vary_neighbours(plan: BuildPlan) -> None:
                 c.settings["variant"] = other
 
 
+LEFT_OUT_OK = {"phone", "whatsapp", "email", "address", "opening_hours", "map_url", "social_handles"}
+
+
+def _left_out(site: SiteDesign) -> set[str]:
+    """Contact details the business does not have (D-403): not asked on the details form and never filled with a
+    sample; the sections that show them leave them out. Only plain contact details may be left out."""
+    return {k.strip() for k in site.left_out_details if k.strip() in LEFT_OUT_OK}
+
+
 def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesign, data: DataDesign | None,
                cat: Catalogue, old_texts: list[TextSlot] | None = None, start: dict | None = None) -> BuildPlan:
     pages = [p.model_copy(deep=True) for p in site.pages]
@@ -585,7 +612,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
     plan = BuildPlan(
         brief_version=brief.version, pages=pages, footer_links=site.footer_links, components=comps,
         custom_specs=list(specs.values()), theme=dict(brief.theme or {}), profile=[f.model_copy() for f in brief.profile],
-        content_schema=derive_content_schema(comps, specs), texts=_text_slots(comps, specs, old_texts or []),
+        content_schema=[f for f in derive_content_schema(comps, specs) if f.key not in _left_out(site)], texts=_text_slots(comps, specs, old_texts or []),
         api_routes=data.routes, dashboard_views=data.dashboard_views,
         form_rules=[r.model_copy(deep=True) for r in data.form_rules],
         not_built=[NotBuilt(asked=u.asked, reason=u.reason, alternative=u.alternative_text) for u in brief.unsupported],
@@ -596,6 +623,8 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
            if site.no_hero_reason.strip() else [])
         + unplanned_changes(brief, comps),
         accessibility=list(fixed.ACCESSIBILITY_RULES),
+        left_out_details=sorted(_left_out(site)),
+        locale=brief.locale.model_copy(),
     )
     plan.data_entities, plan.data_recipes, plan.data_problems = data_patterns.build(data, brief.data_choices, brief.status_steps, brief.owner_rules)
     if start:                                            # code dealt the direction; the model only repaired fit (D-239)
@@ -633,6 +662,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
         rule.consent_required = bool(entity and any(f.personal for f in entity.fields))
         success = f"{rule.section_id}.successMessage"
         rule.success_slot = success if success in slot_ids else None
+    custom_data(plan)
     plan.execution_order = _work_plan(plan)
     plan.test_map = _test_map(brief, plan)
     return plan
