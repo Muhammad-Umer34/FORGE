@@ -18,6 +18,8 @@ RequestStatus = Literal[
     "paused",       # stopped mid-way (crash, model outage); POST .../resume continues it: data = {message}
     "awaiting_plan_approval",   # the plan summary; POST .../plan approves, changes or cancels it (D-204)
     "planned",      # the plan is approved and frozen; the builder agents come next: data = the plan summary
+    "planning",     # the plan is being made in the background; progress comes through .../events (D-400)
+    "built",        # the site is finished (built, or the build failed): data = the plan summary with `build` (D-400)
 ]
 
 

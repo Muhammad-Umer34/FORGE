@@ -39,7 +39,7 @@ class WebsiteInProgress(Exception):
 # One project = one website: a new request may start only when the latest one ended without a website
 # (failed, out of scope or cancelled). "Start over" cancels the current one first.
 ACTIVE_STATUSES = ("processing", "needs_clarification", "awaiting_confirmation", "complete", "paused",
-                   "awaiting_plan_approval", "planned")
+                   "awaiting_plan_approval", "planned", "planning", "built")
 
 
 async def start_request(session: AsyncSession, owner_id: uuid.UUID, project_id: uuid.UUID,

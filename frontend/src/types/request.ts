@@ -13,7 +13,19 @@ export type RequestStatus =
   | "processing" // a step is running right now
   | "paused" // stopped mid-way (crash or model outage); can be continued
   | "awaiting_plan_approval" // the plan summary is waiting for the user (agents/planning)
-  | "planned"; // the plan is approved and frozen; building comes next
+  | "planned" // the plan is approved and frozen; building comes next
+  | "planning" // the plan is being made in the background; progress comes through .../events (D-400)
+  | "built"; // the site is finished (or its build failed): data.build says which (D-400)
+
+// One progress shape for every stage (D-400, shared contract 6.3), sent through GET .../events.
+export interface ProgressEvent {
+  type: "progress";
+  stage: "clarify" | "plan" | "build" | "update";
+  step: string; // machine id, e.g. "design_site"
+  label: string; // plain words for the owner
+  done: number;
+  total: number;
+}
 
 export interface QuestionOption {
   option_id: string;
@@ -265,8 +277,8 @@ export type RequestEnvelope =
   | { request_id: string; status: "failed"; data: FailedData }
   | { request_id: string; status: "cancelled"; data: Record<string, never> }
   | { request_id: string; status: "reply"; data: ReplyData }
-  | { request_id: string; status: "awaiting_plan_approval" | "planned"; data: PlanData }
-  | { request_id: string; status: "paused" | "processing"; data: { message: string } };
+  | { request_id: string; status: "awaiting_plan_approval" | "planned" | "built"; data: PlanData }
+  | { request_id: string; status: "paused" | "processing" | "planning"; data: { message: string } };
 
 export interface UserAnswer {
   question_id: string;

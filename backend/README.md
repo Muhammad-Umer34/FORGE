@@ -120,7 +120,7 @@ of the same user, answers 404 before the agent is touched.
 
 Every response has the same envelope: `{ "request_id", "status", "data" }`.
 `status` is one of `needs_clarification`, `awaiting_confirmation`, `awaiting_plan_approval` (the plan summary),
-`planned` (plan approved and frozen), `out_of_scope`, `failed`, `cancelled`, `reply`, `processing` or `paused`.
+`planned` (plan approved and frozen, site not finished yet), `planning` (plan being made in the background), `built` (site finished; `data.build` says done or failed, D-400), `out_of_scope`, `failed`, `cancelled`, `reply`, `processing` or `paused`.
 `complete` (a finished brief) is only seen on requests that finished before planning was added.
 
 | Method and path (prefix `/api/projects/{pid}/requests`) | Body | Notes |

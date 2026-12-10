@@ -198,7 +198,7 @@ class ConfirmationState(BaseModel):
     shown: bool = False
     limits_notice_shown: bool = False
     ticked_feature_ids: list[str] = Field(default_factory=list)
-    decision: Optional[Literal["confirm", "edit", "cancel"]] = None
+    decision: Optional[Literal["confirm", "edit", "cancel", "theme_source"]] = None   # theme_source: D-400
     edits_used: int = 0
 
 
@@ -210,8 +210,11 @@ class Assumption(BaseModel):
 
 class BusinessFact(BaseModel):
     """One thing the owner said about the business, with their own words as the proof (clarification quality, Day 1).
-    Record only: nothing reads it yet. Never written or read by a model after intake; code copies it to the brief and plan."""
+    Record only: nothing reads it yet. Never written or read by a model after intake; code copies it to the brief and plan.
+    D-400: `key` may be ANY snake_case string. The keys in clarification/profile.py FACT_KEYS are "known keys" with
+    special handling, not the only keys allowed; `label` says what an unknown key means, in plain words."""
     key: str                                   # e.g. "fulfilment", "delivery_radius_km", "branches", "menu_categories"
+    label: str = ""                            # plain words for the key ("Opening time on Fridays"); D-400
     value: str                                 # a recipe option value, a plain number as text, or short text
     owner_words: str                           # the exact words from the request (or the answer) that show it
     source: Literal["said", "answered", "chosen_for_you"] = "said"
@@ -365,6 +368,9 @@ class BriefFeature(BaseModel):
     requested_item_id: Optional[str] = None
     limitation: Optional[str] = None
     adapt_note: Optional[str] = None           # the one change to the library part, agreed with the owner (D-307)
+    page: Optional[str] = None                 # the page the owner wants it on; None = the planner decides (D-400)
+    needs_data: bool = False                   # the part stores or reads rows (D-400)
+    visitor_action: str = ""                   # what a visitor does with it, in the owner's words (D-400)
 
 
 class UnsupportedItem(BaseModel):
@@ -411,6 +417,15 @@ class HeardLine(BaseModel):
     fixed_by_change: bool = False     # the owner can fix it with "Change something"; the screen says so (D-304)
 
 
+class SiteLocale(BaseModel):
+    """Where the business is, for numbers, prices, times and the page language (D-400). Replaces the hard-coded
+    +92, Rs., Asia/Karachi and lang="en" (Plan A Phase 3 reads it)."""
+    country_code: str = ""                     # dialling code digits ("92", "44"); "" = unknown, show numbers as typed
+    currency: str = ""                         # symbol or code shown before prices ("Rs.", "£"); "" = no symbol
+    time_zone: str = "UTC"                     # IANA name ("Asia/Karachi", "Europe/London")
+    language: str = "en"                       # the html lang attribute
+
+
 class ClarifiedBrief(BaseModel):
     """The single output of the Clarification Agent. Versioned and frozen."""
     version: int = 1
@@ -423,7 +438,9 @@ class ClarifiedBrief(BaseModel):
     style_notes: list[str] = Field(default_factory=list)     # look-and-feel words the user used (D-222)
     style_reference: Optional[dict[str, Any]] = None         # what the user's reference site or screenshot looks like (D-237)
     features: list[BriefFeature] = Field(default_factory=list)
-    pages: list[dict[str, Any]] = Field(default_factory=list)   # {name, sections: [feature ids]}
+    pages: list[dict[str, Any]] = Field(default_factory=list)   # {name, sections: [feature ids]}; name may be any
+    # page name, not only a catalogue page kind (D-400)
+    locale: SiteLocale = Field(default_factory=SiteLocale)     # D-400
     content_needs: list[str] = Field(default_factory=list)      # keys only; advisory, the plan's content_schema is final
     theme: Optional[dict[str, Any]] = None     # chosen theme: parameters, fonts, radius, tokens (light/dark) (D-159)
     integrations: list[dict[str, str]] = Field(default_factory=list)   # SUPPORTED links and embeds only (map, video, WhatsApp)
@@ -857,27 +874,29 @@ class Limits(BaseModel):
     max_repairs: int = 1                       # design choice
     call_hard_cap: int = 10                    # PLACEHOLDER; one call is always reserved for test generation
     max_confirmation_edits: int = 2            # PLACEHOLDER, set from config
-    max_custom_features: int = 5               # PLACEHOLDER, "medium" size limit (D-135); no page or test cap (D-212)
+    max_custom_features: int = 8               # custom parts per site (D-135, raised by D-400); no page or test cap (D-212)
     max_variant_sections: int = 3              # library components the model may patch for this site (D-284)
     max_showcase_sections: int = 2             # sections the model may write fresh for creative reasons (D-224)
     max_extras_shown: int = 3                  # PLACEHOLDER (D-131)
     max_agent_retries: int = 2                 # PLACEHOLDER, set from config
     max_correction_attempts: int = 3           # PLACEHOLDER, set from config
     max_plan_fix_rounds: int = 2               # plan v2: model fix rounds after the code checks
-    max_plan_edits: int = 1                    # changes the user may make on the plan summary
+    max_plan_edits: int = 5                    # changes the user may make on the plan summary (raised by D-400)
     max_text_rewrites: int = 1                 # rewrite round for website text that fails the pitch rules
     max_data_entities: int = 12                # size caps on the generated backend (plan v2 §4; raised by D-242)
     max_api_routes: int = 16
     max_fields_per_entity: int = 25            # D-242: keeps forms usable
     max_rules_per_entity: int = 10
-    max_custom_entities: int = 3               # record types the model adds outside the recipes
+    max_custom_entities: int = 6               # record types the model adds outside the recipes (raised by D-400)
     max_data_questions: int = 3                # kind-F questions, inside max_questions (D-244)
     max_data_edits: int = 15                   # structured edits on the review screen, no model call (D-244)
     max_wish_followups: int = 2                # follow-up questions per wish talk, inside max_questions (D-306)
     wish_talk: bool = True                     # False: wishes take the old path exactly (D-306; nothing reads it on Day 1)
-    chat_agent: bool = False                   # True: the clarification is a chat with tools (forge-chatbot, D-315); False: the old graph
+    chat_agent: bool = False                   # True: the clarification is a chat with tools (forge-chatbot, D-315); False: the old graph.
+    # The app sets it from FORGE_CHAT_AGENT, which is on by default since D-400; runs built without a config keep the old graph
     max_chat_steps: int = 8                    # tool steps per owner message
-    max_chat_messages: int = 20                # owner messages per chat, the first request included
+    max_chat_messages: int = 40                # owner messages per chat, the first request included (the contract's
+    # "max_owner_messages"; raised by D-400)
     max_promise_checks: int = 2                # promise checks before the summary; later findings are shown as "please check"
     max_run_cost_usd: float = 1.00             # PLACEHOLDER: spending cap per run, checked before each call (D-216)
 
@@ -892,7 +911,8 @@ class ErrorRecord(BaseModel):
 
 # Raise when a change to the state or the graph means runs saved by older code can no longer be continued.
 # 2: typed BuildPlan and the planning slice (D-202).
-STATE_VERSION = 2
+# 3: brief locale, feature page/data fields, fact labels, larger limits (D-400).
+STATE_VERSION = 3
 
 
 class RunConfig(BaseModel):
@@ -1200,3 +1220,12 @@ def msgpack_allowlist() -> list[tuple[str, str]]:
 #    PlanningState.spent_before_usd, set by the retrieval step. New fields with defaults: saved runs still load.
 # 3. Phase 2: ClarificationState.audience; ClarifiedBrief.content_notes and style_notes, audience now filled (D-222);
 #    BuildPlan.accessibility (D-221). New fields with defaults: saved runs still load.
+
+
+# ---------------------------------------------------------------- forge-next Phase 0, the shared contract (2026-12-10, D-400)
+# 1. ClarifiedBrief.locale (SiteLocale: country_code, currency, time_zone, language) replaces the hard-coded locale.
+# 2. BriefFeature: page, needs_data, visitor_action. BusinessFact: label; its key may be any snake_case string.
+# 3. ClarifiedBrief.pages[].name may be any page name, not only a catalogue page kind.
+# 4. ConfirmationState.decision accepts "theme_source" (the confirmation already sent it).
+# 5. Limits: max_custom_features 8, max_custom_entities 6, max_plan_edits 5, max_chat_messages 40.
+# 6. STATE_VERSION 3: runs saved before this change are not resumed.

@@ -5,7 +5,7 @@ import { RequestEnvelope } from "@/types/request";
 
 type Outcome = Extract<RequestEnvelope, { status: "complete" | "out_of_scope" | "failed" | "cancelled" }>;
 
-type Stopped = Extract<RequestEnvelope, { status: "paused" | "processing" }>;
+type Stopped = Extract<RequestEnvelope, { status: "paused" | "processing" | "planning" }>;   // planning: D-400
 
 /** A run that stopped mid-way (paused) or is still running in another tab or request (processing). */
 export function StoppedView({ run, onContinue, onCancel, onCheckAgain }: {

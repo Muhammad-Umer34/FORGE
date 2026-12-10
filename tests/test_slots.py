@@ -157,7 +157,7 @@ def test_core_unsupported_item_yes_adds_the_alternative():
 
 
 def test_too_many_custom_features_lets_the_user_choose():
-    c = state(requested_items=[RequestedItem(item_id=f"i{n}", text=f"special tool {n}") for n in range(7)])
+    c = state(requested_items=[RequestedItem(item_id=f"i{n}", text=f"special tool {n}") for n in range(10)])   # limit 8 (D-400)
     grounding.ground_items(c, CAT)
     answered(c, "purpose", ["studio"])
     answered(c, "visitor_actions", ["contact-form"])
@@ -166,4 +166,4 @@ def test_too_many_custom_features_lets_the_user_choose():
     keep = [o.option_id for o in q.options][:5]
     slots.apply_option_answer(c, q, keep, CAT)
     assert len(grounding.custom_items(c)) == 5
-    assert sum(1 for i in c.requested_items if i.resolved_to == "limit") == 2
+    assert sum(1 for i in c.requested_items if i.resolved_to == "limit") == 5

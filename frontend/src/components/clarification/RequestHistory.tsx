@@ -14,6 +14,8 @@ const STATUS_LABEL: Record<RequestSummary["status"], { text: string; tone: strin
   complete: { text: "Brief ready", tone: "bg-positive-soft text-positive" },
   awaiting_plan_approval: { text: "Plan ready to review", tone: "bg-ember-soft text-ember-strong" },
   planned: { text: "Plan approved", tone: "bg-positive-soft text-positive" },
+  planning: { text: "Making the plan", tone: "bg-surface-sunk text-ink-muted" },
+  built: { text: "Site built", tone: "bg-positive-soft text-positive" },
   out_of_scope: { text: "Not supported", tone: "bg-surface-sunk text-ink-muted" },
   failed: { text: "Needs more detail", tone: "bg-alert-soft text-alert" },
   cancelled: { text: "Cancelled", tone: "bg-surface-sunk text-ink-muted" },

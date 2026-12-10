@@ -54,7 +54,7 @@ _UPDATED = "FORGE was updated since this request stopped. Please start it again.
 _SCREENS = {"question": "needs_clarification", "chat": "needs_clarification", "confirmation": "awaiting_confirmation",
             "plan_approval": "awaiting_plan_approval"}
 # Statuses whose run has ended but still holds the project's website, so Start over may cancel them.
-_FINISHED_WEBSITE = ("complete", "planned")
+_FINISHED_WEBSITE = ("complete", "planned", "built")
 _WORKING = "FORGE is still working on this request."
 
 
@@ -113,7 +113,8 @@ def _envelope(request_id: str, values: dict, interrupts) -> RequestEnvelope:
         view = plan_view(values["plan"], p, values["run_config"].limits)
         outcome = build_outcome(values)
         if outcome:
-            view["build"] = outcome
+            view["build"] = outcome     # D-400: a finished site (done or failed) is "built", no longer "planned"
+            return RequestEnvelope(request_id=request_id, status="built", data=view)
         return RequestEnvelope(request_id=request_id, status="planned", data=view)
     if c.status == "done" and p and p.status == "cancelled":
         return RequestEnvelope(request_id=request_id, status="cancelled")

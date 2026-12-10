@@ -126,13 +126,3 @@ keys with no input of their own are explained in `content_used_elsewhere`.
 Most kinds come from name rules; hand-checked decisions live in `OVERRIDES` in the script, so rebuilding keeps
 them. `tests/test_component_needs.py` fails when the file no longer matches the components' code.
 
-## Vector Embeddings Regeneration
-
-To synchronize semantic vector retrieval when catalog entries or descriptions are updated:
-
-```bash
-pip install sentence-transformers==6.0.1
-python components/recalculate_embeddings.py
-```
-
-This reads [`components/components_catalog.json`](./components_catalog.json) and outputs 384-dimensional normalized vectors to [`components/component_embeddings.json`](./component_embeddings.json) using `sentence-transformers` (`all-MiniLM-L6-v2`).

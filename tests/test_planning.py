@@ -205,7 +205,7 @@ def any_brief_planner(heroes: tuple[str, ...]) -> FakeModel:
     return call
 
 
-def run_graph(brief, fake, monkeypatch):
+def run_graph(brief, fake, monkeypatch, limits=None):
     monkeypatch.setattr(nodes, "call_structured", fake)
     builder = StateGraph(GraphState)
     builder.add_node("planning", build_planning_graph())
@@ -214,6 +214,8 @@ def run_graph(brief, fake, monkeypatch):
     state = initial_state(RequestInfo(request_id="r", user_id="u", project_id="p", prompt="x",
                                       created_at=datetime.now(timezone.utc)))
     state.update(brief=brief, retrieval=rank_and_retrieve_components(brief))
+    if limits is not None:
+        state["run_config"] = state["run_config"].model_copy(update={"limits": limits})
     config = {"configurable": {"thread_id": "t"}}
     result = graph.invoke(state, config)
     return graph, config, result
@@ -510,7 +512,7 @@ def test_text_that_still_fails_after_the_rewrite_is_left_out_when_optional(monke
 def test_one_change_is_applied_and_then_no_more_are_allowed(monkeypatch):
     changed = salon_site().sections[3].model_copy(update={"component_id": "image-gallery"})
     fake = FakeModel(fixes=[PlanPatch(sections=[changed])])
-    graph, config, _ = run_graph(salon_brief(), fake, monkeypatch)
+    graph, config, _ = run_graph(salon_brief(), fake, monkeypatch, limits=Limits(max_plan_edits=1))   # default 5 (D-400)
     after = graph.invoke(Command(resume={"decision": "change", "change_text": "Use a grid gallery"}), config)
     view = after["__interrupt__"][0].value
     assert next(pg for pg in view["pages"] if pg["route"] == "/gallery")["sections"][1] == "Image Gallery"
@@ -526,7 +528,7 @@ def test_a_change_that_breaks_the_plan_is_undone(monkeypatch):
     after = graph.invoke(Command(resume={"decision": "change", "change_text": "Remove booking"}), config)
     view = after["__interrupt__"][0].value
     assert view["notice"].startswith("That change was not made: a feature you asked for earlier")   # D-263: why
-    assert view["refused_change"] == "Remove booking" and view["changes_left"] == 1     # text kept, change not spent
+    assert view["refused_change"] == "Remove booking" and view["changes_left"] == Limits().max_plan_edits   # not spent
     assert inner(graph, config)["plan"] == before
 
 

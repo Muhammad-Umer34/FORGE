@@ -6,6 +6,15 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-10 · forge-next, Plan A Phase 0: the contract commit (D-400)
+- Branch `forge-next` from main 8c207a5. Exactly section 6 of `FORGE-SHARED-CONTRACT.md` plus the 12-request set (`scripts/unusual_requests.json`).
+- `agents/state.py` (locale, feature page/data/visitor action, fact label, any page name, `theme_source`, larger limits, `STATE_VERSION` 3), `backend/core/config.py` (four flags on by default), `tests/conftest.py` (preview, build gate, database off in tests), `components/unsupported_capabilities.json` (`kind` on all 30), `agents/catalogue.py` (`impossible_capabilities`, `custom_ok_capabilities`, kind checked on load), new `agents/orchestrator/progress.py`, `backend/models/requests.py` + `backend/services/requests.py` + `backend/routes/requests.py` (`planning`, `built`), new migration `0013_planning_built_statuses.py`, `frontend/src/types/request.ts` (`ProgressEvent`, statuses), small studio changes so `built`/`planning` show like `planned`/`processing` (`ForgeStudio.tsx`, `OutcomeView.tsx`, `RequestHistory.tsx`), `.gitattributes`, deleted vector search files.
+- Tests fixed for the new defaults: `test_chat_agent_graph.py` (40 messages), `test_plan_models.py` (version 3), `test_slots.py` (limit 8), `test_planning.py` (one-change test sets its own limit of 1). New `tests/test_forge_next_contract.py` (12 tests).
+- Checked: offline suite (see the commit); `tsc` in `frontend/` shows only the two older Next-generated type errors.
+- Left: migration 0013 must be applied (`alembic upgrade head`) before a build finishes on a real database, or saving status `built` breaks the check constraint (needs Muhammad's OK for the real Supabase). The async endpoints (contract 6.5) come in Plan A Phase 4.
+
+---
+
 ## 2026-12-09 · Visitor pages owned by the planner, phases 0 and 1 (D-334)
 - Branch `planner-owns-visitor-pages` (from `recipe-page-types`), uncommitted. `agents/frontend_generator/compiler.py` (writes `lib/routes.json`), `agents/integration/checks.py` (I13), `agents/backend_generator/gate.py` (two-visitor probe), `agents/planning/schemas.py` (`SectionOut.visitor_call`), `assemble.py` (planner-placed call sections, fallback page, `_take_off`), `checks.py` (one section per call), `prompts.py` (rule), `nodes.py` (calls shown to the planner).
 - Checked: `tests/test_visitor_calls.py` 23 passed with a local PostgreSQL; full suite 1427 passed, the same 29 container failures as the base commit.

@@ -1,6 +1,7 @@
 [
   {
     "capability_id": "online-payments",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "nameParts": ["payment", "checkout", "card_number"],
@@ -37,6 +38,7 @@
   },
   {
     "capability_id": "shopping-cart-store",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -60,6 +62,7 @@
   },
   {
     "capability_id": "user-accounts-login",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "nameParts": ["login", "password", "auth", "account"],
@@ -92,6 +95,7 @@
   },
   {
     "capability_id": "admin-dashboard-cms",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -110,6 +114,7 @@
   },
   {
     "capability_id": "ai-chatbot-live-chat",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -138,6 +143,7 @@
   },
   {
     "capability_id": "countdown-timer",
+    "kind": "custom_ok",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -156,6 +162,7 @@
   },
   {
     "capability_id": "virtual-tour-360",
+    "kind": "custom_ok",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -176,6 +183,7 @@
   },
   {
     "capability_id": "live-streaming-webinars",
+    "kind": "custom_ok",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -199,6 +207,7 @@
   },
   {
     "capability_id": "booking-with-payment-or-calendar-sync",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -224,6 +233,7 @@
   },
   {
     "capability_id": "user-generated-content",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -238,6 +248,7 @@
   },
   {
     "capability_id": "visitor-reviews",
+    "kind": "custom_ok",
     "group": "feature",
     "tier": "unsupported",
     "available": true,
@@ -261,6 +272,7 @@
   },
   {
     "capability_id": "social-network",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -288,6 +300,7 @@
   },
   {
     "capability_id": "inventory-delivery-tracking",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -307,6 +320,7 @@
   },
   {
     "capability_id": "multi-language-switch",
+    "kind": "custom_ok",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -322,6 +336,7 @@
   },
   {
     "capability_id": "nearest-branch-finder",
+    "kind": "custom_ok",
     "group": "feature",
     "tier": "partial",
     "phrases": [
@@ -337,6 +352,7 @@
   },
   {
     "capability_id": "email-marketing-automation",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -357,6 +373,7 @@
   },
   {
     "capability_id": "mobile-app",
+    "kind": "impossible",
     "group": "feature",
     "tier": "unsupported",
     "phrases": [
@@ -372,6 +389,7 @@
   },
   {
     "capability_id": "food-delivery-platforms",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -401,6 +419,7 @@
   },
   {
     "capability_id": "courier-shipping-integration",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -428,6 +447,7 @@
   },
   {
     "capability_id": "ecommerce-platform-sync",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -452,6 +472,7 @@
   },
   {
     "capability_id": "pos-crm-erp-accounting",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -480,6 +501,7 @@
   },
   {
     "capability_id": "third-party-booking-platforms",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -504,6 +526,7 @@
   },
   {
     "capability_id": "ticketing-platforms",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -524,6 +547,7 @@
   },
   {
     "capability_id": "messaging-sms-whatsapp-api",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -546,6 +570,7 @@
   },
   {
     "capability_id": "social-feed-embeds",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -569,6 +594,7 @@
   },
   {
     "capability_id": "review-platform-sync",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -590,6 +616,7 @@
   },
   {
     "capability_id": "analytics-ads-tracking",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -609,6 +636,7 @@
   },
   {
     "capability_id": "automation-webhooks-spreadsheet-sync",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -633,6 +661,7 @@
   },
   {
     "capability_id": "maps-advanced-services",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [
@@ -655,6 +684,7 @@
   },
   {
     "capability_id": "third-party-identity-verification-kyc",
+    "kind": "impossible",
     "group": "integration",
     "tier": "unsupported",
     "phrases": [

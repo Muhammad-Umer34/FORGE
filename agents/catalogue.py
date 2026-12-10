@@ -19,7 +19,6 @@ CATALOG_FILE = COMPONENTS_DIR / "components_catalog.json"
 UNSUPPORTED_FILE = COMPONENTS_DIR / "unsupported_capabilities.json"
 BASELINES_FILE = COMPONENTS_DIR / "site_baselines.json"
 SHEET_FILE = COMPONENTS_DIR / "forge_capabilities.json"
-EMBEDDINGS_FILE = COMPONENTS_DIR / "component_embeddings.json"
 
 # Stronger inclusion wins when components of one feature disagree.
 _INCLUSION_ORDER = ["always", "requested", "suggest", "only-if-asked"]
@@ -74,6 +73,11 @@ class Capability:
     ask: dict | None = None              # a question with choices that replaces "not included" (Day 3)
     held_ask: dict | None = None         # an ask kept back while the catalogue says "available": false (the feature is not built yet)
     name_parts: tuple[str, ...] = ()      # words that, as a whole part of a planned record type or route name, mean this capability (D-305)
+    kind: str = "impossible"             # D-400: "impossible" (always refused) or "custom_ok" (not in the library, but a
+    # custom part can build it). Only "impossible" capabilities may cause a refusal anywhere in the code.
+
+
+CAPABILITY_KINDS = ("impossible", "custom_ok")
 
 
 @dataclass(frozen=True)
@@ -150,6 +154,14 @@ class Catalogue:
         return "\n".join(
             f"- {c.capability_id}: {', '.join(c.phrases[:8])}. Why not: {c.reason}" for c in self.capabilities.values()
         )
+
+    def impossible_capabilities(self) -> dict[str, Capability]:
+        """The capabilities FORGE always refuses (D-400). The only ones that may cause a refusal."""
+        return {k: c for k, c in self.capabilities.items() if c.kind == "impossible"}
+
+    def custom_ok_capabilities(self) -> dict[str, Capability]:
+        """Not a library part, but a custom part can build it (D-400): never refused."""
+        return {k: c for k, c in self.capabilities.items() if c.kind == "custom_ok"}
 
     def provided_summary(self) -> str:
         return "\n".join(f"- {p.provided_id}: {p.name}. {p.what}" + ("" if p.covers else " (information only)")
@@ -235,9 +247,13 @@ def load_catalogue() -> Catalogue:
     features = _build_features(components)
     component_to_feature = {c["component_id"]: c["featureId"] for c in components}
 
+    bad_kind = [u.get("capability_id") for u in unsupported if u.get("kind") not in CAPABILITY_KINDS]
+    if bad_kind:
+        raise ValueError(f"unsupported_capabilities.json: 'kind' must be one of {CAPABILITY_KINDS}: {bad_kind}")
     capabilities = {
         u["capability_id"]: Capability(
             capability_id=u["capability_id"],
+            kind=u["kind"],
             group=u["group"],
             phrases=tuple(u["phrases"]),
             reason=u["reason"],
@@ -314,3 +330,15 @@ def load_catalogue() -> Catalogue:
         baselines_hash=baselines_hash,
         sheet_hash=sheet_hash,
     )
+
+
+def impossible_capabilities() -> dict[str, Capability]:
+    """The capabilities FORGE always refuses: payments, logins, real-time chat, outside accounts (D-400).
+    Only these may cause a refusal anywhere in the code."""
+    return load_catalogue().impossible_capabilities()
+
+
+def custom_ok_capabilities() -> dict[str, Capability]:
+    """Things outside the component library that a custom part can build: countdown, 360 tour, branch finder,
+    live-stream embed, language toggle of written text, visitor reviews (D-400). Never refused."""
+    return load_catalogue().custom_ok_capabilities()

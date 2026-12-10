@@ -1,1 +1,3 @@
 *.pdf binary
+# Both halves of the forge-next work append to the logs; keep both sides on a merge (D-400)
+docs/*.md merge=union

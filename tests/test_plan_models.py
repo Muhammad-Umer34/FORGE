@@ -99,7 +99,7 @@ def test_a_new_run_has_the_planning_slice_and_version_two():
                                       created_at=datetime.now(timezone.utc)))
     assert isinstance(state["planning"], PlanningState) and state["planning"].status == "idle"
     assert "planning" in AGENT_READS["planning"] and "brief" in AGENT_READS["planning"]
-    assert STATE_VERSION == 2 and RunConfig().state_version == 2
+    assert STATE_VERSION == 3 and RunConfig().state_version == 3                      # 3 since D-400
 
 
 def test_plans_survive_a_checkpoint_round_trip():

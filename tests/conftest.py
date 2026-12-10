@@ -6,6 +6,10 @@ import os
 import pytest
 
 os.environ.setdefault("WARM_UP", "off")      # the backend's start-up warm-up must not call a model in tests
+# D-400 turned these on by default for real use; tests never start dev servers, real builds or site schemas
+# unless a test switches one on itself. The chat agent stays at its default (on).
+for _flag in ("FORGE_PREVIEW", "FORGE_BUILD_GATE", "FORGE_DATABASE"):
+    os.environ[_flag] = "off"
 
 from backend.core.config import settings
 

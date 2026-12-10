@@ -43,7 +43,13 @@ const PROGRESS: Record<Busy, string[]> = {
 // without a website. The server's list decides, so any browser or device opens the same screen.
 const ACTIVE: ReadonlyArray<RequestSummary["status"]> = [
   "processing", "needs_clarification", "awaiting_confirmation", "complete", "paused", "awaiting_plan_approval", "planned",
+  "planning", "built",
 ];
+
+// D-400: a finished site reports "built"; "planned" means approved and not finished yet. Both show the build step.
+type ApprovedPlan = Extract<RequestEnvelope, { status: "awaiting_plan_approval" | "planned" | "built" }>;
+const approvedPlan = (e: RequestEnvelope | null | undefined): e is ApprovedPlan =>
+  e?.status === "planned" || e?.status === "built";
 
 // Steps that plan or build can run for minutes: say so, and show the time, so a long wait never looks frozen (R5).
 const EXPECTED: Partial<Record<Busy, string>> = {
@@ -91,7 +97,7 @@ function stepFor(envelope: RequestEnvelope | null): Step {
   if (!envelope) return "describe";
   if (envelope.status === "needs_clarification") return "answer";
   if (envelope.status === "awaiting_confirmation") return "confirm";
-  if (envelope.status === "planned") return "build";
+  if (approvedPlan(envelope)) return "build";
   return "plan";
 }
 
@@ -259,8 +265,8 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
 
   // A built request opened later (or after a reload): replay its stored build events, so the preview comes back.
   useEffect(() => {
-    // A built request reports "planned" (plan done, build step run); see _envelope in backend/routes/requests.py.
-    if (!envelope || envelope.status !== "planned" || busy || replayed.current === envelope.request_id) return;
+    // A built request reports "built" (D-400; "planned" before it); see _envelope in backend/routes/requests.py.
+    if (!envelope || !approvedPlan(envelope) || busy || replayed.current === envelope.request_id) return;
     if (envelope.data.build?.status === "failed") return;   // no preview of a site that was not finished (D-298)
     const id = envelope.request_id;
     replayed.current = id;
@@ -306,8 +312,8 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
     });
   };
 
-  const buildFailed = envelope?.status === "planned" && envelope.data.build?.status === "failed";
-  const siteBuilt = envelope?.status === "planned" && !buildFailed;
+  const buildFailed = approvedPlan(envelope) && envelope.data.build?.status === "failed";
+  const siteBuilt = approvedPlan(envelope) && !buildFailed;
 
   const resume = () => {
     if (envelope) run("restore", () => resumeRequest(projectId, envelope.request_id));
@@ -384,11 +390,11 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
             />
           )}
 
-          {(envelope?.status === "awaiting_plan_approval" || envelope?.status === "planned") && (
+          {(envelope?.status === "awaiting_plan_approval" || approvedPlan(envelope)) && (
             <PlanReview
               key={`${envelope.request_id}-${envelope.status}-${envelope.data.changes_left}-${envelope.data.notice ?? ""}`}
               plan={envelope.data}
-              approved={envelope.status === "planned"}
+              approved={approvedPlan(envelope)}
               busy={busy !== null}
               error={error}
               onDecide={decidePlanStep}
@@ -397,7 +403,7 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
             />
           )}
 
-          {(envelope?.status === "paused" || envelope?.status === "processing") && (
+          {(envelope?.status === "paused" || envelope?.status === "processing" || envelope?.status === "planning") && (
             <StoppedView
               run={envelope}
               onContinue={resume}

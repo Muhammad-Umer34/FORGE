@@ -25,14 +25,15 @@ class Settings:
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPEN_ROUTER_API_KEY", "")
     CLARIFICATION_MODEL: str = os.getenv("CLARIFICATION_MODEL", "gemini-3.8-flash")
     FALLBACK_MODEL: str = os.getenv("FALLBACK_MODEL", "gemini-3.1-flash-lite")
-    # Frontend agent (D-240): the live preview and the build gate after a plan is approved. Off unless set "on",
-    # so tests and evaluation runs never start dev servers or real builds.
-    FORGE_PREVIEW: bool = os.getenv("FORGE_PREVIEW", "off").lower() == "on"
-    FORGE_BUILD_GATE: bool = os.getenv("FORGE_BUILD_GATE", "off").lower() == "on"
-    # Database Agent (D-243): create each site's own schema in FORGE's database. Off unless set "on".
-    FORGE_DATABASE: bool = os.getenv("FORGE_DATABASE", "off").lower() == "on"
-    # Clarification as a chat with tools (forge-chatbot, D-315, D-316). Off unless set "on": the old questions run.
-    FORGE_CHAT_AGENT: bool = os.getenv("FORGE_CHAT_AGENT", "off").lower() == "on"
+    # Frontend agent (D-240): the live preview and the build gate after a plan is approved. On unless set "off"
+    # (D-400); tests/conftest.py switches both off so tests never start dev servers or real builds.
+    FORGE_PREVIEW: bool = os.getenv("FORGE_PREVIEW", "on").lower() == "on"
+    FORGE_BUILD_GATE: bool = os.getenv("FORGE_BUILD_GATE", "on").lower() == "on"
+    # Database Agent (D-243): create each site's own schema in FORGE's database. On unless set "off" (D-400).
+    FORGE_DATABASE: bool = os.getenv("FORGE_DATABASE", "on").lower() == "on"
+    # Clarification as a chat with tools (forge-chatbot, D-315, D-316). On unless set "off" (D-400): "off" runs
+    # the old fixed questions.
+    FORGE_CHAT_AGENT: bool = os.getenv("FORGE_CHAT_AGENT", "on").lower() == "on"
 
 
     # PostgreSQL (Supabase). App database and a separate one for the integration tests (D-172).

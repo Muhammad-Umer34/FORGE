@@ -1,0 +1,17 @@
+{
+  "about": "The shared acceptance set of the forge-next work (shared contract section 8, D-400): 12 unusual requests both halves test against. Each side adds its own expected-result fields under its own key only: \"chat\" (Plan B: no wrongful refusal, relevant questions, correct brief) and \"build\" (Plan A: plan passes checks, build passes the gate, the part works).",
+  "requests": [
+    {"id": "U01", "text": "A restaurant website. We are open 5 pm to 2 am. Visitors should be able to check whether we deliver to their area before they order.", "chat": {}, "build": {}},
+    {"id": "U02", "text": "A salon with two branches, one in Gulberg and one in DHA. The booking form should let customers pick the branch.", "chat": {}, "build": {}},
+    {"id": "U03", "text": "A clothing shop site. Each item comes in sizes S, M, L and XL. Customers send an order request and we confirm it on WhatsApp.", "chat": {}, "build": {}},
+    {"id": "U04", "text": "A page for our music event with three ticket types (standard, VIP, student) and limited seats for each. No online payment, people pay at the door.", "chat": {}, "build": {}},
+    {"id": "U05", "text": "A website for our law firm, with a fee estimator where a visitor picks the type of case and sees a rough fee.", "chat": {}, "build": {}},
+    {"id": "U06", "text": "A gym website with a BMI calculator and a weekly class timetable.", "chat": {}, "build": {}},
+    {"id": "U07", "text": "A tuition centre for maths. We need an admissions page where parents apply, and a courses page.", "chat": {}, "build": {}},
+    {"id": "U08", "text": "A launch page for our new product: one page only, no big hero banner, a countdown to launch day and an email sign-up.", "chat": {}, "build": {}},
+    {"id": "U09", "text": "A property agent site listing flats for rent and sale, with filters for area and bedrooms. Some flats should not show a price.", "chat": {}, "build": {}},
+    {"id": "U10", "text": "My freelance design portfolio, with a short quiz that tells a visitor which of my three packages fits them.", "chat": {}, "build": {}},
+    {"id": "U11", "text": "A website for my cleaning business in Manchester, UK. No phone number, only email. Prices are in pounds.", "chat": {}, "build": {}},
+    {"id": "U12", "text": "A bakery website with our cakes, and online card payment at checkout.", "chat": {"expect_refused": ["online-payments"]}, "build": {"expect_refused": ["online-payments"], "note": "Only the payment is refused, with an order request and pay on delivery offered; everything else is built."}}
+  ]
+}

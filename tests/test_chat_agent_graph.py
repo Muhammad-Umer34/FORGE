@@ -69,7 +69,7 @@ def test_the_chat_asks_waits_resumes_and_opens_the_summary(graph, monkeypatch):
     chat = pending(result)
     assert chat["type"] == "chat" and chat["quick_replies"] == ["Pick up", "Deliver", "Both"]
     assert [m["who"] for m in chat["messages"]] == ["owner", "forge"] and chat["messages"][0]["text"] == REQUEST
-    assert chat["owner_messages_left"] == 19 and chat["max_messages"] == 20
+    assert chat["owner_messages_left"] == 39 and chat["max_messages"] == 40        # D-400: 40 owner messages
     assert inner(graph, config)["clarification"].status == "awaiting_answer"
 
     result = reply(graph, config, "Customers pick up or we deliver")
@@ -79,7 +79,7 @@ def test_the_chat_asks_waits_resumes_and_opens_the_summary(graph, monkeypatch):
     c = state["clarification"]
     assert c.check.passed and state["brief"].version == 1 and c.status == "awaiting_confirmation"
     assert [t.who for t in c.chat] == ["forge", "owner", "forge"] and c.chat[-1].text.startswith("Here is the summary")
-    assert screen["edits_left"] == 18
+    assert screen["edits_left"] == 38                                      # D-400: 40 owner messages
     # the model saw the owner's words inside tags, and the draft in its instructions
     first_turn = script.seen[0][0]
     assert first_turn[0] == "user" and first_turn[1].startswith("<user_text>")
