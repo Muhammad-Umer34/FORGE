@@ -98,6 +98,8 @@
          "options": [{"value": "yes", "label": "Yes, they pick a person", "recommended": true}, {"value": "no", "label": "No, any free person"}]},
         {"id": "double_booking", "ask": true, "priority": 2, "default": "one", "question": "Can two clients book the same time?",
          "options": [{"value": "one", "label": "No, one client at a time", "recommended": true}, {"value": "many", "label": "Yes, several at once"}]},
+        {"id": "time_style", "shape": true, "ask": true, "priority": 2, "default": "free", "question": "Do clients pick any free time, or one of the time slots you set?",
+         "options": [{"value": "free", "label": "Any free time", "recommended": true}, {"value": "slots", "label": "One of my time slots"}]},
         {"id": "lead_time", "ask": true, "priority": 3, "default": "2h", "question": "How far ahead must people book?",
          "options": [{"value": "1h", "label": "At least 1 hour ahead", "number": 1}, {"value": "2h", "label": "At least 2 hours ahead", "number": 2, "recommended": true}, {"value": "24h", "label": "At least 1 day ahead", "number": 24}, {"value": "none", "label": "Any time"}]},
         {"id": "max_advance", "ask": false, "default": "60d", "question": "How far into the future can people book?",
@@ -120,42 +122,54 @@
            {"name": "role", "type": "text", "label": "Role", "required": false, "max_length": 120},
            {"name": "services", "type": "reference", "reference": "services", "multiple": true, "label": "Services they do", "required": false}
          ]},
-        {"name": "working_hours", "label": "Working hours", "role": "setting", "purpose": "When bookings are possible", "when": {"hours_check": "yes"},
+        {"name": "working_hours", "label": "Working hours", "role": "setting", "purpose": "When bookings are possible", "when": {"hours_check": "yes", "time_style": "free"},
          "fields": [
            {"name": "day", "type": "choice", "label": "Day", "options": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]},
            {"name": "opens", "type": "time", "label": "Opens"},
            {"name": "closes", "type": "time", "label": "Closes"},
            {"name": "staff_id", "type": "reference", "reference": "staff", "on_delete": "cascade", "label": "Staff member (empty = everyone)", "required": false, "when": {"choose_staff": "yes"}}
          ]},
-        {"name": "days_off", "label": "Days off", "role": "setting", "purpose": "Dates when no bookings are taken", "when": {"hours_check": "yes"},
+        {"name": "days_off", "label": "Days off", "role": "setting", "purpose": "Dates when no bookings are taken", "when": {"hours_check": "yes", "time_style": "free"},
          "fields": [
            {"name": "date", "type": "date", "label": "Date"},
            {"name": "staff_id", "type": "reference", "reference": "staff", "on_delete": "cascade", "label": "Staff member (empty = everyone)", "required": false, "when": {"choose_staff": "yes"}},
            {"name": "reason", "type": "text", "label": "Reason", "required": false, "max_length": 200}
+         ]},
+        {"name": "slots", "label": "Time slots", "role": "catalogue", "purpose": "The times clients can pick from", "when": {"time_style": "slots"},
+         "fields": [
+           {"name": "starts_at", "type": "datetime", "label": "Starts"},
+           {"name": "ends_at", "type": "datetime", "label": "Ends"}
          ]},
         {"name": "appointments", "label": "Appointments", "role": "submission", "purpose": "Clients booking a service",
          "fields": [
            {"name": "client_name", "type": "text", "label": "Your name", "personal": true, "max_length": 120},
            {"name": "phone", "type": "phone", "label": "Phone", "personal": true},
            {"name": "email", "type": "email", "label": "Email", "personal": true, "required": false},
-           {"name": "service_id", "type": "reference", "reference": "services", "label": "Service"},
+           {"name": "service_id", "type": "reference", "reference": "services", "label": "Service", "when": {"time_style": "free"}},
+           {"name": "service_id", "type": "reference", "reference": "services", "label": "Service", "required": false, "when": {"time_style": "slots"}},
+           {"name": "slot_id", "type": "reference", "reference": "slots", "label": "Time slot", "when": {"time_style": "slots"}},
            {"name": "staff_id", "type": "reference", "reference": "staff", "label": "With", "when": {"choose_staff": "yes"}},
-           {"name": "start_at", "type": "datetime", "label": "Date and time"},
-           {"name": "end_at", "type": "datetime", "label": "Ends at"},
+           {"name": "start_at", "type": "datetime", "label": "Date and time", "when": {"time_style": "free"}},
+           {"name": "end_at", "type": "datetime", "label": "Ends at", "when": {"time_style": "free"}},
            {"name": "notes", "type": "long_text", "label": "Notes", "required": false, "max_length": 1000},
            {"name": "status", "type": "choice", "label": "Status", "options": ["New", "Confirmed", "Done", "Cancelled", "No-show"], "default": "New"}
          ]}
       ],
       "rules": [
-        {"entity": "appointments", "kind": "end_from_duration", "params": {"start": "start_at", "end": "end_at", "via": "service_id", "duration": "duration"}},
-        {"entity": "appointments", "kind": "no_overlap", "when": {"double_booking": "one", "choose_staff": "yes"}, "params": {"resource": "staff_id", "start": "start_at", "end": "end_at", "ignore_statuses": ["Cancelled", "No-show"]}},
-        {"entity": "appointments", "kind": "no_overlap", "when": {"double_booking": "one", "choose_staff": "no"}, "params": {"start": "start_at", "end": "end_at", "ignore_statuses": ["Cancelled", "No-show"]}},
-        {"entity": "appointments", "kind": "within_hours", "when": {"hours_check": "yes", "choose_staff": "yes"}, "params": {"start": "start_at", "end": "end_at", "hours": "working_hours", "days_off": "days_off", "resource": "staff_id"}},
-        {"entity": "appointments", "kind": "within_hours", "when": {"hours_check": "yes", "choose_staff": "no"}, "params": {"start": "start_at", "end": "end_at", "hours": "working_hours", "days_off": "days_off"}},
-        {"entity": "appointments", "kind": "lead_time", "when": {"lead_time": ["1h", "2h", "24h"]}, "params": {"start": "start_at", "hours": "$lead_time"}},
-        {"entity": "appointments", "kind": "max_advance", "params": {"start": "start_at", "days": "$max_advance"}},
+        {"entity": "appointments", "kind": "end_from_duration", "when": {"time_style": "free"}, "params": {"start": "start_at", "end": "end_at", "via": "service_id", "duration": "duration"}},
+        {"entity": "appointments", "kind": "no_overlap", "when": {"double_booking": "one", "choose_staff": "yes", "time_style": "free"}, "params": {"resource": "staff_id", "start": "start_at", "end": "end_at", "ignore_statuses": ["Cancelled", "No-show"]}},
+        {"entity": "appointments", "kind": "no_overlap", "when": {"double_booking": "one", "choose_staff": "no", "time_style": "free"}, "params": {"start": "start_at", "end": "end_at", "ignore_statuses": ["Cancelled", "No-show"]}},
+        {"entity": "appointments", "kind": "within_hours", "when": {"hours_check": "yes", "choose_staff": "yes", "time_style": "free"}, "params": {"start": "start_at", "end": "end_at", "hours": "working_hours", "days_off": "days_off", "resource": "staff_id"}},
+        {"entity": "appointments", "kind": "within_hours", "when": {"hours_check": "yes", "choose_staff": "no", "time_style": "free"}, "params": {"start": "start_at", "end": "end_at", "hours": "working_hours", "days_off": "days_off"}},
+        {"entity": "appointments", "kind": "lead_time", "when": {"lead_time": ["1h", "2h", "24h"], "time_style": "free"}, "params": {"start": "start_at", "hours": "$lead_time"}},
+        {"entity": "appointments", "kind": "max_advance", "when": {"time_style": "free"}, "params": {"start": "start_at", "days": "$max_advance"}},
+        {"entity": "appointments", "kind": "unique_together", "when": {"double_booking": "one", "choose_staff": "yes", "time_style": "slots"}, "params": {"fields": ["slot_id", "staff_id"], "ignore_statuses": ["Cancelled", "No-show"]}},
+        {"entity": "appointments", "kind": "unique_together", "when": {"double_booking": "one", "choose_staff": "no", "time_style": "slots"}, "params": {"fields": ["slot_id"], "ignore_statuses": ["Cancelled", "No-show"]}},
+        {"entity": "appointments", "kind": "lead_time", "when": {"lead_time": ["1h", "2h", "24h"], "time_style": "slots"}, "params": {"start": "starts_at", "via": "slot_id", "hours": "$lead_time"}},
+        {"entity": "appointments", "kind": "max_advance", "when": {"time_style": "slots"}, "params": {"start": "starts_at", "via": "slot_id", "days": "$max_advance"}},
+        {"entity": "slots", "kind": "date_order", "when": {"time_style": "slots"}, "params": {"start": "starts_at", "end": "ends_at"}},
         {"entity": "appointments", "kind": "status_flow", "params": {"field": "status", "moves": {"New": ["Confirmed", "Cancelled"], "Confirmed": ["Done", "Cancelled", "No-show"]}}},
-        {"entity": "working_hours", "kind": "date_order", "when": {"hours_check": "yes"}, "params": {"start": "opens", "end": "closes"}}
+        {"entity": "working_hours", "kind": "date_order", "when": {"hours_check": "yes", "time_style": "free"}, "params": {"start": "opens", "end": "closes"}}
       ]
     },
     {

@@ -254,6 +254,7 @@ def _status_tables() -> dict[str, dict]:
 # parameters are not one object, and the Sonnet fallback refuses oneOf at the top.
 FACT_EXTRA_KINDS = ("count", "service_area", "visitor_detail")
 MAX_COUNT = 10_000
+MAX_OWNER_RULES = 8
 
 
 class LookUp(BaseModel):
@@ -309,9 +310,11 @@ class RemovePart(BaseModel):
 
 
 class Record(BaseModel):
-    kind: Literal["fact", "choice", "steps"] = Field(
+    kind: Literal["fact", "choice", "steps", "rule"] = Field(
         description="fact: one thing the owner told you (a FACT KEY). choice: the answer to a ready part's data choice. "
-                    "steps: the steps an order, booking or request moves through on the dashboard.")
+                    "steps: the steps an order, booking or request moves through on the dashboard. rule: a rule about "
+                    "what visitors send or pick (no two bookings with the same car and slot, a fee worked out from others, "
+                    "only cars of the chosen branch).")
     owner_words: str = Field(default="", description="Exact words from the owner; empty only for a choice FORGE decides.")
     key: str = Field(default="", description="fact: a key from FACT KEYS.")
     value: str = Field(default="", description="fact: the value. count: the number. choice: one of the options.")
@@ -329,6 +332,7 @@ class Record(BaseModel):
     table: str = Field(default="", description="steps: the record type from look_up(feature).")
     steps: list[str] = Field(default_factory=list, description="steps: in order, starting with the first status.")
     proposed: bool = Field(default=False, description="steps: True when some names are FORGE's, accepted by the owner.")
+    rule: str = Field(default="", description="rule: the rule in one plain sentence, e.g. 'An instructor or a car is booked once per slot'.")
 
 
 class Flag(BaseModel):
@@ -426,6 +430,8 @@ class _SevenTools:
         if a.kind == "choice":
             return self.set_data_choice(SetDataChoice(recipe_switch=a.recipe_switch, value=a.value,
                                                       owner_words=a.owner_words, forge_decides=a.forge_decides))
+        if a.kind == "rule":
+            return self._rule(a)
         if a.kind == "steps":
             return self.set_status_steps(SetStatusSteps(table=a.table, steps=a.steps, owner_words=a.owner_words,
                                                         proposed=a.proposed))
@@ -439,12 +445,28 @@ class _SevenTools:
                                            name=a.name, number=a.number, day=a.day, opens=a.opens, closes=a.closes,
                                            closed=a.closed))
 
+    def _rule(self, a: Record) -> ToolResult:
+        """A rule the owner stated (data blocks): the planner turns each into rules from its menu, or says why not."""
+        if not self._said(a.owner_words):
+            return self._not_said()
+        text = _line(a.rule, 160)
+        if not text:
+            return self._no("a rule needs rule = the rule in one plain sentence.")
+        if text in self.c.owner_rules:
+            return ToolResult("Already saved.")
+        if len(self.c.owner_rules) >= MAX_OWNER_RULES:
+            return self._no(f"at most {MAX_OWNER_RULES} rules can be saved.")
+        self.c.owner_rules.append(text)
+        return ToolResult(f"Saved the rule: {text}")
+
     def _count(self, a: Record) -> ToolResult:
         """A counted fact (D-342): a number, a unit, and the ready part whose list it sizes."""
         from agents.planning.content_schema import load_needs
         if not self._said(a.owner_words):
             return self._not_said()
         unit = _line(a.unit, 40).lower()
+        if unit in profile.FACT_KEYS:          # "2 branches" is the typed fact: one fact, one summary line, not two
+            return self.record_fact(RecordFact(key=unit, value=a.value, owner_words=a.owner_words, certain=a.certain))
         if not a.value.strip().isdigit() or not 1 <= int(a.value) <= MAX_COUNT or not unit:
             return self._no(f"a count needs value = a whole number from 1 to {MAX_COUNT} and a unit (what is counted).")
         if a.sizes:
@@ -686,6 +708,8 @@ class Toolbox(_SevenTools):
             lines.append("Facts: " + "; ".join(f"{f.key}={f.value}" + ("" if f.sure else " (not sure)") for f in c.profile) + ".")
         if c.data_choices:
             lines.append("Data choices: " + "; ".join(f"{k}={v}" for k, v in c.data_choices.items()) + ".")
+        if c.owner_rules:
+            lines.append("Owner rules: " + "; ".join(c.owner_rules) + ".")
         if c.status_steps:
             lines.append("Status steps: " + "; ".join(f"{k}: {' > '.join(v)}" for k, v in c.status_steps.items()) + ".")
         if c.visitor_calls:
@@ -992,8 +1016,9 @@ class Toolbox(_SevenTools):
         if not self._said(a.owner_words):
             return self._not_said()
         asked = _line(a.asked, 120) or _line(a.owner_words, 120)
-        if any(i.resolution == "unsupported" and i.resolved_to == (cap.capability_id if cap else None) and i.text == asked
-               for i in c.requested_items):
+        evidence = _line(a.owner_words, 200)
+        if any(i.resolution == "unsupported" and i.resolved_to == (cap.capability_id if cap else None)
+               and (i.text == asked or i.evidence == evidence) for i in c.requested_items):    # same words, said again
             return ToolResult("Already saved as not included.")
         item = RequestedItem(item_id=f"i{len(c.requested_items) + 1}", text=asked,
                              kind="feature" if cap and cap.group == "feature" else "integration",

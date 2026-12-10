@@ -4,7 +4,7 @@
 // so every field the site keeps is here, including the ones the owner added. Lists (services, stylists) and free
 // times come from the site's own data routes; the server checks everything again and answers in plain words.
 
-import React, { useEffect, useId, useRef, useState } from "react"
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { CheckCircle2, Loader2, Minus, Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -28,7 +28,13 @@ export interface DataFormField {
   max_length?: number
   default?: string
   showWhen?: { field: string; value: string }   // shown only while that choice is picked (an address for delivery)
+  narrow?: { by: string; match: string }[]      // only rows whose `match` is the value picked in field `by`
+  free?: string[]                               // taken options are hidden once these other fields are picked
 }
+
+/** A value worked out from others (data blocks): a number, one of the form's fields, or a field of a picked row. */
+export interface WorkedTerm { number?: number; field?: string; table?: string; column?: string }
+export interface Worked { field: string; label: string; kind: string; op: string; terms: WorkedTerm[] }
 
 export interface DataFormSpec {
   table: string
@@ -38,7 +44,8 @@ export interface DataFormSpec {
   items?: { table: string; label?: string; fields: DataFormField[] }
   /** An order with a menu (D-283): the items come from the visitor's cart, kept in the browser under `key`. */
   cart?: { key: string; menuHref?: string }
-  times?: { field: string; picks: string[] }
+  times?: { field: string; picks: string[]; slots?: boolean; also?: string[] }   // slots: pick a day, then one of its free slots (a list row)
+  worked?: Worked[]
   texts?: Record<string, string>
 }
 
@@ -71,34 +78,113 @@ function useList(table: string | undefined): [Row[], boolean] {
   return [rows, loaded]
 }
 
+/** Several lists at once (the rows a worked-out value reads), by table name. */
+function useLists(tables: string[]): Record<string, Row[]> {
+  const [lists, setLists] = useState<Record<string, Row[]>>({})
+  const key = Array.from(new Set(tables)).sort().join(",")
+  useEffect(() => {
+    if (!key) return
+    let live = true
+    Promise.all(key.split(",").map((t) => fetch(`/api/data/${t}`).then((r) => r.json()).then((b) => [t, Array.isArray(b?.rows) ? b.rows : []] as const).catch(() => [t, []] as const)))
+      .then((all) => { if (live) setLists(Object.fromEntries(all)) })
+    return () => { live = false }
+  }, [key])
+  return lists
+}
+
+/** Ids a "no two with the same …" rule would refuse with the visitor's other picks; null until they are all picked. */
+function useTaken(table: string | undefined, field: DataFormField, values: Values): string[] | null {
+  const [taken, setTaken] = useState<string[] | null>(null)
+  const others = field.free ?? []
+  const picks: [string, string][] = others.map((n) => [n, String(values[n] ?? "")])
+  const ready = !!table && others.length > 0 && picks.every(([, v]) => v)
+  const query = ready ? new URLSearchParams([["field", field.name], ...picks]).toString() : ""
+  useEffect(() => {
+    if (!query) { setTaken(null); return }
+    let live = true
+    fetch(`/api/data/${table}/taken?${query}`)
+      .then((r) => r.json())
+      .then((b) => { if (live) setTaken(Array.isArray(b?.taken) ? b.taken.map(String) : []) })
+      .catch(() => { if (live) setTaken([]) })
+    return () => { live = false }
+  }, [table, query])
+  return taken
+}
+
 const NOTHING_YET = "This list is not ready yet. Please contact us directly to book or order."
 
-function ListSelect({ field, id, value, invalid, describedBy, onChange }: {
+function ListSelect({ field, id, value, invalid, describedBy, onChange, values = {}, table }: {
   field: DataFormField; id: string; value: string; invalid: boolean; describedBy?: string; onChange: (v: string) => void
+  values?: Values; table?: string
 }) {
-  const [rows, loaded] = useList(field.list?.table)
+  const [all, loaded] = useList(field.list?.table)
   const labelKey = field.list?.label ?? "name"
+  const waiting = (field.narrow ?? []).some((n) => !values[n.by])
+  const taken = useTaken(table, field, values)
+  const rows = waiting ? [] : all.filter((r) => (field.narrow ?? []).every((n) => String(r[n.match] ?? "") === String(values[n.by] ?? ""))
+                                              && !(taken ?? []).includes(r.id))
+  const gone = !!value && loaded && !waiting && !rows.some((r) => r.id === value)
+  useEffect(() => { if (gone) onChange("") }, [gone, onChange])          // an earlier pick changed: this one no longer fits
+  const empty = waiting ? "Choose the options above first" : rows.length ? "Choose…" : loaded ? "None free" : "Loading…"
   return (
     <>
-    <select id={id} value={value} required={field.required} aria-invalid={invalid} aria-describedby={describedBy}
+    <select id={id} value={gone ? "" : value} required={field.required} aria-invalid={invalid} aria-describedby={describedBy}
             onChange={(e) => onChange(e.target.value)}
             className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive">
-      <option value="">{rows.length ? "Choose…" : loaded ? "Not available yet" : "Loading…"}</option>
+      <option value="">{empty}</option>
       {rows.map((r) => <option key={r.id} value={r.id}>{String(r[labelKey] ?? r.id)}</option>)}
     </select>
-    {loaded && !rows.length && <p role="status" className="mt-1 text-xs text-muted-foreground">{NOTHING_YET}</p>}
+    {loaded && !all.length && <p role="status" className="mt-1 text-xs text-muted-foreground">{NOTHING_YET}</p>}
+    {loaded && all.length > 0 && !waiting && !rows.length && (
+      <p role="status" className="mt-1 text-xs text-muted-foreground">Nothing is free for these choices. Please change one of them.</p>
+    )}
     </>
   )
 }
 
-function FieldInput({ field, id, value, invalid, describedBy, onChange }: {
+/** The worked-out values, shown as the visitor picks; the database works them out again when the form is sent. */
+function WorkedValues({ worked, values }: { worked: Worked[]; values: Values }) {
+  const lists = useLists(worked.flatMap((w) => w.terms.map((t) => t.table ?? "")).filter(Boolean))
+  const term = (t: WorkedTerm): number | null => {
+    if (t.number !== undefined) return t.number
+    const picked = values[t.field ?? ""]
+    if (!t.table) return picked === undefined || picked === "" ? null : Number(picked)
+    const row = (lists[t.table] ?? []).find((r) => r.id === picked)
+    const v = row?.[t.column ?? ""]
+    return v === undefined || v === null || v === "" ? null : Number(v)
+  }
+  return (
+    <div className="space-y-1 sm:col-span-2" aria-live="polite">
+      {worked.map((w) => {
+        const nums = w.terms.map(term)
+        const known = nums.filter((n): n is number => n !== null && !Number.isNaN(n))
+        let total: number | null = null
+        if (known.length && (w.op === "sum" || w.op === "difference")) {
+          total = w.op === "sum" ? known.reduce((a, b) => a + b, 0) : known.slice(1).reduce((a, b) => a - b, known[0])
+        } else if (known.length === nums.length) {
+          total = w.op === "product" ? known.reduce((a, b) => a * b, 1) : w.op === "min" ? Math.min(...known) : Math.max(...known)
+        }
+        return (
+          <p key={w.field} className="flex justify-between text-sm">
+            <span className="text-muted-foreground">{w.label}</span>
+            <span className="font-semibold text-foreground">
+              {total === null ? "Shown once you choose" : w.kind === "money" ? money(total) : total.toLocaleString()}
+            </span>
+          </p>
+        )
+      })}
+    </div>
+  )
+}
+
+function FieldInput({ field, id, value, invalid, describedBy, onChange, values, table }: {
   field: DataFormField; id: string; value: Values[string] | undefined; invalid: boolean; describedBy?: string
-  onChange: (v: Values[string]) => void
+  onChange: (v: Values[string]) => void; values?: Values; table?: string
 }) {
   const common = { id, required: field.required, "aria-invalid": invalid, "aria-describedby": describedBy }
   if (field.kind === "reference") {
     return <ListSelect field={field} id={id} value={String(value ?? "")} invalid={invalid} describedBy={describedBy}
-                       onChange={onChange} />
+                       onChange={onChange} values={values} table={table} />
   }
   if (field.kind === "boolean") {
     return <input {...common} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)}
@@ -176,25 +262,34 @@ function VisitorPhoto({ common, value, onChange }: {
   )
 }
 
-function FreeTimes({ table, field, picks, values, id, invalid, onPick }: {
-  table: string; field: DataFormField; picks: string[]; values: Values; id: string; invalid: boolean
-  onPick: (iso: string) => void
+type Option = { id: string; label: string }
+
+function FreeTimes({ table, field, picks, also, slots, values, id, invalid, onPick }: {
+  table: string; field: DataFormField; picks: string[]; also: string[]; slots: boolean; values: Values; id: string; invalid: boolean
+  onPick: (value: string) => void
 }) {
   const [day, setDay] = useState("")
-  const [times, setTimes] = useState<string[] | null>(null)
+  const [times, setTimes] = useState<Option[] | null>(null)
   const chosen = String(values[field.name] ?? "")
   const ready = picks.every((p) => values[p])
+  // the choices that narrow the free times (instructor, car...) are sent once the visitor has made them
+  const narrowing = [...picks, ...also].map((p) => `${p}=${String(values[p] ?? "")}`).join("&")
   useEffect(() => {
     if (!day || !ready) return
     let live = true
     const query = new URLSearchParams({ date: day })
-    picks.forEach((p) => query.set(p, String(values[p])))
+    ;[...picks, ...also].forEach((p) => { if (values[p]) query.set(p, String(values[p])) })
     fetch(`/api/data/${table}/availability?${query.toString()}`)
       .then((r) => r.json())
-      .then((body) => { if (live) setTimes(Array.isArray(body?.times) ? body.times : []) })
+      .then((body) => {
+        if (!live) return
+        if (slots) setTimes(Array.isArray(body?.slots) ? body.slots : [])
+        else setTimes(Array.isArray(body?.times) ? body.times.map((t: string) => ({ id: `${day}T${t}`, label: t })) : [])
+      })
       .catch(() => { if (live) setTimes([]) })
     return () => { live = false }
-  }, [day, ready, table, picks, values])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [day, ready, table, narrowing])
   return (
     <div className="space-y-3">
       <Input id={id} type="date" value={day} aria-invalid={invalid} min={new Date().toISOString().slice(0, 10)}
@@ -204,16 +299,13 @@ function FreeTimes({ table, field, picks, values, id, invalid, onPick }: {
       {times && times.length === 0 && <p className="text-sm text-muted-foreground">No free times that day. Please try another day.</p>}
       {times && times.length > 0 && (
         <div role="group" aria-label={`Free times on ${day}`} className="flex flex-wrap gap-2">
-          {times.map((t) => {
-            const iso = `${day}T${t}`
-            return (
-              <button key={t} type="button" aria-pressed={chosen === iso} onClick={() => onPick(iso)}
-                      className={cn("rounded-md border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                                    chosen === iso ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted")}>
-                {t}
-              </button>
-            )
-          })}
+          {times.map((t) => (
+            <button key={t.id} type="button" aria-pressed={chosen === t.id} onClick={() => onPick(t.id)}
+                    className={cn("rounded-md border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                                  chosen === t.id ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted")}>
+              {t.label}
+            </button>
+          ))}
         </div>
       )}
     </div>
@@ -265,8 +357,12 @@ export function DataForm({ spec, className }: DataFormProps) {
     try { window.sessionStorage.setItem(draftKey, JSON.stringify(values)) } catch { /* ignore */ }
   }, [values, draftKey])
 
-  const set = (name: string, value: Values[string]) => setValues((v) => ({ ...v, [name]: value }))
+  const set = useCallback((name: string, value: Values[string]) => setValues((v) => ({ ...v, [name]: value })), [])
 
+  const setters = useMemo(() => {                   // one stable handler per field, so a list can clear its own pick
+    const cache: Record<string, (v: Values[string]) => void> = {}
+    return (name: string) => (cache[name] ??= (v: Values[string]) => set(name, v))
+  }, [set])
   const shown = (f: DataFormField) => !f.showWhen || String(values[f.showWhen.field] ?? "") === f.showWhen.value
   const needed = (f: DataFormField) => f.required || (!!f.showWhen && shown(f))
 
@@ -357,8 +453,8 @@ export function DataForm({ spec, className }: DataFormProps) {
                 <Label htmlFor={id} id={`${id}-label`} className={f.kind === "boolean" ? "order-last" : undefined}>
                   {f.label}{needed(f) && <span aria-hidden="true" className="text-destructive"> *</span>}
                 </Label>
-                <FieldInput field={f} id={id} value={values[f.name]} invalid={!!err}
-                            describedBy={err ? `${id}-error` : undefined} onChange={(v) => set(f.name, v)} />
+                <FieldInput field={f} id={id} value={values[f.name]} invalid={!!err} values={values} table={spec.table}
+                            describedBy={err ? `${id}-error` : undefined} onChange={setters(f.name)} />
                 {err && <p id={`${id}-error`} className="text-xs text-destructive">{err}</p>}
               </div>
             )
@@ -369,11 +465,14 @@ export function DataForm({ spec, className }: DataFormProps) {
               <Label htmlFor={`${formId}-when`}>
                 {timeField.label}{timeField.required && <span aria-hidden="true" className="text-destructive"> *</span>}
               </Label>
-              <FreeTimes table={spec.table} field={timeField} picks={spec.times.picks} values={values}
-                         id={`${formId}-when`} invalid={!!errors[timeField.name]} onPick={(iso) => set(timeField.name, iso)} />
+              <FreeTimes table={spec.table} field={timeField} picks={spec.times.picks} also={spec.times.also ?? []}
+                         slots={!!spec.times.slots} values={values}
+                         id={`${formId}-when`} invalid={!!errors[timeField.name]} onPick={(value) => set(timeField.name, value)} />
               {errors[timeField.name] && <p className="text-xs text-destructive">{errors[timeField.name]}</p>}
             </div>
           )}
+
+          {spec.worked && spec.worked.length > 0 && <WorkedValues worked={spec.worked} values={values} />}
 
           {spec.items && spec.cart && (
             <fieldset className="space-y-3 sm:col-span-2">

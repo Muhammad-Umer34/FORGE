@@ -13,8 +13,11 @@ code: a route list can choose a kind but can never carry logic.
 """
 import re
 
-KINDS = ("submit", "list", "times", "photo", "upload", "recipe")
-LIMITS = {"submit": "write", "list": "read", "times": "read", "photo": "read", "upload": "upload", "recipe": "recipe"}
+from agents.database_generator.slots import slot_pick_contract
+
+KINDS = ("submit", "list", "times", "taken", "photo", "upload", "recipe")
+LIMITS = {"submit": "write", "list": "read", "times": "read", "taken": "read", "photo": "read", "upload": "upload",
+          "recipe": "recipe"}
 
 
 def _has(table: dict, column: str) -> bool:
@@ -29,6 +32,13 @@ def _is_child(tables: list[dict], table: dict) -> bool:
     """An order's items: sent inside the order, never saved on their own."""
     return not _has(table, "status") and any(
         _links_to(table, t["name"]) for t in tables if t["role"] == "submission" and t["name"] != table["name"])
+
+
+def free_fields(table: dict) -> set[str]:
+    """Link fields of a visitor form whose options can be taken: they are in a combination rule (data blocks)."""
+    cols = {c["name"]: c for c in table["columns"]}
+    return {n for r in table.get("rules", []) if r["kind"] == "unique_together"
+            for n in r.get("params", {}).get("fields", []) if cols.get(n, {}).get("type") == "reference"}
 
 
 def _entry(kind: str, table: str | None) -> dict:
@@ -46,8 +56,10 @@ def build_routes(tables: list[dict], recipes: dict[str, dict] | None = None) -> 
         rules = {r["kind"] for r in t.get("rules", [])}
         if t["role"] == "submission" and not _is_child(tables, t):
             out.append(_entry("submit", t["name"]))
-            if rules & {"no_overlap", "within_hours"}:
+            if rules & {"no_overlap", "within_hours"} or slot_pick_contract(tables, t["name"]):
                 out.append(_entry("times", t["name"]))
+            if free_fields(t):
+                out.append(_entry("taken", t["name"]))
         if t["role"] in ("catalogue", "setting") or (t["role"] == "submission" and t.get("public_status")):
             out.append(_entry("list", t["name"]))
     taken = {r["name"] for r in out} | {"photo", "upload"}

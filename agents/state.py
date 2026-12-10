@@ -326,6 +326,7 @@ class ClarificationState(BaseModel):
     wish_talks: list[WishTalk] = Field(default_factory=list)     # talks about wishes that may not fit (D-306; empty on Day 1)
     chat: list[ChatTurn] = Field(default_factory=list)           # the chat with the owner (chat agent, D-313; empty on the old path)
     status_steps: dict[str, list[str]] = Field(default_factory=dict)   # "orders" -> ["New", "Confirmed", ...] the owner moves a row through (D-313)
+    owner_rules: list[str] = Field(default_factory=list)         # rules the owner stated, in plain words (data blocks)
     visitor_calls: list["VisitorCall"] = Field(default_factory=list)   # what visitors can do with their own record (D-326)
     promise_checks: int = 0                    # times the promise check ran before the summary (D-315)
     repairs_used: int = 0
@@ -436,6 +437,7 @@ class ClarifiedBrief(BaseModel):
     # becomes a field in the plan's data (D-246, plan check 30)
     service_areas: list[str] = Field(default_factory=list)    # places the owner delivers to; a required choice (D-269)
     status_steps: dict[str, list[str]] = Field(default_factory=dict)   # the owner's own status steps per kind of record (D-313)
+    owner_rules: list[str] = Field(default_factory=list)      # the owner's own rules; each becomes rules in the plan (check 29)
     visitor_calls: list["VisitorCall"] = Field(default_factory=list)   # what visitors can do with their own record (D-326)
     profile: list[BusinessFact] = Field(default_factory=list)  # exact copy of the clarification profile (never sent to a model)
     covered: list[CoveredRequest] = Field(default_factory=list)   # requests an existing field already does (Day 3)
@@ -567,7 +569,14 @@ class TextSlot(BaseModel):
 DataFieldType = Literal["text", "long_text", "number", "money", "date", "time", "datetime", "email", "phone", "url",
                         "boolean", "choice", "image", "duration", "reference"]
 RuleKind = Literal["unique_together", "no_overlap", "capacity", "within_hours", "lead_time", "max_advance",
-                   "status_flow", "range", "required_if", "end_from_duration", "date_order"]
+                   "status_flow", "range", "required_if", "end_from_duration", "date_order", "computed",
+                   "narrows", "copy_from_reference"]
+
+
+def overlap_resources(params: dict) -> list[str]:
+    """The fields a no_overlap rule keeps apart by: none (everything), one, or a combination (two rows clash only
+    when they share ALL of them). `resources` (a list) wins over the older single `resource`."""
+    return list(params.get("resources") or ([params["resource"]] if params.get("resource") else []))
 
 
 class DataField(BaseModel):
@@ -587,6 +596,7 @@ class DataField(BaseModel):
     max: Optional[float] = None
     max_length: Optional[int] = None
     locked: bool = False                       # set by the owner's answers; no model or edit may change it
+    filled_by: Literal["visitor", "owner", "code"] = "visitor"   # who fills it on a submission (data blocks, step 1)
 
 
 class DataRule(BaseModel):
@@ -614,6 +624,28 @@ class DataEntity(BaseModel):
     sample_rows: int = 0                       # sample rows the preview gets, set by code
     public_status: str = ""                    # a submission table whose rows the public may read once status == this ("Shown")
     public_columns: list[str] = Field(default_factory=list)  # the only columns the public gets back (an allow-list)
+
+    def not_from_visitor(self) -> set[str]:
+        """Fields a visitor never sends: the status, fields the owner or code fills, and fields a rule works out."""
+        return {"status"} | {f.name for f in self.fields if f.filled_by != "visitor"} | self.rule_filled()
+
+    worked_out = not_from_visitor
+
+    def rule_filled(self) -> set[str]:
+        """Fields a rule fills on every saved row: an end worked out from a length, a value worked out from others,
+        values copied from the chosen linked row."""
+        out = set()
+        for r in self.rules:
+            if not r.enabled:
+                continue
+            if r.kind == "end_from_duration":
+                out.add(r.params.get("end"))
+            elif r.kind == "computed":
+                out.add(r.params.get("target"))
+            elif r.kind == "copy_from_reference":
+                out |= {x.get("own") for x in r.params.get("pairs", [])}
+        out.discard(None)
+        return out
 
 
 class ApiRoute(BaseModel):

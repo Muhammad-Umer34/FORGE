@@ -125,6 +125,7 @@ class DataFieldOut(BaseModel):
     min: Optional[float] = None
     max: Optional[float] = None
     max_length: Optional[int] = None
+    filled_by: Literal["visitor", "owner", "code"] = "visitor"   # owner: dashboard only; code: worked out by a rule
 
     def to_field(self) -> DataField:
         return DataField(**self.model_dump())
@@ -135,19 +136,29 @@ class StatusMove(BaseModel):
     to: list[str] = Field(default_factory=list)
 
 
+class FieldPair(BaseModel):
+    """own = a field of this record type; parent = a field of the record it links to."""
+    own: str
+    parent: str
+
+
 class DataRuleOut(BaseModel):
     """A rule from the fixed menu, its settings flat (no free dictionaries). Only the settings its kind uses are set:
     unique_together: fields | no_overlap: start, end, resource?, ignore_statuses | capacity: parent +
     parent_capacity, or group_by + max_count; sum?, overflow, count_statuses | within_hours: start, end, hours,
     days_off, resource? | lead_time: start, hours, via? | max_advance: start, days, via? | status_flow: field, moves |
     range: field, min_value, max_value | required_if: field, when_field, when_value | end_from_duration: start, end,
-    via, duration | date_order: start, end, min_days?"""
+    via, duration | date_order: start, end, min_days? | computed: target, op, terms | narrows: field, by, match |
+    copy_from_reference: via (a link), pairs (own = field here, parent = field of the linked row). no_overlap may
+    name several `resources` (clash only when all are the same)."""
     kind: RuleKind
     fields: list[str] = Field(default_factory=list)
     field: Optional[str] = None
     start: Optional[str] = None
     end: Optional[str] = None
     resource: Optional[str] = None
+    resources: list[str] = Field(default_factory=list)
+    pairs: list[FieldPair] = Field(default_factory=list)
     via: Optional[str] = None
     duration: Optional[str] = None
     parent: Optional[str] = None
@@ -166,9 +177,16 @@ class DataRuleOut(BaseModel):
     when_value: Optional[str] = None
     min_days: Optional[float] = None
     moves: list[StatusMove] = Field(default_factory=list)
+    target: Optional[str] = None               # computed: the field it fills
+    op: Optional[Literal["sum", "difference", "product", "min", "max"]] = None
+    terms: list[str] = Field(default_factory=list)   # computed: fields, "link.field" or numbers, 2 to 5
+    by: Optional[str] = None                   # narrows: the earlier field whose value the linked row must match
+    match: Optional[str] = None                # narrows: the linked list's field that must equal it
 
     def to_rule(self) -> DataRule:
         raw = self.model_dump(exclude={"kind", "moves", "max_count", "min_value", "max_value"}, exclude_none=True)
+        if self.resource and self.resources:          # one name for a combination: keep the list only
+            raw.pop("resource", None)
         params = {k: v for k, v in raw.items() if v != []}
         if self.max_count is not None:
             params["max"] = self.max_count
@@ -200,8 +218,28 @@ class DataEntityOut(BaseModel):
 
 
 class ExtraField(BaseModel):
-    entity: str                                # a record type made by a recipe (after renames)
+    entity: str                                # any record type: one a recipe makes (after renames) or a custom one
     field: DataFieldOut
+
+
+class FieldRef(BaseModel):
+    entity: str
+    field: str
+
+
+class OwnerRuleOut(BaseModel):
+    """How one of the owner's rules was built: the record type and the kinds of rule that carry it, or why it can't be."""
+    text: str                                  # the owner's rule exactly as given in the brief
+    entity: str = ""
+    kinds: list[str] = Field(default_factory=list)
+    not_possible: str = ""                     # one plain sentence for the owner, when no rule from the menu can do it
+
+
+class ExtraRule(BaseModel):
+    """A rule from the menu on any record type (data blocks): no double booking of any combination, a value worked
+    out from others, one choice narrowing another, and the rest of the menu."""
+    entity: str
+    rule: DataRuleOut
 
 
 class DataDesign(BaseModel):
@@ -210,6 +248,12 @@ class DataDesign(BaseModel):
     recipes: list[RecipeChoice] = Field(default_factory=list)
     extra_fields: list[ExtraField] = Field(default_factory=list)
     entities: list[DataEntityOut] = Field(default_factory=list)       # custom record types
+    # a recipe is a first draft (data blocks): drop what this business does not use, add rules it needs
+    drop_entities: list[str] = Field(default_factory=list)            # record types a recipe makes, e.g. working_hours
+    remove_fields: list[FieldRef] = Field(default_factory=list)       # recipe fields; rules that use them go too
+    remove_rules: list[str] = Field(default_factory=list)             # rule ids as listed, e.g. appointments.within_hours
+    extra_rules: list[ExtraRule] = Field(default_factory=list)
+    owner_rules: list[OwnerRuleOut] = Field(default_factory=list)     # one per owner rule in the brief
     routes: list[ApiRoute] = Field(default_factory=list)
     form_rules: list[FormRule] = Field(default_factory=list)
     dashboard_views: list[DashboardView] = Field(default_factory=list)
@@ -253,6 +297,11 @@ class PlanPatch(BaseModel):
     recipes: list[RecipeChoice] = Field(default_factory=list)         # added or changed, by pattern
     remove_recipes: list[str] = Field(default_factory=list)
     extra_fields: Optional[list[ExtraField]] = None                   # the whole new list, only when it changes
+    drop_entities: Optional[list[str]] = None                         # the whole new list, only when it changes
+    remove_fields: Optional[list[FieldRef]] = None                    # the whole new list, only when it changes
+    remove_rules: Optional[list[str]] = None                          # the whole new list, only when it changes
+    extra_rules: Optional[list[ExtraRule]] = None                     # the whole new list, only when it changes
+    owner_rules: Optional[list[OwnerRuleOut]] = None                  # the whole new list, only when it changes
     entities: list[DataEntityOut] = Field(default_factory=list)       # custom record types, added or changed, by name
     remove_entities: list[str] = Field(default_factory=list)
     routes: list[ApiRoute] = Field(default_factory=list)              # added or changed, by route_id

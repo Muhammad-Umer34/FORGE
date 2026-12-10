@@ -175,6 +175,8 @@ def prepare(files: dict[str, str | bytes], build_id: str | None = None) -> Path:
     folder = BUILDS / (build_id or uuid.uuid4().hex[:12])
     if folder.exists():
         cleanup(folder)
+    if folder.exists():          # a stopped run's build still holds a file in it (Windows): build beside it instead
+        folder = folder.with_name(f"{folder.name}-{uuid.uuid4().hex[:6]}")
     folder.mkdir(parents=True)
     for item in TEMPLATE.iterdir():
         if item.name not in _NOT_COPIED:

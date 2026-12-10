@@ -120,6 +120,7 @@ def seed_rows(entities: list[DataEntity], tz: str = "Asia/Karachi") -> dict[str,
                     v = _value(e, f, n, ids, when, day)
                     if v is not None:
                         row[f.name] = v
+                _fit_narrows(e, row, rows, by_name)
                 _fit_rules(e, row, when, day)
                 made.append(row)
         for r in made:
@@ -127,6 +128,23 @@ def seed_rows(entities: list[DataEntity], tz: str = "Asia/Karachi") -> dict[str,
             ids.setdefault(e.name, []).append(r["id"])
         rows[e.name] = made
     return rows
+
+
+def _fit_narrows(e: DataEntity, row: dict, rows: dict[str, list[dict]], by_name: dict[str, DataEntity]) -> None:
+    """A linked row whose match is this row's value: one that already matches, or else the value follows the link."""
+    for r in e.rules:
+        p = r.params
+        if r.kind != "narrows" or not r.enabled or p.get("field") not in row:
+            continue
+        ref = next((f.reference for f in e.fields if f.name == p["field"]), None)
+        parents = rows.get(ref or "", [])
+        same = next((x for x in parents if x.get(p["match"]) == row.get(p["by"])), None)
+        if same:
+            row[p["field"]] = same["id"]
+        else:
+            chosen = next((x for x in parents if x["id"] == row[p["field"]]), None)
+            if chosen and p["match"] in chosen:
+                row[p["by"]] = chosen[p["match"]]
 
 
 def _fit_rules(e: DataEntity, row: dict, when: datetime, day: date) -> None:

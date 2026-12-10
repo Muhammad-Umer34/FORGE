@@ -83,21 +83,23 @@ def _one_form(call, spec, tables, payload_for, tz, result: LiveResult, saved: li
         elif f["name"] in ("client_name", "customer_name", "name", "full_name"):
             payload[f["name"]] = "FORGE test"
     if times := spec.get("times"):
-        picks = {p: payload[p] for p in times["picks"] if payload.get(p)}
+        picks = {p: payload[p] for p in [*times["picks"], *times.get("also", [])] if payload.get(p)}
         day, free = date.today() + timedelta(days=1), []
         for _ in range(DAYS_TO_TRY):
             reply = call("GET", f"/api/data/{table}/availability", params={"date": day.isoformat(), **picks})
             if reply.status_code != 200:
                 result.add(f"{name}: free times answer", False, _say(reply))
                 return
-            free = reply.json().get("times") or []
+            body = reply.json()
+            free = body.get("slots") if times.get("slots") else body.get("times")
+            free = free or []
             if free:
                 break
             day += timedelta(days=1)
         if not result.add(f"{name}: free times answer", bool(free), f"none in the next {DAYS_TO_TRY} days" if not free else
                           f"{len(free)} on {day.isoformat()}"):
             return
-        payload[times["field"]] = f"{day.isoformat()}T{free[0]}"
+        payload[times["field"]] = free[0]["id"] if times.get("slots") else f"{day.isoformat()}T{free[0]}"
     reply = call("POST", f"/api/data/{table}", json=payload)
     if not result.add(f"{name}: a submission through the site is saved", reply.status_code == 201, _say(reply)):
         return

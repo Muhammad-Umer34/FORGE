@@ -17,7 +17,7 @@ import psycopg
 
 from agents.database_generator.compile import Compiled, compile_schema, ident, literal, rule_name
 from agents.database_generator.seed import _future_days, _sql_value, seed_rows, seed_sql
-from agents.state import DataEntity
+from agents.state import DataEntity, DataRule, overlap_resources
 
 
 @dataclass
@@ -59,6 +59,28 @@ def _fresh(e: DataEntity, row: dict, keep: set[str] = frozenset(), move: bool = 
         elif f.unique and f.type in ("text", "long_text"):
             new[f.name] = f"test {tag}"
     return new
+
+
+def _apart(e: DataEntity, new: dict, rule: DataRule, rows: dict[str, list[dict]]) -> None:
+    """Make the test row differ from the sample row in one field of every OTHER "only one per ..." rule, so a test
+    of one rule is never refused by another that shares some of its fields (a slot + instructor rule and a slot +
+    car rule both hold the slot)."""
+    mine = set(rule.params.get("fields") or []) | set(overlap_resources(rule.params))
+    for other in e.rules:
+        if other is rule or not other.enabled or other.kind != "unique_together":
+            continue
+        free = [f for f in e.fields if f.name in other.params["fields"] and f.name not in mine]
+        if not free:
+            continue                                              # the other rule sits inside this one: unavoidable
+        f = free[0]
+        if f.type == "reference":
+            choices = [x["id"] for x in rows.get(f.reference, []) if x["id"] != new.get(f.name)]
+            if choices:
+                new[f.name] = choices[0]
+        elif f.type in ("number", "money", "duration"):
+            new[f.name] = (new.get(f.name) or 0) + 1
+        elif f.type in ("text", "long_text"):
+            new[f.name] = f"other {uuid.uuid4().hex[:6]}"
 
 
 def _refused(conn, sql: str, rule_id: str) -> tuple[bool, str]:
@@ -131,9 +153,18 @@ def _one(conn, schema, e, r, base, rows, by_name, tz) -> tuple[bool, str]:
             if not made:
                 return False, f"test could not run: {error}"
             row = made[0]
-        return _refused(conn, _insert(schema, e.name, _fresh(e, row, keep=set(p["fields"]), move=False)), r.rule_id)
+        clash = _fresh(e, row, keep=set(p["fields"]), move=False)
+        # fields of the list's other combination rules get new values, so only this rule can object (data blocks)
+        others = {n for x in e.rules if x.enabled and x.kind == "unique_together" and x is not r
+                  for n in x.params.get("fields", [])} - set(p["fields"])
+        why = _differ(conn, schema, e, clash, others, rows, by_name)
+        if why:
+            return False, f"test could not run: {why}"
+        return _refused(conn, _insert(schema, e.name, clash), r.rule_id)
     if k == "no_overlap":
-        return _refused(conn, _insert(schema, e.name, _fresh(e, row, move=False)), r.rule_id)
+        clone = _fresh(e, row, move=False)
+        _apart(e, clone, r, rows)
+        return _refused(conn, _insert(schema, e.name, clone), r.rule_id)
     if k == "date_order":
         bad = _fresh(e, row)
         bad[p["end"]] = bad[p["start"]]
@@ -191,9 +222,108 @@ def _one(conn, schema, e, r, base, rows, by_name, tz) -> tuple[bool, str]:
             return False, f"could not read the sample row ({why})"
         took, mins = made[0]["took"], made[0]["mins"]
         return took == timedelta(minutes=int(mins)), f"end - start = {took}, length {mins} min"
+    if k == "copy_from_reference":
+        pairs = p["pairs"]
+        cols = ", ".join(f"x.{ident(x['own'])} AS o{i}, d.{ident(x['parent'])} AS p{i}" for i, x in enumerate(pairs))
+        made, why = _try(conn, f"SELECT {cols} FROM {t} x JOIN {ident(schema)}.{ident(_ref(e, p['via']))} d "
+                               f"ON d.id = x.{ident(p['via'])} WHERE x.id = {literal(row['id'])}")
+        if not made:
+            return False, f"could not read the sample row ({why})"
+        same = all(made[0][f"o{i}"] == made[0][f"p{i}"] for i in range(len(pairs)))
+        return same, "values copied from the linked row" if same else "a copied value differs from the linked row"
     if k == "capacity":
         return _capacity(conn, schema, e, r, row, rows, by_name)
+    if k == "computed":
+        return _computed(conn, schema, e, r, row, rows, by_name)
+    if k == "narrows":
+        return _narrows(conn, schema, e, r, row, rows, by_name)
     return False, f"no test for rule kind {k}"
+
+
+def _narrows(conn, schema, e: DataEntity, r: DataRule, row: dict, rows, by_name) -> tuple[bool, str]:
+    """A linked row whose match differs from the row's own value must be refused."""
+    p = r.params
+    parent = by_name[_ref(e, p["field"])]
+    by = next(f for f in e.fields if f.name == p["by"])
+    if row.get(p["by"]) is None:
+        return False, f"the sample row has no '{p['by']}' to test with"
+    prow = _fresh(parent, (rows.get(parent.name) or [{}])[0], move=False)
+    if by.type == "reference":                          # another row of the list both link to
+        other = by_name[by.reference]
+        orow = _fresh(other, (rows.get(other.name) or [{}])[0], move=False)
+        made, why = _try(conn, _insert(schema, other.name, orow))
+        if made is None:
+            return False, f"could not make a test {other.name} row ({why})"
+        prow[p["match"]] = made[0]["id"]
+    elif isinstance(row[p["by"]], (date, datetime)):
+        prow[p["match"]] = row[p["by"]] + timedelta(days=1)
+    else:
+        prow[p["match"]] = f"other {uuid.uuid4().hex[:6]}"
+    made, why = _try(conn, _insert(schema, parent.name, prow))
+    if made is None:
+        return False, f"could not make a test {parent.name} row ({why})"
+    bad = _fresh(e, row, move=False)
+    bad[p["field"]] = made[0]["id"]
+    return _refused(conn, _insert(schema, e.name, bad), r.rule_id)
+
+
+def _computed(conn, schema, e: DataEntity, r: DataRule, row: dict, rows, by_name) -> tuple[bool, str]:
+    """A new row whose terms all have known values, with a wrong value typed in the target: the saved row must hold
+    the worked-out value."""
+    from agents.planning.data_patterns import computed_term
+    p = r.params
+    new = _fresh(e, row, move=False)
+    values = []
+    for n, t in enumerate(p["terms"]):
+        kind, parent, value = computed_term(e, t, by_name)
+        if kind == "number":
+            values.append(float(value))
+        elif kind == "field":
+            new[value] = 3 + n
+            values.append(3 + n)
+        else:
+            prow = _fresh(parent, (rows.get(parent.name) or [{}])[0], move=False)
+            prow[value] = 5 + n
+            made, why = _try(conn, _insert(schema, parent.name, prow))
+            if made is None:
+                return False, f"could not make a test {parent.name} row ({why})"
+            new[str(t).partition(".")[0]] = made[0]["id"]
+            values.append(5 + n)
+    ops = {"sum": sum, "min": min, "max": max,
+           "difference": lambda v: v[0] - sum(v[1:]), "product": lambda v: __import__("math").prod(v)}
+    want = ops[p["op"]](values)
+    new[p["target"]] = 999999
+    linked = {str(t).partition(".")[0] for t in p["terms"]}
+    unique = {n for x in e.rules if x.enabled and x.kind == "unique_together" for n in x.params.get("fields", [])}
+    why = _differ(conn, schema, e, new, unique - linked, rows, by_name)       # a row that must save clashes with nothing
+    if why:
+        return False, f"test could not run: {why}"
+    made, why = _try(conn, _insert(schema, e.name, new))
+    if made is None:
+        return False, f"could not save the test row ({why})"
+    got = made[0][p["target"]]
+    return got is not None and abs(float(got) - want) < 1e-6, f"worked out {got}, expected {want:g}"
+
+
+def _differ(conn, schema, e: DataEntity, row: dict, names: set[str], rows, by_name) -> str | None:
+    """Give `row` a value for each named field that no sample row has; a link gets a new row of the linked list."""
+    for f in e.fields:
+        if f.name not in names or row.get(f.name) is None:
+            continue
+        if f.type == "reference":
+            parent = by_name[f.reference]
+            prow = _fresh(parent, (rows.get(parent.name) or [{}])[0], move=False)
+            made, why = _try(conn, _insert(schema, parent.name, prow))
+            if made is None:
+                return f"could not make a new {parent.name} row ({why})"
+            row[f.name] = made[0]["id"]
+        elif f.type in ("text", "long_text", "email", "phone"):
+            row[f.name] = f"test{uuid.uuid4().hex[:6]}" + ("@example.com" if f.type == "email" else "")
+        elif f.type in ("number", "money", "duration"):
+            row[f.name] = float(row[f.name]) + 1
+        elif isinstance(row[f.name], (date, datetime)):
+            _shift(e, row, f.name, row[f.name] + timedelta(days=7))
+    return None
 
 
 def _ref(e: DataEntity, field_name: str) -> str:

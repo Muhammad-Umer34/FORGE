@@ -87,11 +87,27 @@ How to design (D-242):
 - visitor_details in the brief: every detail there must become a field visitors fill in, as an extra field on
   the record type they send (a pet's breed on appointments), or as fields of a custom record type linked to it
   (pets: name, breed, age). Use the detail's words in the field's label.
+- A recipe is a first draft. When this business works differently, change it: drop_entities removes record types a
+  recipe makes that this business does not use (working_hours when lessons are booked in set slots), remove_fields
+  removes recipe fields (rules that use them go too), remove_rules removes rules by the id listed for the recipe, and
+  extra_rules adds rules from the menu below to any record type. Never drop what the owner's answers asked for.
+- owner_rules in the brief are rules the owner stated. Build each with rules from the menu, and list each in
+  owner_rules: its exact text, the record type, and the kinds of rule that carry it; or not_possible with one plain
+  sentence when no rule from the menu can do it.
+- filled_by on a field: "visitor" (the default), "owner" (notes the owner adds later; make it optional) or "code"
+  (worked out by a computed rule).
 - entities: only for data no recipe can hold; at most {{max_custom}} such record types. Same field types; rules only
-  from this menu, with the settings named: unique_together (fields), no_overlap (start, end, resource), capacity
+  from this menu, with the settings named: unique_together (fields: 1 to 5 fields, links included, that no two
+  rows may share, e.g. slot and car so a car is booked once per slot; ignore_statuses), computed (target, op: sum,
+  difference, product, min or max, terms: 2 to 5 of a number field, "link.field" of a linked record type, or a
+  number; e.g. fee = instructor.fee + car.car_fee), narrows (field: a link, by: another field, match: the linked
+  record type's field that must equal it; e.g. only cars of the chosen branch), no_overlap (start, end, resources:
+  any number of fields; two rows clash only when ALL are the same), capacity
   (parent and parent_capacity, or group_by and max_count; overflow refuse or waitlist), within_hours, lead_time
   (start, hours), max_advance (start, days), status_flow (field, moves), range (field, min_value, max_value),
-  required_if (field, when_field, when_value), end_from_duration, date_order (start, end). Visitor submissions need
+  required_if (field, when_field, when_value), end_from_duration, date_order (start, end), copy_from_reference
+  (via: a link; pairs of own field and the linked row's field, filled by code). Two things that
+  must not share a slot are two unique_together rules (slot + A, slot + B), never one rule over all three. Visitor submissions need
   a "status" choice field and a status_flow rule.
 - At most {{max_entities}} record types in total and {{max_routes}} routes.
 - routes: route_id is "METHOD /api/path". Each route uses one record type, lists request_fields from that record
@@ -115,7 +131,9 @@ section_order to reorder a page, and footer_links only to replace the whole foot
 If a change request from the user is given instead, patch only what that change needs, keep every feature and
 acceptance test possible, and change nothing else. When the user asks for new things to fill in or keep (a form
 field such as "cake flavour", "size", "message on the cake"), put each in add_fields on the record type from SITE
-DATA that holds it, and never change entities, recipes or extra_fields for it.
+DATA that holds it, and never change entities, recipes or extra_fields for it. When the user changes how the data
+works (no working hours, set slots per day, no two bookings with the same car and slot, a fee worked out from
+others), use drop_entities, remove_fields, remove_rules, extra_fields and extra_rules: each is the whole new list.
 A change that does not fit the business in BUSINESS (food delivery on a hair salon's site, for example) is not
 added: judge it from what the business is and does, leave the design as it is for that part, and say in unsure, in
 one plain sentence for the owner, what was not added and why.
