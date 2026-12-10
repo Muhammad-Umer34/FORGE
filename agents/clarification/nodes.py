@@ -186,9 +186,6 @@ def _progress_writer():
     return lambda message: writer({"agent": "clarification", "message": message})
 
 
-FRONT_MAX_CHARS = 120      # a longer owner message always goes to the agent (D-331); length is no word list
-
-
 def _stream_writer():
     """Sends text as it is written to the screen's stream (D-331); nothing when the graph is not streaming."""
     try:
@@ -196,24 +193,6 @@ def _stream_writer():
     except RuntimeError:
         return None
     return lambda text: writer({"agent": "clarification", "stream": text})
-
-
-def _front_reply(c: ClarificationState, limits: Limits, request: str, has_summary: bool) -> tuple[str, CallUsage] | None:
-    """Small talk answered by a fast model (D-331): a model reads the newest message and either answers it or hands over
-    to the agent. No tools, so it can change nothing; it sees only the last few messages. None: the agent answers."""
-    if has_summary or not gateway.front_enabled() or (c.chat and chat_messages_left(c, limits) == 0):
-        return None                                        # the summary is open or the chat is at its end: the agent handles it
-    if any(t.who == "forge" for t in c.chat):
-        return None      # FORGE has asked something, so the owner's message answers it: the agent must read it (D-337)
-    newest = c.chat[-1].text if c.chat and c.chat[-1].who == "owner" else request
-    if len(newest) > FRONT_MAX_CHARS:                      # a long message is a real request, never small talk
-        return None
-    talk = _chat_history(request, c)[-5:]
-    if talk[0].role != "user":
-        talk = talk[1:]
-    emit = _stream_writer() or (lambda text: None)
-    text, usage = gateway.stream_reply("clarification_front", prompts.FRONT_SYSTEM, talk, emit, hold=prompts.FRONT_HANDOFF[:2])
-    return None if text is None else (" ".join(text.split()), usage)
 
 
 def agent_turn(state: GraphState) -> dict:
@@ -230,12 +209,6 @@ def agent_turn(state: GraphState) -> dict:
     tb.notify = _progress_writer()
     previous = state.get("brief")
     c.status = "analysing"
-
-    front = _front_reply(c, limits, request, state.get("brief") is not None)
-    if front is not None:                                                          # a greeting: no agent, no tools (D-331)
-        c.chat.append(ChatTurn(who="forge", text=front[0], at=datetime.now(timezone.utc)))
-        c.status = "awaiting_answer"
-        return {"clarification": c, "usage": sum_usage(_summary(front[1]), None)}
 
     if chat_messages_left(c, limits) == 0 and c.chat:                              # the message limit: summary with defaults
         tb.promise_check = None

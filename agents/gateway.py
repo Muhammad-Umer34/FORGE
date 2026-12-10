@@ -49,7 +49,6 @@ logger = logging.getLogger(__name__)
 _TASK_MODEL_ENV = {
     "clarification": "CLARIFICATION_MODEL",
     "clarification_chat": "CLARIFICATION_CHAT_MODEL",   # the chat agent (forge-chatbot plan): judgement and tools
-    "clarification_front": "CLARIFICATION_FRONT_MODEL", # the chat's front reply: greetings and small talk, no tools (D-331)
     "planning": "PLANNING_MODEL",            # design and text calls: the strongest model (plan v2 §1)
     "planning_fix": "PLANNING_FIX_MODEL",    # fix rounds and plan changes: a faster model
     "frontend_custom": "FRONTEND_MODEL",     # custom parts, the only model-written code (D-228)
@@ -59,7 +58,7 @@ _TASK_MODEL_ENV = {
 # a task with no model of its own uses another task's: code is written by the strongest model unless set apart
 _TASK_FALLBACK = {"frontend_custom": "planning", "frontend_fix": "frontend_custom", "frontend_variant": "frontend_custom"}
 _DEFAULT_MODEL = "gemini-3.8-flash"
-_TASK_DEFAULT_MODEL = {"clarification_front": "gemini-3.5-flash-lite"}     # fast and cheap; quality is enough to say hello
+_TASK_DEFAULT_MODEL: dict[str, str] = {}
 _TRANSIENT_CODES = {408, 429, 500, 502, 503, 504}
 _BACKOFF_SECONDS = (1.0, 3.0)          # PLACEHOLDER: waits before the 2nd and 3rd attempt
 
@@ -268,13 +267,11 @@ CLAUDE_FALLBACK_MODEL = "claude-opus-5-5"
 CLAUDE_TIMEOUT_SECONDS = 120          # a high-effort code call can pass Gemini's 60 s
 
 
-# OpenRouter per task (D-272, D-333; Muhammad 2026-12-09): GPT-6 Luna for everything, Claude Haiku 5.5 for the chat's
-# front reply (greetings). (model, fallback model, reasoning effort). A failing Luna falls back to Sonnet 5.5, and a
-# failing Haiku to Luna. Overridable in .env: OPENROUTER_<TASK>_MODEL, OPENROUTER_<TASK>_FALLBACK, OPENROUTER_<TASK>_EFFORT.
-_LUNA, _SONNET, _HAIKU = "openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"
+# OpenRouter per task (D-272, D-333; Muhammad 2026-12-10): GPT-6 Luna for everything (the Haiku front reply is gone).
+# (model, fallback model, reasoning effort). A failing Luna falls back to Sonnet 5.5. Overridable in .env: OPENROUTER_<TASK>_MODEL, OPENROUTER_<TASK>_FALLBACK, OPENROUTER_<TASK>_EFFORT.
+_LUNA, _SONNET = "openai/gpt-6-luna", "anthropic/claude-sonnet-5.5"
 OPENROUTER_TASKS = {
     "clarification": (_LUNA, _SONNET, "low"),                # short extraction (D-218)
-    "clarification_front": (_HAIKU, _LUNA, "none"),           # greetings and small talk: no thinking (D-331)
     "clarification_chat": (_LUNA, _SONNET, "low"),            # the chat agent: judgement and tools
     "planning": (_LUNA, _SONNET, "medium"),
     "planning_fix": (_LUNA, _SONNET, "medium"),
@@ -387,7 +384,7 @@ def chat_thinking_level() -> str | None:
 def _llm(model: str, task: str = "planning"):
     key = (provider(), model, os.getenv("VERTEX_PROJECT"), os.getenv("VERTEX_LOCATION"),
            effort_for(task) if provider() == "openrouter" else (
-               chat_thinking_level() if task == "clarification_chat" else "front" if task == "clarification_front" else None))
+               chat_thinking_level() if task == "clarification_chat" else None))
     client = _CLIENTS.get(key)
     if client is None:
         client = _CLIENTS[key] = _new_llm(model, task)
@@ -462,8 +459,6 @@ def _timeout(task: str) -> int:
 
 def _thinking(task: str) -> dict:
     """Only the chat is told how hard to think; planning and building keep the model's own setting (quality)."""
-    if task == "clarification_front":
-        return {"thinking_level": "minimal"}               # a greeting needs no thinking
     level = chat_thinking_level() if task == "clarification_chat" else None
     return {"thinking_level": level} if level else {}
 
@@ -496,7 +491,7 @@ def _invoke_once(model: str, schema: type[T] | None, messages: list, usage: Call
         _emit(record)
 
 
-def warm_up(tasks: tuple[str, ...] = ("clarification_chat", "clarification_front", "planning")) -> list[str]:
+def warm_up(tasks: tuple[str, ...] = ("clarification_chat", "planning")) -> list[str]:
     """Build the clients and open the first connection to Google before the first owner message (D-327). In Muhammad's
     timing the first call of a fresh process took 5 to 6 s (Google login, secure connection) and later calls on the same
     client 1 to 2 s, so without this the first owner after a restart waits for it. One tiny call per model, about
@@ -505,8 +500,6 @@ def warm_up(tasks: tuple[str, ...] = ("clarification_chat", "clarification_front
         return []
     done: list[str] = []
     for task in tasks:
-        if task == "clarification_front" and not front_enabled():
-            continue
         try:
             model = model_for(task)
             client = _llm(model, task)
@@ -1067,47 +1060,6 @@ def _agent_step_uncached(primary: str, system: str, messages: list[AgentMessage]
         except Exception as error:
             last_error = error
     raise ModelCallError(f"{type(last_error).__name__}: {last_error}") from last_error
-
-
-def front_enabled() -> bool:
-    """The front reply (D-331) runs on Vertex, AI Studio and OpenRouter; FRONT_REPLY=off turns it off."""
-    return provider() in ("vertex", "studio", "openrouter") and os.getenv("FRONT_REPLY", "on").strip().lower() not in ("off", "0", "false")
-
-
-def stream_reply(task: str, system: str, messages: list[AgentMessage], on_text: Callable[[str], None],
-                 hold: str = "<<") -> tuple[str | None, CallUsage]:
-    """One plain-text call without tools, streamed (D-331): `on_text(text so far)` is called as the words arrive.
-    The reply is held back while it could still be the hand-off marker (it starts with `hold`); a hand-off returns
-    None and nothing was shown. Any failure also returns None: the caller then runs the full agent, so this call can
-    only make a turn faster, never break it. Returns (text or None, usage); the attempt is recorded like any call."""
-    usage = CallUsage()
-    model = model_for(task)
-    record = _new_record(model, task)
-    started = time.perf_counter()
-    text, last = "", None
-    try:
-        for chunk in _llm(model, task).stream(to_langchain_messages(system, messages)):
-            last = chunk if last is None else last + chunk
-            text += chunk.text or ""
-            head = text.lstrip()
-            if head.startswith(hold):
-                break                                          # a hand-off: nothing is shown
-            if len(head) < len(hold) and hold.startswith(head):
-                continue                                       # could still become the marker: show nothing yet
-            on_text(head)
-        if last is not None:
-            _fill_langchain_record(model, last, record)
-    except Exception as error:
-        record.status, record.error = "error", _short(error)
-        logger.warning("Front reply failed, the agent answers instead: %s", _short(error))
-        text = ""
-    finally:
-        record.latency_ms = int((time.perf_counter() - started) * 1000)
-        record.finished_at = datetime.now(timezone.utc)
-        usage.add(record)
-        _emit(record)
-    clean = text.strip()
-    return (None if not clean or clean.startswith(hold) else clean), usage
 
 
 TOO_LONG_NOTE = "Your last message was cut off because it was too long. Say it again more briefly."

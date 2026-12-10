@@ -422,23 +422,19 @@ def openrouter(env):
     return env
 
 
-def test_openrouter_uses_luna_everywhere_and_haiku_for_the_front_reply(openrouter):
+def test_openrouter_uses_luna_everywhere(openrouter):
     assert gateway.api_key() == "sk-or-test"
     for task in ("clarification", "clarification_chat", "planning", "planning_fix", "frontend_custom", "frontend_fix",
                  "frontend_variant"):
         assert gateway.model_for(task) == "openai/gpt-6-luna"
         assert gateway._fallback_model(task) == "anthropic/claude-sonnet-5.5"
-    assert gateway.model_for("clarification_front") == "anthropic/claude-haiku-5.5"
-    assert gateway._fallback_model("clarification_front") == "openai/gpt-6-luna"
-    assert gateway.effort_for("frontend_custom") == "high" and gateway.effort_for("clarification_front") == "none"
-    openrouter.setenv("FRONT_REPLY", "on")
-    assert gateway.front_enabled()
+    assert gateway.effort_for("frontend_custom") == "high"
+    assert not hasattr(gateway, "front_enabled")          # the Haiku front reply is gone (2026-12-10)
 
 
-def test_the_front_reply_client_turns_thinking_off_and_streams_usage(openrouter):
-    client = gateway._new_llm("anthropic/claude-haiku-5.5", "clarification_front")
-    assert client.extra_body == {"reasoning": {"enabled": False}} and client.stream_usage
-    assert gateway._new_llm("openai/gpt-6-luna", "planning").extra_body == {"reasoning": {"effort": "medium"}}
+def test_clients_keep_usage_streaming_and_effort(openrouter):
+    client = gateway._new_llm("openai/gpt-6-luna", "planning")
+    assert client.extra_body == {"reasoning": {"effort": "medium"}} and client.stream_usage
 
 
 def test_openrouter_settings_can_be_changed_in_env(openrouter):
