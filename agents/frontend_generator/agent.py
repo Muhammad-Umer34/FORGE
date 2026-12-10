@@ -8,12 +8,14 @@ progress event to the studio (message, and `input`, `url` or `file` where it has
 5. gate: type check and production build, with code fixes, model fix rounds and fallbacks for the model's parts;
 6. save every file (code-made and model-written marked apart).
 Model-written code only enters a site through the gate: with the gate off (tests, quick runs) custom parts keep their
-fallback section and no model is called."""
+fallback section and no model is called. It reaches the live preview only after the safety scan passed (D-401), and it
+always runs in the visitor's browser only (the compiler's client wrapper), never in Node on FORGE's machine."""
 import json
 from typing import Callable
 
 from agents import preview
 from agents.file_store import active_store
+from agents.frontend_generator import code_scan
 from agents.frontend_generator.compiler import Site, _name, compile_site, input_summary
 from agents.frontend_generator.custom_writer import Part, parts_to_write, write_parts
 from agents.frontend_generator.gate import GateResult, run_gate
@@ -60,8 +62,10 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
         for part, accepted, why, usage in write_parts(parts, budget_usd):
             usages.append(usage)
             if accepted:
-                part_files[part.section_id], fixes, _ = postprocess(accepted, part.folder)
-                say(f"Wrote {part.name} (AI)" + (f", {len(fixes)} small fixes by code" if fixes else ""))
+                part_files[part.section_id], fixes, issues = postprocess(accepted, part.folder)
+                left = sum(len(v) for v in issues.values())    # D-401: kept and said; the gate's fix rounds take them
+                say(f"Wrote {part.name} (AI)" + (f", {len(fixes)} small fixes by code" if fixes else "")
+                    + (f", {left} code-check issue{'s' if left > 1 else ''} for the gate" if left else ""))
             else:
                 not_written.add(part.section_id)
                 say(f"Could not write {part.name} ({why}); a plain section takes its place")
@@ -83,17 +87,24 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
     written = {p.section_id: p for p in parts if p.section_id in part_files}
     stats = report if report is not None else {}
     stats.update(parts=len(parts), written=len(written), write_failures=len(parts) - len(written), variant_failures=failed_variants, rounds=0, check_rounds=0,
-                 code_fixes=0, fallbacks=[], builds=0, gate_message="")
+                 safety_rounds=0, code_fixes=0, fallbacks=[], builds=0, gate_message="")
 
     def compile_with(keep: dict[str, Part]) -> dict[str, str]:
         return compile_site(plan, business_type, request_id,
                             {sid: {"module": p.module, "export_name": p.export_name, "variant": p.kind == "variant"}
                              for sid, p in keep.items()}, details)
 
-    if live and written:
-        files = compile_with(written)
-        live.write({**files, **{p: c for f in part_files.values() for p, c in f.items()}})
-        say("Custom parts added to the live preview")
+    if live and written:                            # D-401: only parts the safety scan passed reach the preview
+        try:
+            shown = {sid: p for sid, p in written.items()
+                     if not code_scan.scan_files(part_files[sid], p.folder, p.allowed_imports)}
+        except code_scan.ScanUnavailable:
+            shown = {}
+        if shown:
+            files = compile_with(shown)
+            live.write({**files, **{p: c for sid in shown for p, c in part_files[sid].items()}})
+            say("Custom parts added to the live preview" + ("" if len(shown) == len(written)
+                                                            else " (the others wait for the safety check)"))
 
     status, model_paths, outcomes = "done", set(), []
     if config.build_gate:
@@ -103,7 +114,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
                      build_id=f"gate-{request_id[-12:]}")
         usages += g.usage
         files = g.files
-        stats.update(rounds=g.rounds, check_rounds=g.check_rounds, code_fixes=g.code_fixes, builds=g.builds, gate_message=g.message,
+        stats.update(rounds=g.rounds, check_rounds=g.check_rounds, safety_rounds=g.safety_rounds, code_fixes=g.code_fixes, builds=g.builds, gate_message=g.message,
                      fallbacks=[f"{name}: {why}" for name, why in g.fallbacks])
         model_paths = {p for sid in g.written for p in files if p.startswith(g.written[sid].folder)}
         model_parts = {p.section_id for p in parts} | {c.section_id for c in customised}

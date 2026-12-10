@@ -123,16 +123,13 @@ def test_base_props_kept():
 
 
 def test_base_imports_allowed_new_import_flagged():
-    from agents.frontend_generator.postprocess import postprocess
+    from agents.frontend_generator.code_scan import scan_files                      # the safety scan decides (D-401)
     code = 'import { useCart } from "@/lib/cart"\nexport function A() { const c = useCart(); return <p>{String(c)}</p> }\n'
-    _, _, issues = postprocess({"components/custom/v/v.tsx": code}, "components/custom/v/")
-    assert issues                                                                    # refused for a model-written part
-    _, _, issues = postprocess({"components/custom/v/v.tsx": code}, "components/custom/v/",
-                               patcher.imports_of('import { useCart } from "@/lib/cart"'))
-    assert not issues                                                                # allowed: the library file had it
-    _, _, issues = postprocess({"components/custom/v/v.tsx": code.replace("@/lib/cart", "left-pad")},
-                               "components/custom/v/", patcher.imports_of('import {a} from "@/lib/cart"'))
-    assert issues
+    assert scan_files({"components/custom/v/v.tsx": code}, "components/custom/v/")   # refused for a model-written part
+    assert not scan_files({"components/custom/v/v.tsx": code}, "components/custom/v/",
+                          patcher.imports_of('import { useCart } from "@/lib/cart"'))  # allowed: the library file had it
+    assert scan_files({"components/custom/v/v.tsx": code.replace("@/lib/cart", "left-pad")},
+                      "components/custom/v/", patcher.imports_of('import {a} from "@/lib/cart"'))
 
 
 @pytest.mark.parametrize("added", ["<div dangerouslySetInnerHTML={{ __html: x }} />", "const a = eval('1')",

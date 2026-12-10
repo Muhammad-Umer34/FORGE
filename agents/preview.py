@@ -4,7 +4,8 @@ Live preview of a generated site (D-240): `next dev` on FORGE's server, in a bui
 (template, catalogue, the site's files, a link to the shared packages). The studio shows it in a frame. Files
 written later go into the same folder, and the dev server's WebSocket updates the open page, so the owner watches
 the site appear page by page. Uses webpack, as in the WebContainers spike (Turbopack refuses the linked packages
-in dev). Every file is made by code (no model-written code yet), and the server listens on 127.0.0.1 only.
+in dev). The server listens on 127.0.0.1 only. Model-written parts reach it only after the safety scan passed, and they
+are loaded with `ssr: false`, so the dev server never runs them; only the browser showing the preview does (D-401).
 """
 import json
 import re

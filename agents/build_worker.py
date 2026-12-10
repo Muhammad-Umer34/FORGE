@@ -9,8 +9,9 @@ and shared (no install per build, P9). Then the gate ladder runs: `tsc --noEmit`
 Safety (P8, P14): a time limit per step, after which the whole process tree is killed; the build's environment
 holds only the system variables Node needs, never FORGE's secrets; files may be written only inside the build folder
 and never over the template's or the catalogue's files; at most MAX_PARALLEL builds at once and one per user.
-shortcut: no network blocking yet (only allowed packages, already installed, so nothing is downloaded); Docker adds
-it before real users (plan §3, "What is not in Phase 3").
+Model-written code is never run here: it passes the safety scan first and the site loads it with `ssr: false`, so
+`tsc` and `next build` only read and bundle it (D-401). shortcut: no network blocking for the build itself (only
+allowed packages, already installed, so nothing is downloaded); Docker adds it before real users.
 """
 import asyncio
 import os

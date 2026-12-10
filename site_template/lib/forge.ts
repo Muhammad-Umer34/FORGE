@@ -1,5 +1,7 @@
 // How the site's server reaches its data (D-247): every form and list goes through FORGE's site data API with this
-// site's secret key. Only route handlers import this file; the key never reaches the browser.
+// site's secret key. Only route handlers and server pages (lib/site-lists.ts) import this file, and model-written
+// parts may not import it (the safety scan, D-401). FORGE_SITE_KEY has no NEXT_PUBLIC_ prefix, so Next never puts it
+// in a browser bundle; the check below also stops any browser use.
 
 const TIMEOUT_MS = 20_000          // the first request of a minute may wait for a new database connection
 
@@ -9,6 +11,7 @@ export interface ForgeAnswer {
 }
 
 function connected(): { url: string; key: string } | null {
+  if (typeof window !== "undefined") return null      // never in the browser (D-401)
   const url = process.env.FORGE_API_URL
   const key = process.env.FORGE_SITE_KEY
   return url && key ? { url: url.replace(/\/$/, ""), key } : null

@@ -9,12 +9,12 @@ needs_lucide = pytest.mark.skipif(not (TEMPLATE / "node_modules" / "lucide-react
                                   reason="site_template packages not installed")
 
 
-def test_unused_imports_are_removed_and_foreign_ones_reported():
+def test_unused_imports_are_removed_and_foreign_ones_left_to_the_safety_scan():
     code = ('import { useState, useEffect } from "react"\nimport { Button } from "@/components/ui/button"\n'
             'import axios from "axios"\n\nexport function A() { const [x] = useState(0); return <div>{x}</div> }\n')
     out, fixes, issues = fix_imports(code, FOLDER)
     assert 'import { useState } from "react"' in out and "@/components/ui/button" not in out
-    assert any("axios" in i for i in issues) and len(fixes) == 2
+    assert 'from "axios"' in out and not issues and len(fixes) == 2    # code_scan.py blocks it (D-401)
 
 
 @needs_lucide

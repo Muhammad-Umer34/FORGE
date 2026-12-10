@@ -177,8 +177,9 @@ def test_an_ai_part_that_calls_the_api_is_caught_and_refused_when_written():
     assert failed(site(salon_plan(), add, {path}), "I9")
     part = Part(section_id="home.gallery", kind="custom", name="Gallery", file=path, export_name="Gallery",
                 props_code="")
-    files, why = accept(part, {path: 'export function Gallery() { const k = process.env.FORGE_SITE_KEY; return null }'})
-    assert files is None and "process.env" in why
+    from agents.frontend_generator.code_scan import scan_model_code                  # D-401: the hard gate
+    found = scan_model_code('export function Gallery() { const k = process.env.FORGE_SITE_KEY; return null }', path)
+    assert found and "process" in found[0].rule
 
 
 def test_a_link_to_a_missing_page_and_a_missing_page_file_are_caught():

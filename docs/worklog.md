@@ -6,6 +6,13 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-10 · forge-next, Plan A Phase 1: model-written code made safe (D-401)
+- Branch `feat/build-flex` from `forge-next`. New `agents/frontend_generator/code_scan.py` and `scan_code.mjs` (the scan), `gate.py` (stage S: one safety fix round, then the fallback; every fix scanned), `postprocess.py` ("use client" on every model file; import problems left to the scan), `custom_writer.py` (prompt names the rules and `safeEmbed`; `accept` no longer uses the I9 regex), `compiler.py` (browser-only wrapper per model part), `agent.py` (issues kept, only scanned parts reach the preview, `safety_rounds` in the report), `site_template/lib/utils.ts` (`safeEmbed`, `EMBED_PREFIXES`), `site_template/lib/forge.ts` (browser guard), comments in `preview.py` and `build_worker.py`.
+- Checked: new `tests/test_code_scan.py` (44 hostile snippets refused, 10 normal parts pass, the embed list matches the template, `import fs` ends as the fallback after one fix round with a clear line, an unsafe later fix is thrown away, no Node = no model code); `tests/test_custom_writer.py` builds a site whose part throws when loaded (a direct import breaks `next build`, the wrapper builds); updated gate, postprocess, patcher, integration-check tests. Full offline suite 1459 passed.
+- Left: custom parts still have no data (Phase 3 adds `@/lib/site-data` to the allow-list); no paid run.
+
+---
+
 ## 2026-12-10 · forge-next, Plan A Phase 0: the contract commit (D-400)
 - Branch `forge-next` from main 8c207a5. Exactly section 6 of `FORGE-SHARED-CONTRACT.md` plus the 12-request set (`scripts/unusual_requests.json`).
 - `agents/state.py` (locale, feature page/data/visitor action, fact label, any page name, `theme_source`, larger limits, `STATE_VERSION` 3), `backend/core/config.py` (four flags on by default), `tests/conftest.py` (preview, build gate, database off in tests), `components/unsupported_capabilities.json` (`kind` on all 30), `agents/catalogue.py` (`impossible_capabilities`, `custom_ok_capabilities`, kind checked on load), new `agents/orchestrator/progress.py`, `backend/models/requests.py` + `backend/services/requests.py` + `backend/routes/requests.py` (`planning`, `built`), new migration `0013_planning_built_statuses.py`, `frontend/src/types/request.ts` (`ProgressEvent`, statuses), small studio changes so `built`/`planning` show like `planned`/`processing` (`ForgeStudio.tsx`, `OutcomeView.tsx`, `RequestHistory.tsx`), `.gitattributes`, deleted vector search files.
