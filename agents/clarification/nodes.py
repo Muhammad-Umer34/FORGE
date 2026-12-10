@@ -203,6 +203,8 @@ def _front_reply(c: ClarificationState, limits: Limits, request: str, has_summar
     to the agent. No tools, so it can change nothing; it sees only the last few messages. None: the agent answers."""
     if has_summary or not gateway.front_enabled() or (c.chat and chat_messages_left(c, limits) == 0):
         return None                                        # the summary is open or the chat is at its end: the agent handles it
+    if any(t.who == "forge" for t in c.chat):
+        return None      # FORGE has asked something, so the owner's message answers it: the agent must read it (D-337)
     newest = c.chat[-1].text if c.chat and c.chat[-1].who == "owner" else request
     if len(newest) > FRONT_MAX_CHARS:                      # a long message is a real request, never small talk
         return None

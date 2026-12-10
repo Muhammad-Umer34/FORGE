@@ -15,6 +15,7 @@ Rules every changing tool follows:
 No business type, wish or feature is named in this file: look-ups score the catalogue and the sheet by the words they
 share with the question (rarer words count more), and everything else reads the catalogue and the recipes.
 """
+import json
 import math
 import re
 from collections import Counter
@@ -368,9 +369,12 @@ class Toolbox:
                  f"Page: {f.main_page or 'every page'}."]
         for rid in data_patterns.recipes_for(f.feature_id, self.c.business_type)[:1]:
             recipe = data_patterns.load()[rid]
+            lines.append("The data choices below change this form and win over the text above (for example a date the "
+                         "text calls required is not asked when orders start right away).")
             for s in recipe["switches"]:
                 options = ", ".join(f"{o['value']} ({o['label']})" for o in s["options"])
-                lines.append(f"Data choice {rid}.{s['id']}: {s.get('question', s['id'])} Options: {options}.")
+                lines.append(f"Data choice {rid}.{s['id']}: {s.get('question', s['id'])} Options: {options}."
+                             + self._applies(rid, recipe, s["id"]))
             for e in recipe["entities"]:
                 steps = _status_tables().get(e["name"])
                 if steps:
@@ -378,6 +382,28 @@ class Toolbox:
                                  f"through {' or '.join(', '.join(v) for v in steps['variants'])} (first: {steps['start']}). "
                                  "Change them with set_status_steps; the dashboard builds exactly the steps saved.")
         return ToolResult("\n".join(lines))
+
+    def _applies(self, rid: str, recipe: dict, switch_id: str) -> str:
+        """When a choice only matters under other choices (its value is used only by rules or fields with a `when`), say
+        so, and whether it applies to the choices saved now: a model told "notice: 2 hours" with no condition reads it as
+        a rule for every order (D-338)."""
+        uses = [x for x in recipe.get("rules", []) + [f for e in recipe["entities"] for f in e["fields"]]
+                if f"${switch_id}" in json.dumps(x.get("params", x))]
+        conds = [x.get("when") for x in uses]
+        if not uses or not all(conds):
+            return ""
+        saved = {k.partition(".")[2]: v for k, v in self.c.data_choices.items() if k.startswith(rid + ".")}
+
+        def holds(when: dict) -> bool | None:
+            got = [saved.get(k) for k in when]
+            if None in got:
+                return None
+            return all(v in (w if isinstance(w, list) else [w]) for v, w in zip(got, when.values()))
+        text = " or ".join(", ".join(f"{k} = {'/'.join(v) if isinstance(v, list) else v}" for k, v in w.items()) for w in conds)
+        state = [holds(w) for w in conds]
+        now = (" It does NOT apply to this site now; never mention it to the owner." if all(x is False for x in state)
+               else " It applies now." if any(state) else "")
+        return f" Only used when {text}.{now}"
 
     def check_limit(self, a: CheckLimit) -> ToolResult:
         cat = self.cat

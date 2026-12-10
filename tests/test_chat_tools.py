@@ -480,3 +480,17 @@ def test_order_timing_decides_whether_the_order_form_asks_for_a_date(timing, for
         assert field.required is required
     line = bf._timing_line(b.c.profile[0], "Your choice", locked)
     assert line.status == "Your choice"
+
+
+def test_a_data_choice_used_only_under_another_choice_says_so_and_is_hidden_when_it_does_not_apply():
+    from agents.catalogue import load_catalogue
+    from agents.clarification.tools import FeatureDetails, Toolbox
+    from agents.state import ClarificationState, Limits
+    c = ClarificationState(business_type="restaurant")
+    tb = Toolbox(c, load_catalogue(), Limits(), "x")
+    line = lambda: next(l for l in tb.feature_details(FeatureDetails(feature_id="order-request")).content.splitlines() if ".prep_hours" in l)
+    assert "Only used when pickup_time = yes." in line() and "NOT apply" not in line()
+    c.data_choices["orders.pickup_time"] = "no"                       # right away: no notice is ever asked (D-338)
+    assert "does NOT apply" in line()
+    c.data_choices["orders.pickup_time"] = "yes"
+    assert "applies now" in line()

@@ -81,14 +81,15 @@ def test_a_request_goes_to_the_agent(graph, monkeypatch):
     assert pending(result)["type"] == "chat" and len(agent.attempts) == 1
 
 
-def test_the_front_sees_the_chat_so_far(graph, monkeypatch):
-    calls = front(monkeypatch, None)
+def test_an_answer_to_forges_question_goes_straight_to_the_agent(graph, monkeypatch):
+    front(monkeypatch, None)                                  # the first message: handed over
     agent = ScriptedModel(say("", SAVE_BAKERY, ask("Pick up or delivery?", "Pick up", "Delivery")),
                           say("", ask("Anything else?")))
     result, config = begin(graph, monkeypatch, agent)
+    later = front(monkeypatch, "No problem, we can do that later.")     # would answer as small talk, if it were asked
     from langgraph.types import Command
-    graph.invoke(Command(resume={"text": "pick up"}), config)
-    assert len(calls) == 2 and len(calls[1]) == 3 and calls[1][-1].endswith("pick up\n</user_text>")
+    graph.invoke(Command(resume={"text": "Both later"}), config)        # a short reply, but it answers FORGE (D-337)
+    assert later == [] and len(agent.attempts) == 2
 
 
 def test_a_long_request_never_reaches_the_front_model(graph, monkeypatch):
@@ -97,3 +98,9 @@ def test_a_long_request_never_reaches_the_front_model(graph, monkeypatch):
     long_request = "I run a restaurant in Lahore with delivery, a menu, reservations and a gallery. " * 3
     result, config = begin(graph, monkeypatch, agent, prompt=long_request)
     assert calls == [] and len(agent.attempts) == 1 and pending(result)["type"] == "chat"
+
+
+def test_a_streamed_replys_joined_model_name_is_one_name():
+    assert gateway._one_name("openai/gpt-6-lunaopenai/gpt-6-luna") == "openai/gpt-6-luna"
+    assert gateway._one_name("anthropic/claude-haiku-5.5" * 3) == "anthropic/claude-haiku-5.5"
+    assert gateway._one_name("gemini-4-hydrogen") == "gemini-4-hydrogen" and gateway._one_name(None) is None

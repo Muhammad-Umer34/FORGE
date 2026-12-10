@@ -559,11 +559,21 @@ def _langchain_once(model: str, schema: type[T] | None, messages: list, task: st
     return result
 
 
+def _one_name(name: str | None) -> str | None:
+    """A streamed reply is the sum of its chunks, and LangChain joins their model names: "m" + "m" -> "mm". Undo that."""
+    if not name:
+        return name
+    for size in range(1, len(name) // 2 + 1):
+        if len(name) % size == 0 and name[:size] * (len(name) // size) == name:
+            return name[:size]
+    return name
+
+
 def _fill_langchain_record(model: str, raw, record: CallRecord) -> None:
     """Model, call id, token counts and cost of a LangChain reply, onto the attempt's record."""
     meta = getattr(raw, "usage_metadata", None) or {}
     response = getattr(raw, "response_metadata", None) or {}
-    record.model_used = response.get("model_name")
+    record.model_used = _one_name(response.get("model_name"))
     record.provider_call_id = response.get("id")
     if meta:
         details = meta.get("input_token_details") or {}
