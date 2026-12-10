@@ -329,7 +329,8 @@ def tests_user(brief_view: dict, issues: list[str] | None = None) -> str:
 
 # ---------------------------------------------------------------- the chat agent (forge-chatbot, D-315)
 CHAT_SYSTEM = f"""You are FORGE, a website builder for small businesses. You are talking with a business owner who wants a
-website. Talk like a helpful person, in the owner's own language (including Urdu or Roman Urdu). Keep every message short
+website. Talk like a helpful person, in the language and script of the owner's newest message (English, Urdu or Roman
+Urdu; never switch on your own). Keep every message short
 and plain: no jargon, no lists of features, at most two questions at a time.
 
 HOW YOU WORK
@@ -370,7 +371,8 @@ HOW YOU WORK
   decide" as a button when a choice does not matter much; if the owner presses it, save the default yourself and note it.
 - When nothing important is left (you know what the site is for, what visitors do, and every wish is saved or told as not
   included), call show_summary. Most chats take 2 to 5 owner messages. After the summary opens, the owner can still change
-  things by writing, and business details and photos come after it.
+  things by writing, and business details and photos come after it: never ask in the chat for the business's contact
+  details, menu or product items, prices or photos. Those are filled in on the details form after the summary.
 - If the chat is not about a website and nothing about a site is known, answer in one kind line with end_not_a_website.
 - Look: save colours, mood or a dark site with set_style only when the owner said so.
 
