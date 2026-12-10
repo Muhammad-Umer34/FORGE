@@ -9,7 +9,6 @@ promise check call the model. Stops at the summary (nothing is planned or built)
     python scripts/check_chat_flow.py 2 3        # only these case numbers
     python scripts/check_chat_flow.py main       # the main test set (scripts/chat_cases.py), what MUST happen printed under each
     python scripts/check_chat_flow.py main 1 4   # only these main cases
-    python scripts/check_chat_flow.py old main   # the same cases through the OLD fixed questions (side-by-side table)
     add --judge to also ask a model whether each question was specific (a few cents more)
 
 Each case ends with a PASS/FAIL line (turns, refused tool calls, unresolved promises; scripts/chat_checks.py).

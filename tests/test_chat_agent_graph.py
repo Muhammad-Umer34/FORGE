@@ -24,6 +24,7 @@ from test_planning import any_brief_planner
 
 REQUEST = "I run a small bakery in Johar Town. People should order cakes on the site."
 CHAT = Limits(chat_agent=True)
+MODEL_CHECK = Limits(chat_agent=True, model_promise_check=True)     # D-466: the model reading is opt-in
 
 
 @pytest.fixture
@@ -108,7 +109,7 @@ def test_the_summary_waits_for_the_promise_check_and_findings_go_back_to_the_age
         *steps(SAVE_BAKERY, SAVE_ORDERS, SUMMARY),                  # the check finds a promise that is not saved
         say("", ask("I told you about a rewards card, but I cannot build one. Is that all right?", "Yes")))
     found = PromiseFindings(said_yes_not_saved=["a rewards card"])
-    result, config = begin(graph, monkeypatch, script, checks=found)
+    result, config = begin(graph, monkeypatch, script, checks=found, limits=MODEL_CHECK)
     assert pending(result)["type"] == "chat" and inner(graph, config).get("brief") is None
     assert "rewards card" in script.seen[2][-1][1] and "Fix these" in script.seen[2][-1][1]
     assert inner(graph, config)["clarification"].promise_checks == 1
@@ -117,7 +118,7 @@ def test_the_summary_waits_for_the_promise_check_and_findings_go_back_to_the_age
 def test_after_the_last_promise_check_findings_become_please_check_notes(graph, monkeypatch):
     script = ScriptedModel(*steps(SAVE_BAKERY, SAVE_ORDERS, SUMMARY), say("", SUMMARY), say("", SUMMARY))
     found = PromiseFindings(asked_not_covered=["a delivery tracker"])
-    result, config = begin(graph, monkeypatch, script, checks=found)
+    result, config = begin(graph, monkeypatch, script, checks=found, limits=MODEL_CHECK)
     screen = pending(result)
     assert screen["type"] == "confirmation" and any("Please check: " in a and "delivery tracker" in a for a in screen["assumptions"])
     assert inner(graph, config)["clarification"].promise_checks == 3

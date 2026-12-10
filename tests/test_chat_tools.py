@@ -462,9 +462,10 @@ def test_add_visitor_call_refuses_a_second_one_with_the_same_title_and_remove_wo
 
 def test_the_chat_prompt_asks_for_no_tools_on_an_empty_message_and_for_batched_tools():
     from agents.clarification import prompts, profile
-    text = prompts.chat_system(CAT, profile.key_help(), "draft")
+    text = prompts.chat_system(CAT, profile.key_help())
     assert "call no tool except reply(kind=wait)" in text and "together in one step" in text
-    assert "reply always goes alone" in text and "do not call look_up(kind=draft) at the start" in text
+    assert "put reply in that same step" in text and "do not call look_up(kind=draft) at the" in text
+    assert "THE DRAFT RIGHT NOW" not in text and "THE DRAFT RIGHT NOW" in prompts.chat_context("draft")   # D-467
 
 
 @pytest.mark.parametrize("timing,form_has_date,required", [("asap", False, None), ("later", True, True), ("both", True, False)])

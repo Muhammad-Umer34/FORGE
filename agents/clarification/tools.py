@@ -563,6 +563,10 @@ class _SevenTools:
                                                       alternative=a.alternative))
 
     def reply(self, a: Reply) -> ToolResult:
+        if self._step_aware and self._refused_in_step and a.kind != "end":   # D-467: a tool in this step was not saved
+            reasons, self._refused_in_step = self._refused_in_step, []
+            return self._no("reply waits: a tool in this step was not saved (" + "; ".join(r[:160] for r in reasons[:3])
+                            + "). Fix the call or tell the owner, then reply.")
         if a.kind == "wait":
             return self.ask_owner(AskOwner(message=a.message, quick_replies=a.buttons))
         if a.kind == "end":
@@ -587,6 +591,8 @@ class Toolbox(_SevenTools):
         self.outbox: Outbox | None = None
         self.brief: ClarifiedBrief | None = None
         self.summary_line = ""                      # reply(summary): the line shown with the summary (D-342)
+        self._refused_in_step: list[str] = []       # D-467: refusals the model has not seen yet, cleared by reply
+        self._step_aware = False                    # True once the agent loop reports its steps (new_step)
         self._tools: dict[str, tuple[str, type[BaseModel], Callable]] = {}
         for name, args, text, fn in (
             ("find_features", FindFeatures, "Library features whose description fits a need, with what each does.", self.find_features),
@@ -627,6 +633,10 @@ class Toolbox(_SevenTools):
             self._tools[name] = (text, args, fn)
 
     # ---- running
+    def new_step(self, _n: int) -> None:
+        """A new model step: refusals of earlier steps were read by the model, so they no longer hold reply back."""
+        self._refused_in_step, self._step_aware = [], True
+
     def specs(self) -> list[ToolSpec]:
         return [ToolSpec(name=n, description=d, args=a) for n, (d, a, _) in self._tools.items() if n in PUBLIC_TOOLS]
 
@@ -634,6 +644,8 @@ class Toolbox(_SevenTools):
         """The gateway's `run_tool`. A refusal is a normal answer the agent reads; every call is logged."""
         result = self._tools[name][2](args)
         tool_logged(name, not result.content.startswith("Not saved"), args.model_dump_json(exclude_none=True), result.content)
+        if name != "reply" and name in PUBLIC_TOOLS and result.content.startswith("Not saved"):
+            self._refused_in_step.append(result.content.removeprefix("Not saved: "))
         if self.notify and (note := self._note(name, args, result)):
             self.notify(note)
         return result

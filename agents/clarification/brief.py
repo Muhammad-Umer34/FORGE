@@ -490,7 +490,7 @@ def theme_preview(brief: ClarifiedBrief, c: ClarificationState) -> dict:
 
 def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: Limits, edit_allowed: bool) -> dict:
     """The confirmation screen (v6 Section 12). Built by code; shown at the second interrupt."""
-    can_change = edit_allowed and (limits.chat_agent or c.confirmation.edits_used < limits.max_confirmation_edits)   # D-315: the chat has its own limit
+    can_change = edit_allowed                                   # D-458: a change is a chat message, counted by the chat
     selected = chosen_theme(c)["theme_id"]
     # D-309 (KI-67): a left-out wish is told once, by its "Left out" line; its assumption stays in the brief (logged)
     told = {f'"{t.owner_words}" left out' for t in c.wish_talks if t.outcome == "left_out"}
@@ -515,8 +515,7 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
         "business_type": brief.business_type,
         "theme_preview": theme_preview(brief, c),
         "business_details_note": "Your business details (name, phone, photos) are collected in the next step.",
-        "edits_left": (max(0, limits.max_chat_messages - 1 - sum(1 for t in c.chat if t.who == "owner")) if limits.chat_agent
-                       else max(0, limits.max_confirmation_edits - c.confirmation.edits_used)) if edit_allowed else 0,
+        "edits_left": max(0, limits.max_chat_messages - 1 - sum(1 for t in c.chat if t.who == "owner")) if edit_allowed else 0,
         "actions": (["confirm", "edit", "cancel"] if can_change else ["confirm", "cancel"])
                    + (["theme_source"] if any(sources_left(c).values()) else []),
         "theme_notice": c.theme_notice,

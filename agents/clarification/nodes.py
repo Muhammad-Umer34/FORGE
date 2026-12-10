@@ -146,6 +146,24 @@ def _chat_history(request: str, c: ClarificationState) -> list[AgentMessage]:
     return messages
 
 
+def code_promise_findings(c: ClarificationState, cat: Catalogue, request: str) -> list[str]:
+    """The promise check in code (D-466): anything on the impossible list that came up in the chat, from the owner or
+    from FORGE, must be saved as not included; every custom part has its page and what a visitor does with it."""
+    flagged = {i.resolved_to for i in c.requested_items if i.resolution == "unsupported"}
+    talk = [request] + [t.text for t in c.chat]
+    findings = []
+    for cap_id in dict.fromkeys(filter(None, (grounding._phrase_capability(text, cat) for text in talk))):
+        if cap_id not in flagged:
+            cap = cat.capabilities[cap_id]
+            findings.append(f"'{cap.phrases[0]}' ({cap_id}) came up in the chat and FORGE cannot build it: tell the owner "
+                            "in one line and save it with flag(kind=not_included)")
+    for item in grounding.custom_items(c):
+        fit = item.fit
+        if fit and (not fit.page or not fit.visitor_action):
+            findings.append(f"the custom part '{fit.agreed_name or item.text}' needs its page and what a visitor does with it")
+    return findings
+
+
 def _promise_check(state: GraphState, c: ClarificationState, cat: Catalogue, limits: Limits, tb: Toolbox,
                    spent: list[UsageSummary]):
     """The check before the summary (plan 5.5, check 4): one small model call reads the chat and the draft and lists what
@@ -153,17 +171,19 @@ def _promise_check(state: GraphState, c: ClarificationState, cat: Catalogue, lim
     `max_promise_checks` findings go back to the agent to fix; after that they are shown as "please check" notes."""
     def check(_c: ClarificationState, brief) -> list[str]:
         c.promise_checks += 1
-        talk = [("owner", _prompt(state))] + [(t.who, t.text) for t in c.chat]
-        try:
-            out, usage = _call(state, c, PromiseFindings, prompts.PROMISE_SYSTEM,
-                               prompts.promise_user(talk, tb.view_draft(None).content, cat.unsupported_summary(), cat.every_site_summary()))
-        except InvalidOutputError as error:                 # a broken check never blocks the owner
-            spent.append(_spent(error))
-            return []
-        spent.append(usage)
-        findings = ([f"you told the owner yes, but it is not saved: {x}" for x in out.said_yes_not_saved]
-                    + [f"the owner asked for it and it is neither saved nor told as not included: {x}" for x in out.asked_not_covered]
-                    + [f"you said yes to something on the cannot list: {x}" for x in out.said_yes_to_cannot])
+        findings = code_promise_findings(c, cat, _prompt(state))
+        if limits.model_promise_check and not findings:     # D-466: the model reading is optional, off by default
+            talk = [("owner", _prompt(state))] + [(t.who, t.text) for t in c.chat]
+            try:
+                out, usage = _call(state, c, PromiseFindings, prompts.PROMISE_SYSTEM,
+                                   prompts.promise_user(talk, tb.view_draft(None).content, cat.unsupported_summary(), cat.every_site_summary()))
+            except InvalidOutputError as error:             # a broken check never blocks the owner
+                spent.append(_spent(error))
+                return []
+            spent.append(usage)
+            findings = ([f"you told the owner yes, but it is not saved: {x}" for x in out.said_yes_not_saved]
+                        + [f"the owner asked for it and it is neither saved nor told as not included: {x}" for x in out.asked_not_covered]
+                        + [f"you said yes to something on the cannot list: {x}" for x in out.said_yes_to_cannot])
         if c.promise_checks <= limits.max_promise_checks:
             return findings + ["Fix these with tools or tell the owner, then call show_summary again."] * bool(findings)
         c.assumptions += [Assumption(text=f"Please check: {x}", reason="Found when the summary was prepared.") for x in findings]
@@ -214,11 +234,15 @@ def agent_turn(state: GraphState) -> dict:
         text, stopped = "", "tool"
         usage = UsageSummary()
     else:
-        system = prompts.chat_system(cat, profile.key_help(), tb.view_draft(None).content,
-                                     briefs.theme_candidates(c) if c.business_type else None)
-        turn = run_agent_turn("clarification_chat", system, _chat_history(request, c), tb.specs(), tb.run,
+        system = prompts.chat_system(cat, profile.key_help())            # fixed for the whole chat: cacheable (D-467)
+        history = _chat_history(request, c)
+        context = prompts.chat_context(tb.view_draft(None).content, briefs.theme_candidates(c) if c.business_type else None)
+        history[-1] = AgentMessage(role="user", content=f"{history[-1].content}\n\n{context}")
+        turn = run_agent_turn("clarification_chat", system, history, tb.specs(), tb.run,
                               max_steps=limits.max_chat_steps, budget_usd=budget_left(state),
                               last_step_tools={"reply"},    # never end a turn with nothing said (D-335, D-342)
+                              ender_shares_step=True,       # D-467: reply runs last in the same step; the toolbox guards it
+                              on_step=tb.new_step,
                               stream_to=("reply", "message", stream) if (stream := _stream_writer()) else None)   # D-336
         usage = _summary(turn.usage)
         text, stopped = turn.text, turn.stopped_by
@@ -425,25 +449,30 @@ def apply_confirmation(state: GraphState) -> dict:
 
 # ---------------------------------------------------------------- N15 - N17
 def generate_tests(state: GraphState) -> dict:
+    """Ready parts get tests written by code from the catalogue (D-465); the model is called only when the brief has
+    custom parts, and it sees only those."""
     c, limits, _ = _ctx(state)
     brief: ClarifiedBrief = state["brief"].model_copy(deep=True)
-    view = briefs.brief_view_for_model(brief)
     total = UsageSummary()
-    issues: list[str] | None = None
-
-    for attempt in range(2):                 # first try + one regeneration with the issues listed
-        if attempt and c.calls_used >= limits.call_hard_cap:
-            break
-        try:
-            out, usage = _call(state, c, GeneratedTests, prompts.TESTS_SYSTEM,
-                               prompts.tests_user(view, issues))
-        except InvalidOutputError as error:
-            return {"clarification": _fail(c, "generate_tests", "system", str(error)),
-                    "usage": sum_usage(total, _spent(error))}
-        total = sum_usage(total, usage)
-        tests, issues = acceptance.validate_tests(out.tests, brief)
-        if not issues:
-            break
+    drafts = acceptance.template_tests(brief)
+    tests, issues = acceptance.validate_tests(drafts, brief)
+    custom = [f for f in brief.features if f.tier == "custom"]
+    if custom:
+        only = brief.model_copy(update={"features": custom, "pages": [], "unsupported": []})
+        view = briefs.brief_view_for_model(only)
+        for attempt in range(2):             # first try + one regeneration with the issues listed
+            if attempt and c.calls_used >= limits.call_hard_cap:
+                break
+            try:
+                out, usage = _call(state, c, GeneratedTests, prompts.TESTS_SYSTEM,
+                                   prompts.tests_user(view, issues and [i for i in issues if any(f.id in i for f in custom)]))
+            except InvalidOutputError as error:
+                return {"clarification": _fail(c, "generate_tests", "system", str(error)),
+                        "usage": sum_usage(total, _spent(error))}
+            total = sum_usage(total, usage)
+            tests, issues = acceptance.validate_tests(drafts + [t for t in out.tests if t.requirement_ref in {f.id for f in custom}], brief)
+            if not issues:
+                break
 
     coverage = [i for i in issues or [] if i.startswith("no ")]
     if coverage:

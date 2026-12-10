@@ -905,8 +905,8 @@ class Limits(BaseModel):
     max_data_edits: int = 15                   # structured edits on the review screen, no model call (D-244)
     max_wish_followups: int = 2                # follow-up questions per wish talk, inside max_questions (D-306)
     wish_talk: bool = True                     # False: wishes take the old path exactly (D-306; nothing reads it on Day 1)
-    chat_agent: bool = False                   # True: the clarification is a chat with tools (forge-chatbot, D-315); False: the old graph.
-    # The app sets it from FORGE_CHAT_AGENT, which is on by default since D-400; runs built without a config keep the old graph
+    chat_agent: bool = False                   # read by nothing in the clarification since D-458: the chat is the only path
+    model_promise_check: bool = False          # True: a model call also reads the chat before the summary (D-466); code always checks
     max_chat_steps: int = 8                    # tool steps per owner message
     max_chat_messages: int = 40                # owner messages per chat, the first request included (the contract's
     # "max_owner_messages"; raised by D-400)
