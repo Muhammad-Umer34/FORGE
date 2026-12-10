@@ -90,7 +90,7 @@ def test_the_form_needs_a_built_site_and_follows_its_plan(project):
     keys = {f["key"] for g in body["groups"] for f in g["fields"]}
     # the services list and its categories are kept in Site data, so the form does not ask for them (D-268)
     assert keys == {"business_name", "logo", "photos"}
-    assert (body["required_filled"], body["required_total"]) == (0, 1) and body["values"] == {}
+    assert (body["required_filled"], body["required_total"]) == (0, 1) and body["values"] == {"business_name": "Salon"}   # the project name until changed
 
 
 def test_saving_checks_each_field_and_keeps_partial_answers(project):

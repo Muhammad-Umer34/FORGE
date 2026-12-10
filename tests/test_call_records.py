@@ -111,7 +111,7 @@ def test_each_attempt_is_written_and_cancelled_runs_keep_their_cost(openrouter):
                     {"p": project})).all()
             assert [r.status for r in rows] == ["invalid_output", "ok", "ok"]
             assert rows[0].provider == "openrouter" and rows[0].model == "openai/gpt-6-luna"
-            assert rows[2].agent == "planning" and rows[2].model == "anthropic/claude-sonnet-5.5"
+            assert rows[2].agent == "planning" and rows[2].model == gateway.model_for("planning")
             assert all(float(r.cost_usd) == pytest.approx(0.0004) and r.cost_source == "provider" for r in rows)
             assert rows[0].provider_call_id == "gen-x" and rows[0].input_tokens == 2_000
 
