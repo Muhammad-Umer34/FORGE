@@ -22,7 +22,7 @@ from backend.core.config import settings
 from agents.database_generator.routes import allows, recipe_named
 from backend.db.session import get_session
 from backend.db.tables import SiteAsset, SiteStorage
-from backend.services.site_data import SiteDataError, Storage, availability, list_public, run_recipe, submit
+from backend.services.site_data import SiteDataError, Storage, availability, list_public, run_recipe, submit, taken
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/site-data", tags=["Site data"])
@@ -175,6 +175,25 @@ async def get_free_times(table: str, request: Request, x_forge_site_key: str | N
     except SiteDataError as error:
         return _refused(error)
     return _answer(200, ok=True, times=times)
+
+
+@router.get("/{table}/taken")
+async def get_taken(table: str, request: Request, x_forge_site_key: str | None = Header(default=None),
+                    session: AsyncSession = Depends(get_session)):
+    """?field=car and the visitor's other picks (?slot=...): the options of that field already taken (data blocks)."""
+    storage = await _storage(session, x_forge_site_key)
+    if not storage:
+        return _refused(_NO_KEY)
+    if refused := _not_listed(storage, "taken", table, "This form has nothing to check."):
+        return refused
+    if busy := _limited(storage, "read", settings.LIMIT_SITE_READS_PER_10MIN):
+        return busy
+    picks = {k: v for k, v in request.query_params.items() if k != "field" and len(v) <= 64}
+    try:
+        ids = await asyncio.to_thread(taken, storage, table, request.query_params.get("field", ""), picks)
+    except SiteDataError as error:
+        return _refused(error)
+    return _answer(200, ok=True, taken=ids)
 
 
 @router.get("/photos/{photo_id}")

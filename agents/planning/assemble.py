@@ -86,8 +86,9 @@ def apply_patch(site: dict, data: dict | None, patch: PlanPatch) -> tuple[SiteDe
     if patch.footer_links is not None:
         s.footer_links = patch.footer_links
     d.recipes = _merge(d.recipes, patch.recipes, lambda r: r.pattern, patch.remove_recipes)
-    if patch.extra_fields is not None:
-        d.extra_fields = patch.extra_fields
+    for name in ("extra_fields", "drop_entities", "remove_fields", "remove_rules", "extra_rules", "owner_rules"):
+        if getattr(patch, name) is not None:          # each is replaced whole when the patch gives it
+            setattr(d, name, getattr(patch, name))
     d.entities = _merge(d.entities, patch.entities, lambda e: e.name, patch.remove_entities)
     d.routes = _merge(d.routes, patch.routes, lambda r: r.route_id, patch.remove_route_ids)
     d.form_rules = _merge(d.form_rules, patch.form_rules, lambda r: r.section_id)
@@ -371,7 +372,7 @@ def route_fields(plan: BuildPlan, added: set[str] = frozenset()) -> None:
         e = entities.get(r.entity or "")
         if not e or not e.pattern:
             continue
-        worked_out = {"status"} | {x.params.get("end") for x in e.rules if x.kind == "end_from_duration"}
+        worked_out = e.not_from_visitor()
         names = [f.name for f in e.fields if f.name not in worked_out]          # code fills these, not the visitor
         if r.method == "POST":
             sent = [f for f in r.request_fields if f in names]
@@ -591,7 +592,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
         + unplanned_changes(brief, comps),
         accessibility=list(fixed.ACCESSIBILITY_RULES),
     )
-    plan.data_entities, plan.data_recipes, plan.data_problems = data_patterns.build(data, brief.data_choices, brief.status_steps)
+    plan.data_entities, plan.data_recipes, plan.data_problems = data_patterns.build(data, brief.data_choices, brief.status_steps, brief.owner_rules)
     if start:                                            # code dealt the direction; the model only repaired fit (D-239)
         model = (site.direction or DesignDirection()).model_dump()
         chosen, plan.direction_changes = direction.settle(

@@ -187,8 +187,8 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
         {(screen.heard?.length ?? 0) > 0 && (
           <Section title="What we heard from you">
             <ul className="space-y-2">
-              {screen.heard?.map((line) => (
-                <li key={`${line.asked}-${line.status}`} className="rounded-lg bg-surface-sunk px-4 py-3">
+              {screen.heard?.map((line, i) => (
+                <li key={`${i}-${line.asked}-${line.status}`} className="rounded-lg bg-surface-sunk px-4 py-3">
                   <p className="text-[15px] text-ink">
                     <span className="font-medium">{line.status}: </span>
                     &ldquo;{line.asked}&rdquo;

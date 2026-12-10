@@ -26,7 +26,7 @@ class BackendBuildError(RuntimeError):
 
 # ---------------------------------------------------------------- what visitors fill in
 def worked_out(e: DataEntity) -> set[str]:
-    return {"status"} | {r.params.get("end") for r in e.rules if r.kind == "end_from_duration" and r.enabled}
+    return e.not_from_visitor()
 
 
 def label_field(e: DataEntity) -> str:
@@ -51,6 +51,40 @@ def _field(f: DataField, by_name: dict[str, DataEntity]) -> dict:
     if f.default is not None:
         spec["default"] = f.default
     return spec
+
+
+def _blocks(e: DataEntity, fields: list[dict], by_name: dict[str, DataEntity]) -> list[dict]:
+    """What the data blocks ask of the form (docs/data-building-blocks.md): a list narrowed by an earlier pick, options
+    a combination rule would refuse kept off, and worked-out values shown as they change."""
+    spec = {f["name"]: f for f in fields}
+    for r in e.rules:
+        p = r.params
+        if not r.enabled:
+            continue
+        if r.kind == "narrows" and p.get("field") in spec and p.get("by") in spec:
+            spec[p["field"]].setdefault("narrow", []).append({"by": p["by"], "match": p["match"]})
+        if r.kind == "unique_together":
+            others = [n for n in p.get("fields", [])]
+            for n in others:
+                if n in spec and spec[n]["kind"] == "reference":
+                    spec[n]["free"] = sorted(set(spec[n].get("free", [])) | {x for x in others if x != n and x in spec})
+    worked = [{"field": p["target"], "label": next((f.label for f in e.fields if f.name == p["target"]), p["target"]),
+               "kind": next((f.type for f in e.fields if f.name == p["target"]), "number"), "op": p["op"],
+               "terms": [_term(e, t, by_name) for t in p["terms"]]}
+              for r in e.rules if r.enabled and r.kind == "computed" for p in [r.params]]
+    return worked
+
+
+def _term(e: DataEntity, term: str, by_name: dict[str, DataEntity]) -> dict:
+    """A worked-out value's term for the form: a number, one of the form's own fields, or a field of a picked row."""
+    from agents.planning.data_patterns import computed_term
+    kind, parent, value = computed_term(e, term, by_name)
+    if kind == "number":
+        return {"number": float(value)}
+    if kind == "field":
+        return {"field": value}
+    link = str(term).partition(".")[0]
+    return {"field": link, "table": parent.name, "column": value}
 
 
 def child_of(entities: list[DataEntity], parent: DataEntity) -> tuple[DataEntity, str] | None:
@@ -82,6 +116,7 @@ def form_specs(plan: BuildPlan) -> dict[str, dict]:
             continue
         hidden = worked_out(e)
         fields = [_field(f, by_name) for f in e.fields if f.name not in hidden and not (f.type == "reference" and f.multiple)]
+        worked = _blocks(e, fields, by_name)
         for r in e.rules:                  # an address only for delivery (friend test D3): shown when its rule applies
             p = r.params
             asked = next((f for f in fields if f["name"] == p.get("when_field")), None)
@@ -91,6 +126,8 @@ def form_specs(plan: BuildPlan) -> dict[str, dict]:
         consent = rule.consent_required if rule else any(f.personal for f in e.fields)
         spec = {"table": e.name, "label": e.label, "fields": fields, "consent": consent,
                 "texts": {k: texts[f"{sid}.{k}"] for k in FORM_TEXTS if texts.get(f"{sid}.{k}")}}
+        if worked:
+            spec["worked"] = worked
         if e.public_status:          # visitor reviews: say plainly what happens to them (agent-plumbing Day 4)
             spec["texts"] = {"title": "Leave a review", "submitButtonText": "Send my review",
                              "successMessage": "Thank you! Your review will appear on the site once the owner has approved it.",
@@ -105,9 +142,10 @@ def form_specs(plan: BuildPlan) -> dict[str, dict]:
         timing = kinds.get("no_overlap") or kinds.get("within_hours")
         start = next((f for f in e.fields if timing and f.name == timing.get("start")), None)
         if start and start.type == "datetime":
+            resources = [r.params.get("resource") for r in e.rules if r.enabled and r.kind in ("no_overlap", "within_hours")]
             spec["times"] = {"field": start.name,
-                             "picks": [p for p in (timing.get("resource"), (kinds.get("end_from_duration") or {}).get("via"))
-                                       if p]}
+                             "picks": list(dict.fromkeys(p for p in (*resources, (kinds.get("end_from_duration") or {}).get("via"))
+                                                         if p))}
         out[sid] = spec
     return out
 

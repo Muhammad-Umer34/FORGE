@@ -3,7 +3,7 @@
 // list existed has `routes: null` and keeps working as it always did (its table checks still apply).
 import file from "./routes.json"
 
-export type Kind = "submit" | "list" | "times" | "photo" | "upload" | "recipe"
+export type Kind = "submit" | "list" | "times" | "taken" | "photo" | "upload" | "recipe"
 export interface Recipe { op: "find" | "list" | "set"; table: string; inputs: { name: string; match: string }[] }
 export interface Route { name: string; kind: Kind; method: "GET" | "POST"; table: string | null; recipe?: Recipe }
 
@@ -28,6 +28,7 @@ export const REFUSED: Record<Kind, string> = {
   submit: "This site does not take that form.",
   list: "This site has no such list.",
   times: "This form has no times to choose from.",
+  taken: "This form has nothing to check.",
   photo: "Photo not found.",
   upload: "This site does not take photos.",
   recipe: "This site has no way to do that.",

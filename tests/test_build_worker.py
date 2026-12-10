@@ -72,3 +72,17 @@ def test_the_template_site_builds():
     result = bw.build({}, "test-template")
     assert result.ok, result.steps[-1].output
     assert [s.name for s in result.steps] == ["typecheck", "build"]
+
+
+@needs_node
+def test_a_folder_that_cannot_be_removed_is_built_beside_instead(monkeypatch):
+    stuck = bw.BUILDS / "test-stuck"
+    stuck.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(bw, "cleanup", lambda folder: None)          # as if a running build held a file in it
+    folder = bw.prepare({}, "test-stuck")
+    try:
+        assert folder != stuck and folder.name.startswith("test-stuck-") and (folder / "components").is_dir()
+    finally:
+        monkeypatch.undo()
+        bw.cleanup(folder)
+        bw.cleanup(stuck)

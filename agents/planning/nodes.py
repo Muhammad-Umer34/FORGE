@@ -261,7 +261,7 @@ def check_plan(state: GraphState) -> dict:
         p.status = "writing_text"
         return update
     if p.status == "changing" and p.before_change:        # the user's change broke the plan: undo it
-        return _undo_change(p)
+        return _undo_change(p, state)
     if p.fix_rounds_used >= limits.max_plan_fix_rounds:
         update["planning"] = _fail(p, "check_plan", "; ".join(p.issues))
         return update
@@ -288,26 +288,37 @@ _DATA_HINT = ("the saved data would break its own rules. To change what your sit
               "\"What your site will keep\" below: add, remove or make fields optional there")
 
 
-def refusal_reason(issues: list[str]) -> str:
-    """The plain reason for the first broken check; a text-only failure has no issues."""
+def refusal_reason(issues: list[str], entities: list | None = None) -> str:
+    """The plain reason for the first broken check; a text-only failure has no issues. A broken data rule is named by
+    its sentence (docs/data-building-blocks.md), so the owner knows which rule to change."""
     if not issues:
         return "the new wording could not be written within the text rules"
+    labels = {r.rule_id: r.label for e in entities or [] for r in e.rules}
+    for issue in issues:
+        found = re.match(r"22: rule '([^']+)' on '[^']+': (.+)", issue)
+        if found and labels.get(found.group(1)):
+            return f"the rule \"{labels[found.group(1)]}\" would no longer work ({found.group(2)})"
     check = issues[0].split(":", 1)[0].strip()
     return _DATA_HINT if check in _DATA_CHECKS else _REFUSAL_REASONS.get(check, "it would break the plan's checks")
 
 
-def _undo_change(p: PlanningState) -> dict:
+def _undo_change(p: PlanningState, state: GraphState | None = None) -> dict:
     """The user's change broke the plan or its text: back to the plan they saw, with the reason, their text kept to
     edit, and the change not counted (KI-12, D-263)."""
     before = p.before_change
+    out: dict = {}
+    if state and "data_choices" in before:                         # the owner's answers this change replaced come back too
+        brief = state["brief"].model_copy(deep=True)
+        brief.data_choices = before["data_choices"]
+        out["brief"] = brief
     p.site_design, p.data_design = before["site_design"], before["data_design"]
     if "data_base" in before:            # the owner's field edits replay on the plan they see again (H1, D-264)
         p.data_base, p.data_edits = before["data_base"], before["data_edits"]
-    p.notice = f"That change was not made: {refusal_reason(p.issues)}. Your plan is unchanged."
+    p.notice = f"That change was not made: {refusal_reason(p.issues, state['plan'].data_entities if state else None)}. Your plan is unchanged."
     p.refused_change = before.get("change")
     p.edits_used = max(p.edits_used - 1, 0)
     p.before_change, p.status, p.issues = None, "awaiting_approval", []
-    return {"planning": p, "plan": BuildPlan.model_validate(before["plan"])}
+    return {**out, "planning": p, "plan": BuildPlan.model_validate(before["plan"])}
 
 
 def fix_helped(before: list[str], after: list[str]) -> bool:
@@ -340,7 +351,15 @@ def _redesign(state: GraphState, p: PlanningState, node: str, user: str) -> dict
     site, data = assemble.apply_patch(p.site_design, p.data_design, out)     # only the named items change (D-220)
     p.site_design = site.model_dump(mode="json")
     p.data_design = data.model_dump(mode="json") if data else None
-    return {"planning": p, "usage": usage}
+    result = {"planning": p, "usage": usage}
+    brief = state["brief"]
+    later = {f"{r.pattern}.{x.switch}": x.value for r in out.recipes for x in r.switches} if node == "apply_change" else {}
+    later = {k: v for k, v in later.items() if k in brief.data_choices and brief.data_choices[k] != v}
+    if later:                                            # the owner's change of mind replaces their earlier answer
+        p.before_change["data_choices"] = dict(brief.data_choices)
+        result["brief"] = brief.model_copy(deep=True)
+        result["brief"].data_choices = {**brief.data_choices, **later}
+    return result
 
 
 # ---------------------------------------------------------------- step 7
@@ -411,7 +430,7 @@ def write_texts(state: GraphState) -> dict:
         out, usage = _call(state, p, "planning", SiteTexts, prompts.TEXT_SYSTEM,
                            prompts.text_user(context, _slot_view(plan, only), sorted(rules.placeholders)))
     except InvalidOutputError as error:
-        failed = _undo_change(p) if p.before_change else {"planning": _fail(p, "write_texts", str(error))}
+        failed = _undo_change(p, state) if p.before_change else {"planning": _fail(p, "write_texts", str(error))}
         return {**failed, "usage": _spent(error)}
     _apply_texts(plan, out, rules, only)
     p.issues = [f"{k}: {'; '.join(v)}" for k, v in texts.text_problems(plan, rules).items()]
@@ -429,7 +448,7 @@ def rewrite_texts(state: GraphState) -> dict:
                            prompts.rewrite_user(_text_context(state), _slot_view(plan, set(problems)),
                                                 sorted(rules.placeholders), problems))
     except InvalidOutputError as error:
-        failed = _undo_change(p) if p.before_change else {"planning": _fail(p, "rewrite_texts", str(error))}
+        failed = _undo_change(p, state) if p.before_change else {"planning": _fail(p, "rewrite_texts", str(error))}
         return {**failed, "usage": _spent(error)}
     if assemble.HERO_HEADLINE not in problems:
         out.hero_headlines = []                    # keep the chosen hero
@@ -449,7 +468,7 @@ def finish_texts(state: GraphState) -> dict:
                                  state["run_config"].limits, with_texts=True)
     if p.issues:
         if p.before_change:                           # the change broke the text: back to the approved-for-review plan
-            return _undo_change(p)
+            return _undo_change(p, state)
         return {"planning": _fail(p, "finish_texts", "; ".join(p.issues)), "plan": plan}
     if not texts.hero_is_relevant(plan.texts, rules) and not any(a.text == _HERO_NOTE for a in plan.assumptions):
         plan.assumptions.append(Assumption(text=_HERO_NOTE, reason="The headline does not name what the business offers"))

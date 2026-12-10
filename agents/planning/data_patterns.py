@@ -208,7 +208,8 @@ def prompt_view(recipe_id: str, locked: dict[str, str]) -> dict:
     }
 
 
-def build(design, locked: dict[str, str], status_steps: dict[str, list[str]] | None = None) -> tuple[list[DataEntity], list[dict], list[str]]:
+def build(design, locked: dict[str, str], status_steps: dict[str, list[str]] | None = None,
+          owner_rules: list[str] | None = None) -> tuple[list[DataEntity], list[dict], list[str]]:
     """Call 2's choices -> (record types, the recipes with their final switch values, problems). `design` is a
     planning DataDesign: recipes expanded by code, extra fields added, custom record types converted. `status_steps`
     are the owner's own steps by record type (clarification, D-313): they replace the recipe's steps."""
@@ -223,16 +224,7 @@ def build(design, locked: dict[str, str], status_steps: dict[str, list[str]] | N
             recipes.append({**inst, "switches": resolve_switches(recipe, inst["switches"], locked)[0]})
     entities, problems = expand(instances, locked)
     by_name = {e.name: e for e in entities}
-    for x in design.extra_fields:
-        e = by_name.get(x.entity)
-        if not e:
-            problems.append(f"extra field '{x.field.name}' is for '{x.entity}', which no recipe makes")
-        elif any(f.name == x.field.name for f in e.fields):
-            problems.append(f"'{x.entity}' already has a field '{x.field.name}'")
-        else:
-            f = x.field.to_field()
-            f.personal = f.personal or (e.role == "submission" and personal_name(f.name, f.type))
-            e.fields.append(f)
+    finish(entities)                                   # rule ids as listed to the planner ("appointments.within_hours")
     for c in design.entities:
         if c.name in by_name:
             problems.append(f"custom record type '{c.name}' has the same name as one a recipe makes")
@@ -242,9 +234,104 @@ def build(design, locked: dict[str, str], status_steps: dict[str, list[str]] | N
             f.personal = f.personal or (e.role == "submission" and personal_name(f.name, f.type))
         by_name[e.name] = e
         entities.append(e)
+    entities, cut = reshape(entities, design)
+    problems += cut
+    by_name = {e.name: e for e in entities}
+    for x in design.extra_fields:
+        e = by_name.get(x.entity)
+        if not e:
+            problems.append(f"extra field '{x.field.name}' is for '{x.entity}', which the plan does not have")
+        elif any(f.name == x.field.name for f in e.fields):
+            problems.append(f"'{x.entity}' already has a field '{x.field.name}'")
+        else:
+            f = x.field.to_field()
+            f.personal = f.personal or (e.role == "submission" and personal_name(f.name, f.type))
+            e.fields.append(f)
+    for x in getattr(design, "extra_rules", []):
+        e = by_name.get(x.entity)
+        if not e:
+            problems.append(f"a {x.rule.kind} rule is for '{x.entity}', which the plan does not have")
+        else:
+            e.rules.append(x.rule.to_rule())
     problems += apply_status_steps(entities, status_steps or {}, {k: v for inst in instances for k, v in (inst.get("names") or {}).items() if v})
     finish(entities)
+    problems += owner_rules_kept(entities, getattr(design, "owner_rules", []) or [], owner_rules or [])
     return entities, recipes, problems
+
+
+def owner_rules_kept(entities: list[DataEntity], built: list, asked: list[str]) -> list[str]:
+    """Every rule the owner stated is carried by rules of the plan, or told as not possible (data blocks)."""
+    by_text = {b.text.strip(): b for b in built}
+    out = []
+    for text in asked:
+        b = by_text.get(text.strip())
+        if b is None:
+            out.append(f"the owner's rule '{text}' is not in owner_rules: build it with rules, or give not_possible")
+            continue
+        if b.not_possible:
+            continue
+        e = next((x for x in entities if x.name == b.entity), None)
+        have = {r.kind for r in e.rules if r.enabled} if e else set()
+        if not e or not b.kinds or set(b.kinds) - have:
+            out.append(f"the owner's rule '{text}' says it is built with {b.kinds} on '{b.entity}', which the plan does not have")
+    return out
+
+
+def _mentions(r: DataRule, name: str) -> bool:
+    """Does a rule name this field or record type in any of its settings?"""
+    def found(v: Any) -> bool:
+        if isinstance(v, str):
+            return v == name or v.partition(".")[0] == name
+        if isinstance(v, dict):
+            return any(found(k) or found(x) for k, x in v.items())
+        if isinstance(v, (list, tuple)):
+            return any(found(x) for x in v)
+        return False
+    return found({k: v for k, v in r.params.items() if k not in ("moves", "ignore_statuses", "count_statuses",
+                                                                   "when_value", "op")})
+
+
+def reshape(entities: list[DataEntity], design) -> tuple[list[DataEntity], list[str]]:
+    """A recipe as a first draft (docs/data-building-blocks.md): drop the record types, fields and rules this business
+    does not use. What depends on a dropped thing goes with it (a link to a dropped list, a rule on a dropped field),
+    except what the owner's answers locked: that is a problem the plan checks report."""
+    problems: list[str] = []
+    drop = set(getattr(design, "drop_entities", []) or [])
+    gone_fields = {(x.entity, x.field) for x in getattr(design, "remove_fields", []) or []}
+    gone_rules = set(getattr(design, "remove_rules", []) or [])
+    names = {e.name for e in entities}
+    for n in sorted(drop - names):
+        problems.append(f"drop_entities names '{n}', which the plan does not have")
+    for e_name, f_name in sorted(gone_fields):
+        e = next((x for x in entities if x.name == e_name), None)
+        if not e or not any(f.name == f_name for f in e.fields):
+            problems.append(f"remove_fields names '{e_name}.{f_name}', which the plan does not have")
+    known = {r.rule_id for e in entities for r in e.rules}
+    problems += [f"remove_rules names '{r}', which the plan does not have" for r in sorted(gone_rules - known)]
+    kept: list[DataEntity] = [e for e in entities if e.name not in drop]
+    changed = True
+    while changed:                                     # a dropped field can take a rule, a dropped list a link, and so on
+        changed = False
+        for e in kept:
+            for f in list(e.fields):
+                if (e.name, f.name) in gone_fields or (f.reference and f.reference in drop):
+                    if f.locked:
+                        problems.append(f"'{e.name}.{f.name}' was set by the owner's answers and can't be removed")
+                        gone_fields.discard((e.name, f.name))
+                        continue
+                    e.fields.remove(f)
+                    gone_fields.add((e.name, f.name))
+                    changed = True
+            for r in list(e.rules):
+                why = (r.rule_id in gone_rules or any(_mentions(r, n) for n in drop)
+                       or any(_mentions(r, f_name) for e_name, f_name in gone_fields if e_name == e.name))
+                if why:
+                    if r.locked and r.rule_id in gone_rules:
+                        problems.append(f"rule '{r.rule_id}' was set by the owner's answers and can't be removed")
+                        continue
+                    e.rules.remove(r)
+                    changed = True
+    return kept, problems
 
 
 def apply_status_steps(entities: list[DataEntity], steps_by_table: dict[str, list[str]], renames: dict[str, str]) -> list[str]:
@@ -498,6 +585,23 @@ def describe(e: DataEntity, r: DataRule, by_name: dict[str, DataEntity]) -> str:
         parent = by_name.get((_field(e, p["via"]) or DataField(name="x", type="text")).reference or "")
         return (f"{_q(e, p['end'])} is worked out from the chosen {_ref_label(e, p['via'], by_name)}'s "
                 f"{_q(parent, p.get('duration', 'duration'))}")
+    if k == "narrows":
+        parent = by_name.get((_field(e, p["field"]) or DataField(name="x", type="text")).reference or "")
+        return (f"Only {(parent.label if parent and parent.label else p['field']).lower()} whose "
+                f"{_q(parent, p['match']) if parent else p['match']} is the chosen {_q(e, p['by'])}")
+    if k == "computed":
+        def term(t):
+            x = computed_term(e, t, by_name)
+            if isinstance(x, str):
+                return str(t)
+            kind, parent, value = x
+            return (f"{float(value):g}" if kind == "number" else _q(e, value) if kind == "field"
+                    else f"the chosen {_ref_label(e, str(t).partition('.')[0], by_name)}'s {_q(parent, value)}")
+        terms = [term(t) for t in p.get("terms", [])]
+        op = p.get("op", "sum")
+        joined = (f"{COMPUTED_OPS[op]} {' and '.join(terms)}" if op in ("min", "max")
+                  else f" {COMPUTED_OPS.get(op, '+')} ".join(terms))
+        return f"{_q(e, p['target'])} is worked out: {joined}"
     if k == "date_order":
         days = p.get("min_days")
         tail = (f", by at least {int(days)} day" + ("s" if int(days) > 1 else "")) if days and int(days) > 0 else ""
@@ -506,6 +610,44 @@ def describe(e: DataEntity, r: DataRule, by_name: dict[str, DataEntity]) -> str:
 
 
 # ---------------------------------------------------------------- what code can compile (planning checks 20-23, 26)
+MAX_BLOCK_FIELDS = 5          # a combination rule names at most 5 fields (docs/data-building-blocks.md)
+
+
+def _rule_filled(e: DataEntity) -> set[str]:
+    return e.rule_filled()
+
+
+NUMBERS = {"number", "money", "duration"}
+COMPUTED_OPS = {"sum": "plus", "difference": "minus", "product": "times", "min": "the smaller of", "max": "the larger of"}
+
+
+def same_kind(a: DataField, b: DataField) -> bool:
+    """Two fields whose values can be compared: links to the same list, or the same plain type."""
+    if a.type == "reference" or b.type == "reference":
+        return a.type == b.type and a.reference == b.reference and not a.multiple and not b.multiple
+    return a.type == b.type or {a.type, b.type} <= {"text", "choice"}
+
+
+def computed_term(e: DataEntity, term: str, by_name: dict[str, DataEntity]) -> tuple[str, DataEntity | None, str] | str:
+    """A term of a computed rule -> ("number", None, value) | ("field", None, name) | ("link", parent, name), or why
+    it is not usable."""
+    t = str(term).strip()
+    try:
+        return "number", None, str(float(t))
+    except ValueError:
+        pass
+    link, _, name = t.partition(".")
+    if not name:
+        f = _field(e, link)
+        return ("field", None, link) if f and f.type in NUMBERS else f"'{t}' is not a number field of '{e.name}'"
+    f = _field(e, link)
+    if not f or f.type != "reference" or f.multiple or f.reference not in by_name:
+        return f"'{link}' in '{t}' is not a single link of '{e.name}'"
+    target = _field(by_name[f.reference], name)
+    return (("link", by_name[f.reference], name) if target and target.type in NUMBERS
+            else f"'{name}' is not a number field of '{f.reference}'")
+
+
 def problems_in(entities: list[DataEntity]) -> list[str]:
     """Everything the SQL compiler relies on. Empty = safe to compile."""
     out: list[str] = []
@@ -527,10 +669,19 @@ def problems_in(entities: list[DataEntity]) -> list[str]:
                 out.append(f"23: choice field '{e.name}.{f.name}' needs 2 to 20 options")
             if f.type == "choice" and f.default is not None and f.default not in f.options:
                 out.append(f"23: '{e.name}.{f.name}' default '{f.default}' is not one of its options")
+            if (e.role == "submission" and f.filled_by != "visitor" and f.required and f.default is None
+                    and f.name != "status" and f.name not in _rule_filled(e)):
+                out.append(f"26: '{e.name}.{f.name}' is filled by the {f.filled_by}, so a visitor's row has no value: "
+                           "make it optional, give it a default, or work it out with a rule")
         for r in e.rules:
             out += [f"22: rule '{r.rule_id or r.kind}' on '{e.name}': {m}" for m in _rule_problems(e, r, fields, by_name)]
     out += _loops(entities)
     return out
+
+
+def rule_problems(e: DataEntity, r: DataRule, entities: list[DataEntity]) -> list[str]:
+    """What is wrong with one rule on its record type, in short words (the plan screen's "+ Add a rule")."""
+    return _rule_problems(e, r, {f.name: f for f in e.fields}, {x.name: x for x in entities})
 
 
 def _rule_problems(e: DataEntity, r: DataRule, fields: dict[str, DataField],
@@ -560,6 +711,8 @@ def _rule_problems(e: DataEntity, r: DataRule, fields: dict[str, DataField],
     if k == "unique_together":
         if not p.get("fields") or any(x not in fields for x in p["fields"]):
             out.append("'fields' must name fields of the record type")
+        elif not 1 <= len(set(p["fields"])) == len(p["fields"]) <= MAX_BLOCK_FIELDS:
+            out.append(f"'fields' must be 1 to {MAX_BLOCK_FIELDS} different fields")
     elif k == "no_overlap":
         need("resource", {"reference", "text", "choice"}, optional=True)
         s, t = need("start", TIME_TYPES), need("end", TIME_TYPES)
@@ -615,6 +768,24 @@ def _rule_problems(e: DataEntity, r: DataRule, fields: dict[str, DataField],
         parent = parent_of("via")
         if parent:
             need("duration", {"duration"}, on=parent)
+    elif k == "narrows":
+        parent = parent_of("field")
+        by = need("by")
+        match = need("match", on=parent) if parent else None
+        if by and match and not same_kind(by, match):
+            out.append(f"'{by.name}' and '{parent.name}.{match.name}' must hold the same kind of value")
+        if by and p.get("by") == p.get("field"):
+            out.append("'by' must be another field")
+    elif k == "computed":
+        need("target", NUMBERS)
+        if p.get("op") not in COMPUTED_OPS:
+            out.append(f"'op' must be one of {sorted(COMPUTED_OPS)}")
+        terms = p.get("terms") or []
+        if not 2 <= len(terms) <= MAX_BLOCK_FIELDS:
+            out.append(f"'terms' must be 2 to {MAX_BLOCK_FIELDS} fields or numbers")
+        out += [x for x in (computed_term(e, t, by_name) for t in terms) if isinstance(x, str)]
+        if p.get("target") in [str(t).strip() for t in terms]:
+            out.append("'target' can't be one of its own terms")
     elif k == "date_order":
         s, t = need("start", TIME_TYPES | {"time"}), need("end", TIME_TYPES | {"time"})
         if s and t and s.type != t.type:

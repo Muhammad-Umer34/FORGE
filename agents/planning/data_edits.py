@@ -13,7 +13,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel
 
 from agents.planning import data_patterns
-from agents.state import DataEntity, DataField
+from agents.state import DataEntity, DataField, DataRule
 
 # What the owner picks from, in their words -> the field type code uses.
 SIMPLE_TYPES = {"Short text": "text", "Long text": "long_text", "Number": "number", "Price": "money", "Date": "date",
@@ -24,11 +24,12 @@ TYPE_WORDS = {v: k for k, v in SIMPLE_TYPES.items()} | {"duration": "Length of t
 # Numbers an owner may change, per rule kind: (setting, unit, min, max).
 NUMBERS = {"lead_time": ("hours", "hours", 0, 720), "max_advance": ("days", "days", 1, 365),
            "date_order": ("min_days", "days", 0, 365), "capacity": ("max", "in total", 1, 10000)}
-FIXED_RULES = {"end_from_duration"}                     # works out a value; turning it off would leave it empty
+FIXED_RULES = {"end_from_duration", "computed"}
+OWNER_RULES = {"unique_together", "computed", "narrows"}           # "+ Add a rule" on the plan screen (data blocks)                     # works out a value; turning it off would leave it empty
 
 
 class DataEdit(BaseModel):
-    op: Literal["add_field", "remove_field", "set_required", "toggle_rule", "set_number", "undo"]
+    op: Literal["add_field", "remove_field", "set_required", "toggle_rule", "set_number", "add_rule", "undo"]
     entity: Optional[str] = None
     field: Optional[str] = None                         # field name (remove, set_required)
     label: Optional[str] = None                         # new field's label (add)
@@ -38,6 +39,8 @@ class DataEdit(BaseModel):
     rule_id: Optional[str] = None
     enabled: Optional[bool] = None
     value: Optional[float] = None
+    kind: Optional[str] = None                          # add_rule: one of OWNER_RULES
+    params: dict[str, Any] = {}                         # add_rule: the rule's settings, as the planner gives them
 
 
 class EditRefused(ValueError):
@@ -101,6 +104,16 @@ def apply_one(entities: list[DataEntity], edit: DataEdit, limits) -> None:
             e.fields.remove(f)
         else:
             f.required = bool(edit.required)
+    elif edit.op == "add_rule":
+        if edit.kind not in OWNER_RULES:
+            raise EditRefused("That kind of rule can't be added here.")
+        if len(e.rules) >= limits.max_rules_per_entity:
+            raise EditRefused(f"{e.label or e.name} already has {limits.max_rules_per_entity} rules, the most it can have.")
+        rule = DataRule(rule_id="", kind=edit.kind, params=dict(edit.params))
+        wrong = data_patterns.rule_problems(e, rule, entities)
+        if wrong:
+            raise EditRefused(f"That rule can't work: {wrong[0]}.")
+        e.rules.append(rule)
     elif edit.op in ("toggle_rule", "set_number"):
         r = next((x for x in e.rules if x.rule_id == edit.rule_id), None)
         if not r:
@@ -148,7 +161,11 @@ def view(entities: list[DataEntity]) -> list[dict]:
             fixed = (f.locked or e.role == "setting" or f.type == "reference" or f.name == "status"
                      or _used_by_rules(e, f.name))
             fields.append({
-                "name": f.name, "label": f.label or f.name.replace("_", " ").capitalize(),
+                "name": f.name, "label": f.label or f.name.replace("_", " ").capitalize(), "type": f.type,
+                "reference": f.reference,
+                "who": ("" if e.role != "submission" or f.name == "status" else
+                        "worked out" if f.name in e.rule_filled() or f.filled_by == "code" else
+                        "you fill it in" if f.filled_by == "owner" else "visitors fill it in"),
                 "kind": (by_name[f.reference].label if f.reference in by_name else TYPE_WORDS.get(f.type, f.type))
                 if f.type == "reference" else TYPE_WORDS.get(f.type, f.type),
                 "options": f.options, "required": f.required, "personal": f.personal,
@@ -166,5 +183,5 @@ def view(entities: list[DataEntity]) -> list[dict]:
                           "can_toggle": not r.locked and r.kind not in FIXED_RULES,
                           "number": number if not r.locked else None})
         out.append({"name": e.name, "label": e.label or e.name, "role": e.role, "fields": fields, "rules": rules,
-                    "can_add_field": e.role != "setting"})
+                    "can_add_field": e.role != "setting", "can_add_rule": e.role != "setting"})
     return out

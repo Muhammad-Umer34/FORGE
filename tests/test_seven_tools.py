@@ -103,23 +103,46 @@ def test_record_fact_saves_a_fact_key_and_refuses_a_bad_value():
 
 def test_record_count_needs_a_whole_number_and_a_unit_and_the_words():
     b = box()
-    assert call(b, "record", kind="fact", key="count", value="2", unit="branches", owner_words="two branches").content.startswith("Saved: 2 branches")
-    assert "whole number" in call(b, "record", kind="fact", key="count", value="two", unit="branches", owner_words="two branches").content
+    assert call(b, "record", kind="fact", key="count", value="2", unit="ovens", owner_words="two branches").content.startswith("Saved: 2 ovens")
+    assert "whole number" in call(b, "record", kind="fact", key="count", value="two", unit="ovens", owner_words="two branches").content
     assert "unit" in call(b, "record", kind="fact", key="count", value="2", owner_words="two branches").content
-    assert refused(call(b, "record", kind="fact", key="count", value="2", unit="branches", owner_words="I never said it"))
+    assert refused(call(b, "record", kind="fact", key="count", value="2", unit="ovens", owner_words="I never said it"))
 
 
 def test_record_count_can_only_size_a_ready_part_that_is_on_the_site():
     b = box()
     assert "must be the id of a ready part on the site" in call(
-        b, "record", kind="fact", key="count", value="2", unit="branches", sizes="location-map", owner_words="two branches").content
+        b, "record", kind="fact", key="count", value="2", unit="ovens", sizes="location-map", owner_words="two branches").content
 
 
 def test_a_count_of_the_same_unit_replaces_the_old_one():
     b = box()
-    call(b, "record", kind="fact", key="count", value="2", unit="branches", owner_words="two branches")
-    call(b, "record", kind="fact", key="count", value="3", unit="branches", owner_words="two branches")
-    assert [(p.value, p.unit) for p in b.c.profile if p.key == "count"] == [("3", "branches")]
+    call(b, "record", kind="fact", key="count", value="2", unit="ovens", owner_words="two branches")
+    call(b, "record", kind="fact", key="count", value="3", unit="ovens", owner_words="two branches")
+    assert [(p.value, p.unit) for p in b.c.profile if p.key == "count"] == [("3", "ovens")]
+
+
+def test_a_count_whose_unit_is_a_fact_key_is_saved_as_that_fact_once():
+    b = box()
+    call(b, "record", kind="fact", key="branches", value="2", owner_words="We have two branches")
+    assert call(b, "record", kind="fact", key="count", value="2", unit="branches", owner_words="We have two branches").content.startswith("Saved")
+    assert [p.key for p in b.c.profile] == ["branches"]
+
+
+def test_the_same_words_flagged_twice_as_not_included_are_saved_once():
+    b = box()
+    for asked in ("Add the two fees automatically", "Work out the combined fee"):
+        call(b, "flag", kind="not_included", text=asked, reason="FORGE cannot add prices.", owner_words="We have two branches")
+    assert len([i for i in b.c.requested_items if i.resolution == "unsupported"]) == 1
+
+
+def test_an_owner_rule_is_saved_once_with_the_owners_words():
+    b = box()
+    words = "We have two branches"
+    assert call(b, "record", kind="rule", rule="A car is booked once per slot", owner_words=words).content.startswith("Saved")
+    assert call(b, "record", kind="rule", rule="A car is booked once per slot", owner_words=words).content == "Already saved."
+    assert not call(b, "record", kind="rule", rule="", owner_words=words).content.startswith("Saved")
+    assert b.c.owner_rules == ["A car is booked once per slot"]
 
 
 def test_record_places_and_visitor_details_are_saved_as_lists():

@@ -19,6 +19,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agents.database_generator.compile import FORMAT_CHECKS, ident
+from agents.database_generator.routes import free_fields
 from agents.planning.data_patterns import HIDES_ROW_NAMES
 
 MAX_TEXT = 10_000
@@ -190,6 +191,14 @@ def friendly(error: psycopg.Error, table: dict, contract: dict) -> SiteDataError
                                  else "That date has already passed. Please pick a later one.")
         if k == "max_advance":
             return SiteDataError(409, f"Bookings open {int(p.get('days', 0))} days ahead. Please pick an earlier date.")
+        if k == "narrows" and p.get("field") in cols and p.get("by") in cols:
+            return SiteDataError(422, f"That {_label(cols[p['field']]).lower()} doesn't go with the "
+                                      f"{_label(cols[p['by']]).lower()} you chose. Please choose another.", p["field"])
+        named = [cols[n] for n in p.get("fields", []) if n in cols]
+        if k == "unique_together" and named and not any(c.get("personal") or c["type"] == "email" for c in named):
+            words = " and ".join(_label(c).lower() for c in named)       # a slot and a car, not the visitor's own booking
+            return SiteDataError(409, f"That {words} {'is' if len(named) == 1 else 'are'} already taken"
+                                      f"{' together' if len(named) > 1 else ''}. Please choose another.")
         texts = {
             "no_overlap": "That time is already taken. Please pick another.",
             "within_hours": "We're closed at that time. Please pick a time within our opening hours.",
@@ -458,6 +467,34 @@ STEP_MINUTES = 30            # shortcut: slots every 30 minutes; use each servic
 DEFAULT_HOURS = (time(9, 0), time(18, 0))     # when the owner has not set working hours yet (the rule allows all)
 
 
+def taken(storage: Storage, table_name: str, field: str, choices: dict[str, str], conn=None) -> list[str]:
+    """The options of link `field` that a combination rule would refuse with the visitor's other picks: a car already
+    booked in the chosen slot. A rule counts only once every other field it names is picked. The database refuses a
+    clash anyway; this only keeps taken options off the form."""
+    table = storage.table(table_name)
+    if not table or table["role"] != "submission" or field not in free_fields(table):
+        raise SiteDataError(404, "This form has nothing to check.")
+    cols = {c["name"]: c for c in table["columns"]}
+    out: set[str] = set()
+    with _site_tx(storage, conn) as c:
+        for r in table.get("rules", []):
+            p = r.get("params", {})
+            names = p.get("fields", [])
+            if r["kind"] != "unique_together" or field not in names:
+                continue
+            others = [n for n in names if n != field]
+            if any(not choices.get(n) for n in others):
+                continue
+            values = [check_value(cols[n], choices[n], storage.tz) for n in others]
+            ignore = p.get("ignore_statuses") or []
+            where = " AND ".join([f"{ident(n)} = %s" for n in others] + [f"{ident(field)} IS NOT NULL"]
+                                 + ([f"status NOT IN ({', '.join(['%s'] * len(ignore))})"] if ignore else []))
+            rows = c.execute(f"SELECT DISTINCT {ident(field)} FROM {ident(storage.schema)}.{ident(table_name)} "
+                             f"WHERE {where} LIMIT {LIST_LIMIT}", values + list(ignore)).fetchall()
+            out |= {str(x[0]) for x in rows}
+    return sorted(out)
+
+
 def booking_rules(table: dict) -> dict[str, dict]:
     """The time rules of a booking table, by kind (no_overlap, within_hours, end_from_duration, lead_time...)."""
     return {r["kind"]: r.get("params", {}) for r in table.get("rules", [])}
@@ -517,16 +554,21 @@ def availability(storage: Storage, table_name: str, day: str, choices: dict[str,
                                        f"{ident(parent)} WHERE id = %s", [via_id]).fetchone()
             if got and got[0]:
                 length = timedelta(minutes=int(got[0]))
-        ignore = (rules.get("no_overlap") or {}).get("ignore_statuses") or []
         taken = []
-        if rules.get("no_overlap") and end:
-            same = f" AND {ident(resource)} = %s" if resource and rid else ""
+        for overlap in (r.get("params", {}) for r in table.get("rules", []) if r["kind"] == "no_overlap"):
+            if not end:
+                break
+            # each "no overlap" rule counts for its own resource (a stylist, a chair); one not picked yet can't clash
+            own = overlap.get("resource")
+            own_id = _uuid(choices.get(own)) if own else None        # not picked yet: every booking counts
+            ignore = overlap.get("ignore_statuses") or []
+            same = f" AND {ident(own)} = %s" if own and own_id else ""
             skip = f" AND status <> ALL(%s)" if ignore and _has(table, "status") else ""
-            taken = c.execute(
+            taken += c.execute(
                 f"SELECT {ident(start)}, {ident(end)} FROM {ident(storage.schema)}.{ident(table['name'])} "
                 f"WHERE {ident(start)} < %s AND {ident(end)} > %s{same}{skip}",
                 [datetime.combine(when + timedelta(days=1), time(0), tz), datetime.combine(when, time(0), tz)]
-                + ([rid] if same else []) + ([ignore] if skip else [])).fetchall()
+                + ([own_id] if same else []) + ([ignore] if skip else [])).fetchall()
     out, slot = [], datetime.combine(when, opens, tz)
     last = datetime.combine(when, closes, tz)
     while slot + length <= last:
@@ -573,7 +615,7 @@ def owner_summary(storage: Storage, conn=None) -> list[dict]:
             out.append({"name": t["name"], "label": t.get("label") or t["name"], "role": t["role"], "rows": total,
                         "new_today": new, "moves": _status_moves(t),
                         "columns": [{k: col.get(k) for k in ("name", "label", "type", "options", "required", "personal", "default",
-                                                             "reference", "min", "max", "max_length", "visitor")}
+                                                             "reference", "min", "max", "max_length", "visitor", "filled_by")}
                                     for col in t["columns"] if not (col["type"] == "reference" and col.get("multiple"))]})
     return out
 
@@ -607,14 +649,16 @@ def owner_rows(storage: Storage, table_name: str, page: int = 0, conn=None) -> d
 
 
 def owner_update(storage: Storage, table_name: str, row_id: str, payload: Any, conn=None) -> dict:
-    """Visitor submissions: only their status changes (the database allows only the listed moves). The owner's own
-    lists and settings: any field, checked like a visitor's."""
+    """Visitor submissions: their status (the database allows only the listed moves) and the fields the owner fills
+    (notes). The owner's own lists and settings: any field, checked like a visitor's. Worked-out fields: never."""
     table = _owner_table(storage, table_name)
     if not isinstance(payload, dict) or not payload:
         raise SiteDataError(422, "Nothing to change.")
-    if table["role"] == "submission" and set(payload) - {"status"}:
-        raise SiteDataError(422, "Only the status of what visitors send can be changed.")
-    cols = {c["name"]: c for c in table["columns"] if c.get("visitor", True) or c["name"] == "status"}
+    owners = {c["name"] for c in table["columns"] if c.get("filled_by") == "owner"}
+    if table["role"] == "submission" and set(payload) - {"status"} - owners:
+        raise SiteDataError(422, "Only the status and your own notes on what visitors send can be changed.")
+    cols = {c["name"]: c for c in table["columns"]
+            if c.get("visitor", True) or c["name"] == "status" or c["name"] in owners}
     values = {}
     for name, raw in payload.items():
         col = cols.get(name)

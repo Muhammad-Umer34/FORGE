@@ -108,6 +108,7 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
         visitor_details=list(c.visitor_details),
         service_areas=list(c.service_areas),
         status_steps={k: list(v) for k, v in c.status_steps.items()},
+        owner_rules=list(c.owner_rules),
         visitor_calls=[v.model_copy(deep=True) for v in c.visitor_calls],
         profile=[f.model_copy() for f in c.profile],
     )
@@ -183,7 +184,8 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             lines[-1].detail = (f'{lines[-1].detail} You first said "{talk.first_said}", then '
                                 f'"{talk.changed_mind}"; we went with "{talk.changed_mind}".').strip()
     locked, _ = profile.locked_choices(c)
-    for fact in (f for f in c.profile if f.key == "count" and f.sure):         # counted facts (D-342)
+    typed = {f.key for f in c.profile if f.sure}
+    for fact in (f for f in c.profile if f.key == "count" and f.sure and f.unit not in typed):   # counted facts (D-342)
         lines.append(HeardLine(asked=f"{fact.value} {fact.unit}", status="Included" if fact.source == "said" else "Your choice",
                                detail="The site shows one card for each; add their details in your business details."
                                if fact.sizes else "Noted for the site."))
@@ -217,6 +219,8 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
                                        detail="We can set the notice to 2 hours, 1 day or 2 days.", fixed_by_change=True))
     for call in c.visitor_calls:                              # D-326: what visitors can do with their own record
         lines.append(HeardLine(asked=call.title, status="Your choice", detail=call.plain + " It has a page of its own."))
+    for rule in c.owner_rules:                                # data blocks: the owner's own rules, built into the data
+        lines.append(HeardLine(asked=rule, status="Your choice", detail="Your site's data follows this rule."))
     for kind, steps in c.status_steps.items():                # D-313: the owner's own steps, built into the dashboard
         lines.append(HeardLine(asked=f"{kind.capitalize()} steps: " + " → ".join(steps), status="Your choice",
                                detail="These are the steps you move each one through in your dashboard."))

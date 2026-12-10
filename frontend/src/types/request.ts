@@ -189,6 +189,9 @@ export interface DataField {
   name: string;
   label: string;
   kind: string;
+  type?: string;                    // the field type code uses (number, money, reference, ...)
+  reference?: string | null;        // a link's list name
+  who?: string;                     // "visitors fill it in", "you fill it in", "worked out" (visitor lists only)
   options: string[];
   required: boolean;
   personal: boolean;
@@ -213,11 +216,12 @@ export interface DataTable {
   fields: DataField[];
   rules: DataRule[];
   can_add_field: boolean;
+  can_add_rule?: boolean;
 }
 
 /** One owner edit on what the site keeps (agents/planning/data_edits.py DataEdit). */
 export interface DataEdit {
-  op: "add_field" | "remove_field" | "set_required" | "toggle_rule" | "set_number" | "undo";
+  op: "add_field" | "remove_field" | "set_required" | "toggle_rule" | "set_number" | "add_rule" | "undo";
   entity?: string;
   field?: string;
   label?: string;
@@ -227,6 +231,8 @@ export interface DataEdit {
   rule_id?: string;
   enabled?: boolean;
   value?: number;
+  kind?: "unique_together" | "computed" | "narrows";   // add_rule
+  params?: Record<string, unknown>;                     // add_rule: the rule's settings
 }
 
 export interface PlanDecision {
