@@ -51,7 +51,11 @@ export function ThemeSources({ left, notice, busy, onReadImage, onUse }: ThemeSo
     setReading(true);
     setError(null);
     try {
-      setResult(await onReadImage(panel, file));
+      const read = await onReadImage(panel, file);
+      setResult(read);
+      // A logo with a brand colour uses its best colour at once (D-339): the colour used to wait for a click on a swatch
+      // that nobody was told to click. Another swatch below still replaces it.
+      if (panel === "logo" && !read.monochrome && read.colours.length > 0) onUse({ kind: "logo", colour: read.colours[0] });
     } catch (err) {
       setError(err instanceof Error ? err.message : "We couldn't read that image.");
     } finally {
@@ -117,7 +121,7 @@ export function ThemeSources({ left, notice, busy, onReadImage, onUse }: ThemeSo
             </p>
           ) : (
             <>
-              <p className="text-[13px] text-ink">Which one is your brand colour?</p>
+              <p className="text-[13px] text-ink">We used {result.colours[0]} for your site. Pick another colour from your logo to change it:</p>
               <div role="group" aria-label="Colours from your logo" className="mt-2 flex flex-wrap gap-2">
                 {result.colours.map((colour) => (
                   <button

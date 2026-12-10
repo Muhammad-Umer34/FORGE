@@ -264,7 +264,7 @@ async def _thumbnail(request_id: str) -> None:
     if not live or storage.active() is None:
         return
     try:
-        picture = await asyncio.to_thread(thumbnail.capture, live.url)
+        picture = await asyncio.to_thread(thumbnail.capture, getattr(live, "local_url", None) or live.url)   # D-339
         async with app_sessionmaker()() as session:
             project_id = await session.scalar(select(WebsiteRequest.project_id).where(WebsiteRequest.id == request_id))
             if project_id:

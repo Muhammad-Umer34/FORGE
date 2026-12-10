@@ -26,6 +26,7 @@ DEFAULT_FONT = "Inter"
 DEFAULT_RADIUS = "0.625rem"
 IMAGE_FIELDS = {"src", "url", "imageUrl", "image", "heroImageUrl", "backgroundImageUrl", "ogImageUrl", "photo"}
 PERSON_FIELDS = {"avatarUrl"}
+PAGE_ONLY_SPEC_KEYS = ("cart",)     # what the compiler adds to a form's spec on the page only; the backend's copy has none (D-339)
 CART_MENU = "menu-catalog-grid"       # the one menu component that has the cart's Add button and stepper
 LEFT_OUT = {"logoUrl", "className", "canonicalUrl", "children", "shareUrl"}
 FALLBACK_PART = "cta-banner"          # what a custom part shows until the custom-part writer exists (D-240)
@@ -408,7 +409,7 @@ class Site:
         if section.section_id in self.forms:          # a form on a recipe table: the code-built form (D-248)
             spec = self.forms[section.section_id]
             if self.cart and spec.get("items"):
-                spec = {**spec, "cart": {"key": self.cart["key"], "menuHref": self.cart["menu"]}}
+                spec = {**spec, PAGE_ONLY_SPEC_KEYS[0]: {"key": self.cart["key"], "menuHref": self.cart["menu"]}}
             return "DataForm", f"<DataForm {{...{_js({'spec': spec})}}} />"
         if part:
             name, props = part["export_name"], self.props(section)
