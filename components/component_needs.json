@@ -341,6 +341,13 @@
             "kind": "setting",
             "type": "boolean",
             "required": false
+          },
+          {
+            "name": "options",
+            "kind": "fact",
+            "type": "string | string[]",
+            "required": false,
+            "no_sample": true
           }
         ]
       },
@@ -398,6 +405,13 @@
             "kind": "setting",
             "type": "boolean",
             "required": false
+          },
+          {
+            "name": "options",
+            "kind": "fact",
+            "type": "string | string[]",
+            "required": false,
+            "no_sample": true
           }
         ]
       },

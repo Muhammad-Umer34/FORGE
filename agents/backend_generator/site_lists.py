@@ -8,10 +8,12 @@ that are now the code-built order or booking form. All by code, from the plan; t
 from agents.planning.content_schema import load_needs, needs_of, section_keys
 from agents.state import BuildPlan, ContentField, DataEntity
 
-# Item input -> the catalogue columns it can show, in order of preference.
-COLUMN_FOR = {"name": ("name", "title"), "title": ("name", "title"), "price": ("price",),
-              "description": ("description",), "category": ("category",), "imageUrl": ("photo", "image"),
-              "image": ("photo", "image"), "id": ("id",)}
+import json
+from pathlib import Path
+
+# Item input -> the catalogue columns it can show, in order of preference (components/list_columns.json, D-403).
+COLUMN_FOR = {k: tuple(v) for k, v in json.loads(
+    (Path(__file__).resolve().parents[2] / "components" / "list_columns.json").read_text(encoding="utf-8"))["columns"].items()}
 
 
 def review_need(component_id: str | None) -> dict | None:
@@ -30,9 +32,14 @@ def reviews_table(plan: BuildPlan) -> DataEntity | None:
     return next((e for e in plan.data_entities if e.role == "submission" and e.public_status and e.public_columns), None)
 
 
+def _shows(e: DataEntity) -> bool:
+    """A list the owner keeps that a section can show: a catalogue table whose rows have a name or title (D-403: a
+    price is no longer needed, so flats, courses or team members show live too)."""
+    return e.role == "catalogue" and bool({f.name for f in e.fields} & {"name", "title"})
+
+
 def _sells(e: DataEntity) -> bool:
-    names = {f.name for f in e.fields}
-    return e.role == "catalogue" and bool(names & {"name", "title"}) and any(f.type == "money" for f in e.fields)
+    return _shows(e) and any(f.type == "money" for f in e.fields)
 
 
 def _items_need(section, specs) -> dict | None:
@@ -43,10 +50,11 @@ def _items_need(section, specs) -> dict | None:
 
 def site_lists(plan: BuildPlan) -> dict[str, str]:
     """Section id -> the catalogue table its list shows. The table serving the section's feature wins; otherwise the
-    site's only table of things for sale."""
+    site's only table of things for sale, or its only list."""
     from agents.planning.assemble import form_sections
     specs = {s.spec_id: s for s in plan.custom_specs}
-    tables = [e for e in plan.data_entities if _sells(e)]
+    tables = [e for e in plan.data_entities if _shows(e)]
+    selling = [e for e in tables if _sells(e)]
     forms = set(form_sections(plan))                     # forms draw the code-built form, not a list
     out = {}
     shown = reviews_table(plan)
@@ -56,7 +64,8 @@ def site_lists(plan: BuildPlan) -> dict[str, str]:
             continue
         if not tables or c.section_id in forms or shows_reviews(c.component_id) or not _items_need(c, specs):
             continue
-        table = next((e for e in tables if c.feature_id in e.feature_ids), tables[0] if len(tables) == 1 else None)
+        table = next((e for e in tables if c.feature_id in e.feature_ids),         # the table serving its feature,
+                     selling[0] if len(selling) == 1 else tables[0] if len(tables) == 1 else None)   # else the only one
         if table:
             out[c.section_id] = table.name
     return out

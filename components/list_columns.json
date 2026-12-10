@@ -1,0 +1,36 @@
+{
+  "_note": "Owner lists shown live (D-268, D-403): a list item's input -> the table columns it can show, in order of preference. Read by agents/backend_generator/site_lists.py; add a line here, not code, when a component's items use a new input.",
+  "columns": {
+    "name": [
+      "name",
+      "title"
+    ],
+    "title": [
+      "name",
+      "title"
+    ],
+    "price": [
+      "price"
+    ],
+    "description": [
+      "description"
+    ],
+    "category": [
+      "category"
+    ],
+    "imageUrl": [
+      "photo",
+      "image"
+    ],
+    "image": [
+      "photo",
+      "image"
+    ],
+    "id": [
+      "id"
+    ],
+    "options": [
+      "options"
+    ]
+  }
+}

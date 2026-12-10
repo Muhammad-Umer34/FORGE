@@ -63,7 +63,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
         if hit is None:
             to_write.append(part)
         else:
-            part_files[part.section_id], _, _ = postprocess(hit, part.folder)
+            part_files[part.section_id], _, _ = postprocess(hit, part.folder, part.allowed_imports)
             cache_hits += 1
             say(f"Took {part.name} from the part cache, no model call")
     if to_write:
@@ -71,7 +71,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
         for part, accepted, why, usage in write_parts(to_write, budget_usd):
             usages.append(usage)
             if accepted:
-                part_files[part.section_id], fixes, issues = postprocess(accepted, part.folder)
+                part_files[part.section_id], fixes, issues = postprocess(accepted, part.folder, part.allowed_imports)
                 left = sum(len(v) for v in issues.values())    # D-401: kept and said; the gate's fix rounds take them
                 say(f"Wrote {part.name} (AI)" + (f", {len(fixes)} small fixes by code" if fixes else "")
                     + (f", {left} code-check issue{'s' if left > 1 else ''} for the gate" if left else ""))
@@ -106,7 +106,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
     if live and written:                            # D-401: only parts the safety scan passed reach the preview
         try:
             shown = {sid: p for sid, p in written.items()
-                     if not code_scan.scan_files(part_files[sid], p.folder, p.allowed_imports)}
+                     if not code_scan.scan_files(part_files[sid], p.folder, p.allowed_imports, p.data)}
         except code_scan.ScanUnavailable:
             shown = {}
         if shown:

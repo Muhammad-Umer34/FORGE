@@ -14,8 +14,10 @@ Backend and database agents come later: forms show their success message but sto
 """
 import json
 import re
+from datetime import date, timedelta
 from typing import Any
 
+from agents import site_locale
 from agents.frontend_generator.photos import Dealer
 from agents.planning import direction as design
 from agents.planning.data_patterns import one
@@ -59,17 +61,17 @@ def _name(component_id: str) -> str:
     return load_needs()[component_id]["file"].removesuffix(".tsx")
 
 
-COUNTRY_CODE = "92"          # shortcut: FORGE serves Pakistani businesses; a country field when it serves more
+COUNTRY_CODE = site_locale.HOME.country_code      # the home market's code; a site's own comes from its locale (D-403)
 
 
-def whatsapp_number(value: str) -> str:
+def whatsapp_number(value: str, country_code: str = COUNTRY_CODE) -> str:
     """WhatsApp links need the international number, digits only: "0300 1234567" -> "923001234567" (H4, D-266).
-    A number already given with "+" or the country code is kept."""
+    A number already given with "+" or the country code is kept; with no country code known, digits as typed."""
     digits = re.sub(r"\D", "", value or "")
     if digits.startswith("00"):
         return digits[2:]
-    if digits.startswith("0"):
-        return COUNTRY_CODE + digits[1:]
+    if digits.startswith("0") and country_code:
+        return country_code + digits[1:]
     return digits
 
 
@@ -144,6 +146,8 @@ class Site:
         from agents.backend_generator.site_lists import owner_fields
         done, total = filled(owner_fields(plan), self.owner)      # lists kept in Site data are not asked for
         self.samples_left = not (self.owner and done == total)      # the banner stays until every required detail
+        self.locale = site_locale.effective(plan.locale)            # D-403
+        self.year = date.today().year
         self.business = self.sample.get("business_name") or f"Your {(business_type or 'business').title()}"
         self.texts = {(t.section_id, t.prop): t.text for t in plan.texts if t.text}
         self.cart = self._cart()
@@ -173,6 +177,10 @@ class Site:
             value = self.sample.get(m.group(1))
             return value if isinstance(value, str) else (self.business if m.group(1) == "business_name" else "")
         return re.sub(r"\s{2,}", " ", re.sub(r"\{([a-z0-9_]+)\}", one, text)).strip()
+
+    def day(self, n: int) -> date:
+        """A sample date n days from the build (D-403): sample events are always ahead, sample posts just behind."""
+        return date.today() + timedelta(days=n)
 
     def text(self, section_id: str, prop: str) -> str | None:
         value = self.texts.get((section_id, prop))
@@ -225,6 +233,8 @@ class Site:
                 out[name] = value
             elif owned and not f.get("required", True):
                 continue
+            elif f.get("no_sample") and not owned:
+                continue                                 # e.g. item options: no made-up sizes on sample items (D-403)
             elif name in IMAGE_FIELDS or name in PERSON_FIELDS or f.get("kind") == "image":
                 out[name] = self.picture(name)
             elif ftype == "boolean":
@@ -232,7 +242,7 @@ class Site:
             elif ftype == "money" or _PRICE.search(name.lower()):
                 # round, rising amounts: a calculator or price list shows a working total, and under the sample
                 # banner nobody takes Rs. 1,000 for a real price (D-225, D-241)
-                out[name] = n * 1000 if ftype == "number" else f"Rs. {n * 1000:,}"
+                out[name] = n * 1000 if ftype == "number" else site_locale.price(self.locale, n * 1000)
             elif ftype == "number":
                 out[name] = value if isinstance(value, (int, float)) and not isinstance(value, bool) else n
             elif ftype == "number | string":
@@ -254,7 +264,9 @@ class Site:
             return f"{noun} {n}" + ("?" if field == "question" else "")
         if field in ("alt", "imageAlt"):
             return f"{noun} {n} photo"
-        return FIELD_SAMPLES.get(field, f"Sample {field.replace('_', ' ').lower()} {n}")
+        if field in FIELD_SAMPLES:                   # the site's own currency and this year (D-403)
+            return (FIELD_SAMPLES[field].replace("Rs.", self.locale.currency).replace("2026", str(self.year))).strip()
+        return f"Sample {field.replace('_', ' ').lower()} {n}"
 
     def items(self, need: dict, key: str) -> list[dict]:
         given, owned = self.sample.get(key), key in self.owner
@@ -278,17 +290,18 @@ class Site:
                      {"openTime": "09:00", "closeTime": "18:00", "displayHours": "9:00 AM - 6:00 PM"})}
                     for i, d in enumerate(DAYS)]
         if ntype == "BlogPostItem[]":
-            return [{"id": f"post-{n}", "title": f"Sample post {n}", "date": f"2026-12-0{n}",
+            return [{"id": f"post-{n}", "title": f"Sample post {n}", "date": self.day(-n).isoformat(),
                      "excerpt": "A short sample summary of this post.", "category": "News",
                      "imageUrl": self.photos.photo(1200), "href": f"/blog/sample-post-{n}", "readTime": "3 min read",
                      "author": {"name": "Sample Author", "avatarUrl": self.photos.person()}} for n in range(1, 4)]
         if ntype == "EventItem[]":
-            return [{"id": f"event-{n}", "title": f"Sample event {n}", "date": f"December {n * 7}, 2026",
-                     "month": "DEC", "day": str(n * 7), "time": "6:00 PM - 8:00 PM", "location": "Sample venue",
+            return [{"id": f"event-{n}", "title": f"Sample event {n}", "date": self.day(n * 7).strftime("%B %-d, %Y"),
+                     "month": self.day(n * 7).strftime("%b").upper(), "day": str(self.day(n * 7).day),
+                     "time": "6:00 PM - 8:00 PM", "location": "Sample venue",
                      "description": "A short sample description of this event.", "category": "Event",
-                     "isoDate": f"2026-12-{n * 7:02d}"} for n in range(1, 4)]
+                     "isoDate": self.day(n * 7).isoformat()} for n in range(1, 4)]
         if ntype == "Record<string, string[]>":
-            return {f"2026-12-0{n}": list(TIME_SLOTS) for n in range(1, 6)}
+            return {self.day(n).isoformat(): list(TIME_SLOTS) for n in range(1, 6)}
         if ntype == "{ src: string; alt?: string }[]":
             return [{"src": self.photos.photo(), "alt": f"Photo {n}"} for n in range(1, 5)]
         if ntype == "{ label: string; value: string }[]":
@@ -297,6 +310,8 @@ class Site:
 
     def content(self, need: dict, key: str) -> Any:
         ntype, name = need.get("type", "string"), need["name"]
+        if key in self.plan.left_out_details:
+            return None                                  # the business has none (no phone): the section leaves it out
         if (need["kind"] == "image" or name in IMAGE_FIELDS) and isinstance(self.owner.get(key), str):
             return self.owner[key]                       # the owner's picture, already a /uploads/ path
         if need["kind"] == "image" or name in IMAGE_FIELDS:
@@ -315,7 +330,7 @@ class Site:
         if ntype == "boolean":
             return bool(value)
         if name == "mapEmbedUrl":
-            return "https://www.google.com/maps?q=Lahore&output=embed"
+            return f"https://www.google.com/maps?q={site_locale.map_place(self.locale).replace(' ', '+')}&output=embed"
         if isinstance(value, str) and value:
             return self.fill(value)
         return f"Sample {name}" if need.get("required") else None
@@ -333,7 +348,7 @@ class Site:
             return self.photos.photo()
         if ntype == "string[]":
             return ["Sample", "Tag"]
-        return {"date": "December 1, 2026", "readTime": "3 min read", "category": "News",
+        return {"date": self.day(-1).strftime("%B %-d, %Y"), "readTime": "3 min read", "category": "News",
                 "content": "This is sample text for the post. The owner's own words replace it later.",
                 }.get(name, f"Sample {name}")
 
@@ -365,11 +380,11 @@ class Site:
             elif kind == "live":
                 value = self.live(need, keys.get(name, name))
             elif kind == "code":
-                value = f"© 2026 {self.business}. All rights reserved."
+                value = f"© {self.year} {self.business}. All rights reserved."
             else:
                 value = self.content(need, keys.get(name, name))
                 if keys.get(name, name) == "whatsapp" and isinstance(value, str):
-                    value = whatsapp_number(value)
+                    value = whatsapp_number(value, self.locale.country_code)
             if value is not None:
                 out[name] = value
         if section.component_id == "footer":
@@ -408,7 +423,9 @@ class Site:
         part = self.written.get(section.section_id)
         if section.section_id in self.calls:          # a visitor call (track, cancel, list): drawn by code from its recipe
             return "RecipePage", f"<RecipePage {{...{_js(self.calls[section.section_id])}}} />"
-        if section.section_id in self.forms:          # a form on a recipe table: the code-built form (D-248)
+        own = part and section.custom and self.specs.get(section.custom_spec_id or "") is not None \
+            and self.specs[section.custom_spec_id].own_form   # a part with its own form keeps it (D-403)
+        if section.section_id in self.forms and not own:   # a form on a recipe table: the code-built form (D-248)
             spec = self.forms[section.section_id]
             if self.cart and spec.get("items"):
                 spec = {**spec, PAGE_ONLY_SPEC_KEYS[0]: {"key": self.cart["key"], "menuHref": self.cart["menu"]}}
@@ -627,7 +644,7 @@ export const metadata: Metadata = {_js(meta)}
 
 export default function RootLayout({{ children }}: Readonly<{{ children: React.ReactNode }}>) {{
   return (
-    <html lang="en"{dark}>
+    <html lang="{site.locale.language}"{dark}>
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -703,6 +720,9 @@ def compile_site(plan: BuildPlan, business_type: str | None = None, seed: str = 
     files["app/not-found.tsx"] = _not_found(site)
     files["app/sitemap.ts"] = _sitemap(site)
     files["app/robots.ts"] = ROBOTS
+    files["lib/locale.ts"] = ("// Written by FORGE from the plan's locale (D-403).\nexport const locale = "
+                              + _js({"currency": site.locale.currency, "numberFormat": site_locale.number_format(site.locale),
+                                     "timeZone": site.locale.time_zone, "language": site.locale.language}) + "\n")
     for table, page in site.item_pages().items():        # one page per row of an owner's list (SL-08, D-402)
         files[f"app{page['route']}/[slug]/page.tsx"] = _item_page(table, page)
     if site.forms:                                       # what each form may send, checked by the site's routes (D-248)

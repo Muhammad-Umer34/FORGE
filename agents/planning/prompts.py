@@ -28,6 +28,10 @@ How to design:
 - no_hero_reason: only when the brief asks for no big banner (its style or content notes say so, or a one-page
   launch page wants to open with its own part), give the reason in one line; Home then starts with a plain title.
   Otherwise leave it empty.
+- left_out_details: contact details the brief says the business does not have, from phone, whatsapp, email,
+  address, opening_hours, map_url, social_handles ("no phone number, only email" -> ["phone", "whatsapp"]). They are
+  not asked for and the sections that show them leave them out. Do not choose a section whose whole job is a
+  left-out detail (no WhatsApp button without WhatsApp).
 - Every "must" feature gets exactly one section. "should" features get a section where they help the visitor.
   A feature never appears twice on one page.
 - component_id must be one of the components found for that feature. Where two are found, choose the one that
@@ -39,6 +43,11 @@ How to design:
   say in "rationale" why the library part does not fit. Otherwise use a found component.
 - A custom part that sends something to the business (a quote request, a sign-up) lists the fields it sends in
   "sends" (snake_case); it then gets a stored type and a route like any form. Otherwise leave "sends" empty.
+  Code draws a plain form for it; set own_form true only when the part needs its own interface to send (a price
+  calculator, a step-by-step picker, a menu builder), then the part sends through its own code.
+- A custom part that shows the business's own stored list (menu items, time slots, classes) gets a need of kind
+  "live" for it; the data design then gives it a route to read that list. It may run one of the brief's
+  visitor_calls itself: list the call_id in "calls".
 - Needs of a custom part use these kinds: copy (text the AI writes), fact (one owner detail), list (owner items,
   with item_fields), image (owner photo), setting (a layout choice), live (data the site's backend supplies).
   Use a catalogue content key ({{content_keys}}) when one fits. At most {{max_custom}} custom parts.
@@ -80,8 +89,10 @@ generated website stores and the API contract between its frontend and backend, 
 same time. Code builds the database from your choices; you never write SQL.
 
 How to design (D-242):
-- recipes: pick the recipe that fits each feature that sends or shows data, from the recipes you are given (best
-  matches first, with what each makes under its current switch values). Give the brief's feature_ids it serves.
+- recipes: pick the recipe that fits each feature that sends or shows data. You get the likeliest recipes in full
+  (what each makes under its current switch values) and every other recipe in one line. The order is only a guess
+  from words in the business type; choose by what this business actually does (a driving school books lessons with
+  an instructor and a car, so appointments or rentals fit, not classes). Give the brief's feature_ids it serves.
   One recipe per kind of data; never two recipes that make the same record type. Booking, class, order and rental
   recipes already include the lists they book or sell (services, staff, items); do not add "catalogue" for those.
 - switches: set only switches the owner did not answer; owner answers are locked and shown as "owner". Leave a
@@ -98,7 +109,14 @@ How to design (D-242):
 - A recipe is a first draft. When this business works differently, change it: drop_entities removes record types a
   recipe makes that this business does not use (working_hours when lessons are booked in set slots), remove_fields
   removes recipe fields (rules that use them go too), remove_rules removes rules by the id listed for the recipe, and
-  extra_rules adds rules from the menu below to any record type. Never drop what the owner's answers asked for.
+  extra_rules adds rules from the menu below to any record type, and optional_fields lets visitors leave a recipe
+  field empty (email when most customers only call). When the business has no phone (or no address), remove the
+  phone (or address) fields visitors would fill and give an email field instead if none is there. Never drop what
+  the owner's answers asked for.
+- Items with sizes or flavours: set the orders recipe's item_options switch to "yes"; the menu then lets visitors
+  pick one and the order line keeps it. A business with branches: give its booking or order record type a
+  required choice field "branch" whose options are the branch names from the brief (or a reference to a "branches"
+  list when the owner keeps one). Ticket types: a catalogue of ticket types with a price and the capacity rule.
 - owner_rules in the brief are rules the owner stated. Build each with rules from the menu, and list each in
   owner_rules: its exact text, the record type, and the kinds of rule that carry it; or not_possible with one plain
   sentence when no rule from the menu can do it.
@@ -199,8 +217,8 @@ def data_system(limits) -> str:
 
 def data_user(brief: dict, sections: list[dict], recipes: list[dict], others: list[dict]) -> str:
     return (f"Brief:\n{_dump(brief)}\n\nSections that send or show data:\n{_dump(sections)}\n\n"
-            f"Recipes for these features, best match first:\n{_dump(recipes)}\n\n"
-            f"Other recipes you may use:\n{_dump(others)}")
+            f"Recipes in full (the order is only a guess):\n{_dump(recipes)}\n\n"
+            f"Every other recipe, one line each (choose any; its switches keep their defaults):\n{_dump(others)}")
 
 
 def fix_user(design: dict, problems: list[str], change: str | None = None, site_data: list[dict] | None = None,

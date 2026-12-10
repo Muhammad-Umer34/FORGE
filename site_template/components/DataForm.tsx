@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 import { money, useCart } from "@/lib/cart"
+import { locale } from "@/lib/locale"
 import { usesCode } from "@/lib/routes"
 
 export interface DataFormField {
@@ -168,7 +169,7 @@ function WorkedValues({ worked, values }: { worked: Worked[]; values: Values }) 
           <p key={w.field} className="flex justify-between text-sm">
             <span className="text-muted-foreground">{w.label}</span>
             <span className="font-semibold text-foreground">
-              {total === null ? "Shown once you choose" : w.kind === "money" ? money(total) : total.toLocaleString()}
+              {total === null ? "Shown once you choose" : w.kind === "money" ? money(total, locale) : total.toLocaleString()}
             </span>
           </p>
         )
@@ -393,14 +394,16 @@ export function DataForm({ spec, className }: DataFormProps) {
         return
       }
       const lines = cart.lines.map((l) => ({
-        line: l, row: itemList.find((r) => r.id === l.id) ?? itemList.find((r) => String(r[nameKey] ?? "").trim().toLowerCase() === l.name.trim().toLowerCase()),
+        line: l, row: itemList.find((r) => r.id === (l.item ?? l.id)) ?? itemList.find((r) => String(r[nameKey] ?? "").trim().toLowerCase() === l.name.trim().toLowerCase()),
       }))
-      const gone = lines.find((x) => !x.row && !UUID.test(x.line.id))
+      const gone = lines.find((x) => !x.row && !UUID.test(x.line.item ?? x.line.id))
       if (gone) {
         setMessage({ ok: false, text: `'${gone.line.name}' is not on the menu yet. Please remove it from your order.` })
         return
       }
-      body.items = lines.map((x) => ({ [itemRef.name]: x.row?.id ?? x.line.id, quantity: x.line.quantity }))
+      const takesOption = spec.items?.fields.some((f) => f.name === "chosen_option")     // sizes (D-403)
+      body.items = lines.map((x) => ({ [itemRef.name]: x.row?.id ?? x.line.item ?? x.line.id, quantity: x.line.quantity,
+        ...(takesOption && x.line.option ? { chosen_option: x.line.option } : {}) }))
     } else if (spec.items) body.items = items.map((i) => clean(i, spec.items!.fields)).filter((i) => Object.keys(i).length)
     if (spec.consent) body.consent = consent
     if (trap.current?.value) body.website = trap.current.value      // a bot filled the hidden field; the server drops it
@@ -486,7 +489,7 @@ export function DataForm({ spec, className }: DataFormProps) {
                   <ul className="divide-y divide-border rounded-md border border-border">
                     {cart.lines.map((l) => (
                       <li key={l.id} className="flex items-center justify-between gap-3 p-3 text-sm">
-                        <span className="min-w-0 flex-1 truncate text-foreground">{l.name}{l.price && <span className="ml-2 text-muted-foreground">{l.price}</span>}</span>
+                        <span className="min-w-0 flex-1 truncate text-foreground">{l.name}{l.option && <span className="ml-1 text-muted-foreground">({l.option})</span>}{l.price && <span className="ml-2 text-muted-foreground">{l.price}</span>}</span>
                         <span className="flex items-center gap-1">
                           <Button type="button" size="icon" variant="outline" className="h-7 w-7" aria-label={`One less ${l.name}`} onClick={() => cart.setQuantity(l.id, l.quantity - 1)}><Minus className="h-3.5 w-3.5" /></Button>
                           <span className="w-6 text-center" aria-live="polite">{l.quantity}</span>
@@ -495,7 +498,7 @@ export function DataForm({ spec, className }: DataFormProps) {
                       </li>
                     ))}
                   </ul>
-                  {cart.total !== undefined && <p className="flex justify-between text-sm font-semibold"><span>Total</span><span>{money(cart.total)}</span></p>}
+                  {cart.total !== undefined && <p className="flex justify-between text-sm font-semibold"><span>Total</span><span>{money(cart.total, locale)}</span></p>}
                   {spec.cart.menuHref && <a href={spec.cart.menuHref} className="text-sm font-medium text-primary underline-offset-2 hover:underline">Add more from the menu</a>}
                 </>
               )}

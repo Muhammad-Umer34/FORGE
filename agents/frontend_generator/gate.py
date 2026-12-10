@@ -205,7 +205,7 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
         return safe(sid, postprocess({part.file: checked.text}, part.folder, part.allowed_imports)[0])
 
     def unsafe(sid: str, files: dict[str, str]) -> dict[str, list[code_scan.Violation]]:
-        return code_scan.scan_files(files, written[sid].folder, written[sid].allowed_imports)
+        return code_scan.scan_files(files, written[sid].folder, written[sid].allowed_imports, written[sid].data)
 
     def safe(sid: str, files: dict[str, str]) -> dict[str, str] | None:
         """A model fix is used only when the safety scan finds nothing in it (D-401)."""

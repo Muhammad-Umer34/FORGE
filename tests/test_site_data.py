@@ -382,3 +382,27 @@ def test_a_list_recipe_shows_only_that_phone_numbers_rows(site):
               "returns": ["code", "status", "start_at"]}
     rows = site_data.run_recipe(s, recipe, {"phone": "0302 4440000"})["rows"]
     assert [r["code"] for r in rows] == [mine["code"]] and set(rows[0]) == {"code", "status", "start_at"}
+
+
+def test_late_hours_run_past_midnight(site):                                # D-403 (KI-48): 6 pm to 2 am
+    s = site["storage"]
+    stylist, service = _ids(s, "stylists")[1], _ids(s, "services")[0]
+    day = datetime.fromisoformat(_slot(12, 10)).date()
+    sunday = day + timedelta(days=(6 - day.weekday()) % 7)
+    monday = sunday + timedelta(days=1)
+    table = f'"{s.schema}"."working_hours"'
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        conn.execute(f"INSERT INTO {table} (day, opens, closes) VALUES ('Sunday', '18:00', '02:00')")
+    try:
+        late = site_data.availability(s, "appointments", sunday.isoformat(), {"staff_id": stylist, "service_id": service})
+        assert late[0] == "18:00" and "23:30" in late and "00:00" not in late       # starts before midnight on Sunday
+        after = site_data.availability(s, "appointments", monday.isoformat(), {"staff_id": stylist, "service_id": service})
+        assert after[:4] == ["00:00", "00:30", "01:00", "01:30"] and "02:00" not in after and "09:00" in after
+        at = lambda d, h, m=0: datetime.combine(d, time(h, m), TZ).isoformat()
+        site_data.submit(s, "appointments", _booking(s, staff_id=stylist, start_at=at(sunday, 23, 30)))   # ends 00:00
+        site_data.submit(s, "appointments", _booking(s, staff_id=stylist, start_at=at(monday, 1, 0)))     # the night's tail
+        with pytest.raises(SiteDataError, match="closed"):
+            site_data.submit(s, "appointments", _booking(s, staff_id=stylist, start_at=at(monday, 3, 0)))
+    finally:
+        with psycopg.connect(_url(), autocommit=True) as conn:
+            conn.execute(f"DELETE FROM {table} WHERE day = 'Sunday'")

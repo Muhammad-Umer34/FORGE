@@ -202,8 +202,13 @@ def item_fields(type_name: str, types: dict) -> list[dict]:
             if kind == "copy":
                 kind = "fact"    # inside an owner's list, text is the owner's (service names, quotes)
         fields.append({"name": f["name"], "kind": kind, "type": f["type"], "required": not f["optional"],
-                       **({"note": f["note"]} if f["note"] else {})})
+                       **({"note": f["note"]} if f["note"] else {}), **ITEM_OVERRIDES.get((type_name, name), {})})
     return fields
+
+
+# Item fields checked by hand: (item type, field) -> what to add. no_sample: sample items leave it out (D-403: no
+# made-up sizes on a sample menu).
+ITEM_OVERRIDES: dict[tuple[str, str], dict] = {("CatalogItem", "options"): {"no_sample": True}}
 
 
 def build() -> dict:

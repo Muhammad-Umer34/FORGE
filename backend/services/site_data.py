@@ -522,22 +522,37 @@ def availability(storage: Storage, table_name: str, day: str, choices: dict[str,
     if when < now.date() or (advance and when > now.date() + timedelta(days=int(advance))):
         return []
     rid = _uuid(choices.get(resource)) if resource else None
+    midnight = datetime.combine(when + timedelta(days=1), time(0), tz)
     with _site_tx(storage, conn) as c:
-        opens, closes = DEFAULT_HOURS
+        windows = [(datetime.combine(when, DEFAULT_HOURS[0], tz), datetime.combine(when, DEFAULT_HOURS[1], tz))]
         hours = rules.get("within_hours")
         if hours:
             hours_table = storage.table(hours["hours"])
             own = resource and hours_table and _has(hours_table, resource) and rid
-            rows = c.execute(
-                f"SELECT opens, closes, {ident(resource) + ' IS NOT NULL' if own else 'false'} AS mine FROM "
-                f"{ident(storage.schema)}.{ident(hours['hours'])} WHERE day = %s"
-                + (f" AND ({ident(resource)} IS NULL OR {ident(resource)} = %s)" if own else ""),
-                [when.strftime("%A")] + ([rid] if own else [])).fetchall()
+
+            def hours_on(day: date):
+                rows = c.execute(
+                    f"SELECT opens, closes, {ident(resource) + ' IS NOT NULL' if own else 'false'} AS mine FROM "
+                    f"{ident(storage.schema)}.{ident(hours['hours'])} WHERE day = %s"
+                    + (f" AND ({ident(resource)} IS NULL OR {ident(resource)} = %s)" if own else ""),
+                    [day.strftime("%A")] + ([rid] if own else [])).fetchall()
+                return sorted(rows, key=lambda r: not r[2])[0][:2] if rows else None   # own hours first
             any_hours = c.execute(f"SELECT 1 FROM {ident(storage.schema)}.{ident(hours['hours'])} LIMIT 1").fetchone()
             if any_hours:
-                if not rows:
+                # D-403 (KI-48): hours that close before they open run past midnight. The day shows its own hours
+                # up to midnight, and the late hours of the night before after midnight.
+                windows = []
+                before = hours_on(when - timedelta(days=1))
+                if before and before[1] <= before[0]:
+                    windows.append((datetime.combine(when, time(0), tz), datetime.combine(when, before[1], tz)))
+                today = hours_on(when)
+                if today:
+                    opens, closes = today
+                    windows.append((datetime.combine(when, opens, tz),
+                                    datetime.combine(when + timedelta(days=1), closes, tz) if closes <= opens
+                                    else datetime.combine(when, closes, tz)))
+                if not windows:
                     return []                             # closed that day
-                opens, closes, _ = sorted(rows, key=lambda r: not r[2])[0]   # the staff member's own hours first
             off = hours.get("days_off") and storage.table(hours["days_off"])
             if off:
                 mine = resource and _has(off, resource) and rid
@@ -568,15 +583,16 @@ def availability(storage: Storage, table_name: str, day: str, choices: dict[str,
             taken += c.execute(
                 f"SELECT {ident(start)}, {ident(end)} FROM {ident(storage.schema)}.{ident(table['name'])} "
                 f"WHERE {ident(start)} < %s AND {ident(end)} > %s{same}{skip}",
-                [datetime.combine(when + timedelta(days=1), time(0), tz), datetime.combine(when, time(0), tz)]
+                [datetime.combine(when + timedelta(days=2), time(0), tz), datetime.combine(when, time(0), tz)]
                 + ([own_id] if same else []) + ([ignore] if skip else [])).fetchall()
-    out, slot = [], datetime.combine(when, opens, tz)
-    last = datetime.combine(when, closes, tz)
-    while slot + length <= last:
-        if slot >= now + lead and not any(a < slot + length and b > slot for a, b in taken):
-            out.append(slot.strftime("%H:%M"))
-        slot += timedelta(minutes=STEP_MINUTES)
-    return out
+    out = []
+    for first, last in windows:                      # a start on this day; late hours may end after midnight
+        slot = first
+        while slot < midnight and slot + length <= last:
+            if slot >= now + lead and not any(a < slot + length and b > slot for a, b in taken):
+                out.append(slot.strftime("%H:%M"))
+            slot += timedelta(minutes=STEP_MINUTES)
+    return sorted(dict.fromkeys(out))
 
 
 def free_slots(storage: Storage, table_name: str, day: str, choices: dict[str, str], conn=None) -> list[dict]:

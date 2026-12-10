@@ -168,8 +168,7 @@
         {"entity": "appointments", "kind": "lead_time", "when": {"lead_time": ["1h", "2h", "24h"], "time_style": "slots"}, "params": {"start": "starts_at", "via": "slot_id", "hours": "$lead_time"}},
         {"entity": "appointments", "kind": "max_advance", "when": {"time_style": "slots"}, "params": {"start": "starts_at", "via": "slot_id", "days": "$max_advance"}},
         {"entity": "slots", "kind": "date_order", "when": {"time_style": "slots"}, "params": {"start": "starts_at", "end": "ends_at"}},
-        {"entity": "appointments", "kind": "status_flow", "params": {"field": "status", "moves": {"New": ["Confirmed", "Cancelled"], "Confirmed": ["Done", "Cancelled", "No-show"]}}},
-        {"entity": "working_hours", "kind": "date_order", "when": {"hours_check": "yes", "time_style": "free"}, "params": {"start": "opens", "end": "closes"}}
+        {"entity": "appointments", "kind": "status_flow", "params": {"field": "status", "moves": {"New": ["Confirmed", "Cancelled"], "Confirmed": ["Done", "Cancelled", "No-show"]}}}
       ]
     },
     {

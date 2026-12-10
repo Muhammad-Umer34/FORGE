@@ -3,6 +3,7 @@
 // lib/forge.ts with the site's key. When FORGE cannot be reached (a build, a preview without saving), the page
 // shows its samples instead.
 import { forge } from "./forge"
+import { locale } from "./locale"
 
 export type Row = Record<string, unknown>
 /** Item input -> [Site data column, column type]. */
@@ -32,7 +33,9 @@ function shown(value: unknown, type: string): string {
   if (value === null || value === undefined) return ""
   if (type === "money") {
     const n = Number(value)
-    return Number.isFinite(n) ? `Rs. ${n.toLocaleString("en-PK")}` : String(value)
+    if (!Number.isFinite(n)) return String(value)
+    const amount = n.toLocaleString(locale.numberFormat)
+    return locale.currency ? `${locale.currency} ${amount}` : amount       // the site's own currency (D-403)
   }
   return String(value)
 }

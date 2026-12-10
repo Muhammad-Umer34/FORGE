@@ -6,13 +6,14 @@ A failing gate is a FORGE bug (all SQL is code-made), so the build stops with a 
 """
 from typing import Callable
 
+from agents import site_locale
 from agents.database_generator import gate, provision
 from agents.file_store import active_store
 from agents.planning import data_patterns
 from agents.planning.site_calls import calls_for
 from agents.state import AgentArtifacts, BuildPlan, RunConfig
 
-TIME_ZONE = "Asia/Karachi"            # shortcut: one time zone for every site; ask the owner when FORGE serves other countries
+TIME_ZONE = site_locale.HOME.time_zone   # the home market's; a site's own comes from its locale (D-403)
 
 
 class DatabaseBuildError(RuntimeError):
@@ -48,12 +49,12 @@ def run(plan: BuildPlan, request_id: str, project_id: str, config: RunConfig, pr
     say(f"Database: designing {n} table{'s' if n != 1 else ''} with {rules} rule{'s' if rules != 1 else ''}")
     if not config.database:
         say("Database: storage is switched off for this run (FORGE_DATABASE=off); files only")
-        files = gate.compile_schema(plan.data_entities, provision.schema_for(project_id), TIME_ZONE,
+        files = gate.compile_schema(plan.data_entities, provision.schema_for(project_id), site_locale.effective(plan.locale).time_zone,
                                     recipes=calls_for(plan)).files()
-        files["db/seed.sql"] = gate.seed_sql(plan.data_entities, provision.schema_for(project_id), TIME_ZONE)
+        files["db/seed.sql"] = gate.seed_sql(plan.data_entities, provision.schema_for(project_id), site_locale.effective(plan.locale).time_zone)
         return _save(request_id, files, "done", report, None)
     url = url or database_url()
-    result, _ = gate.run_gate(plan.data_entities, provision.plain_url(url), request_id, TIME_ZONE)
+    result, _ = gate.run_gate(plan.data_entities, provision.plain_url(url), request_id, site_locale.effective(plan.locale).time_zone)
     if report is not None:
         report.update(db_gate=result.ok, db_tables=result.tables, db_rules=result.rules,
                       db_tests=len(result.tests), db_tests_passed=result.passed)
@@ -61,7 +62,7 @@ def run(plan: BuildPlan, request_id: str, project_id: str, config: RunConfig, pr
     if not result.ok:
         say(f"Database: {result.message}. This is a FORGE bug, not yours.")
         raise DatabaseBuildError(result.message)
-    made = provision.provision(plan.data_entities, url, project_id, TIME_ZONE, recipes=calls_for(plan))
+    made = provision.provision(plan.data_entities, url, project_id, site_locale.effective(plan.locale).time_zone, recipes=calls_for(plan))
     if report is not None:                               # the Backend Agent's gate runs on this storage (D-247)
         report.update(db_role=made["role"], db_contract=made["contract"])
     if made["kept_old_schema"]:
