@@ -7,6 +7,7 @@ The brief carries feature ids only; Context Retrieval chooses components (D-116)
 import re
 
 from agents.catalogue import Catalogue
+from agents.clarification.policy import owner_reason
 from agents.clarification import grounding, profile
 from agents.planning import data_patterns
 from agents.clarification.schemas import NO_VISITOR_ACTION, VISITOR_ACTION_FEATURES
@@ -60,6 +61,9 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
             description=agreed.agreed_description if agreed else "Custom feature: needs generated code",
             limitation="; ".join(agreed.cannot_promise) or None if agreed else None,
             priority="must", source="user_stated", tier="custom", requested_item_id=item.item_id,
+            page=agreed.page if agreed else None,                       # D-458: structured, not prose
+            visitor_action=agreed.visitor_action if agreed else "",
+            needs_data=agreed.needs_data if agreed else False,
         ))
 
     feature_ids = [f.id for f in features if f.tier == "catalogued"]
@@ -81,7 +85,7 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
             asked=item.text,
             capability_id=cap.capability_id if cap else None,
             group=cap.group if cap else "unknown",
-            reason=item.own_reason or (cap.reason if cap else "This outside service is not something FORGE can connect to."),
+            reason=item.own_reason or (owner_reason(cap.reason) if cap else "This outside service is not something FORGE can connect to."),
             alternative_text=item.own_alternative or (cap.alternative_text if cap else ""),
             alternative_feature_ids=list(cap.alternative_feature_ids) if cap else [],
             acknowledged_by_user=item.alternative_accepted,
@@ -111,6 +115,7 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
         owner_rules=list(c.owner_rules),
         visitor_calls=[v.model_copy(deep=True) for v in c.visitor_calls],
         profile=[f.model_copy() for f in c.profile],
+        locale=c.locale.model_copy(),                                   # D-460
     )
     brief.heard = heard_lines(c, cat, brief)
     brief.clarified_text = clarified_text(brief, c)
@@ -163,8 +168,10 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             lines.append(HeardLine(asked=item.text, status="Included", detail=covered[item.text].how))
         elif item.resolution == "unsupported":
             cap = cat.capabilities.get(item.resolved_to or "")
-            note = (item.own_alternative or item.own_reason or (cap.alternative_text or cap.reason if cap else "")
-                    or "This is not something FORGE can connect to.")
+            why = item.own_reason or (owner_reason(cap.reason) if cap else "") or "This is not something FORGE can connect to."
+            instead = item.own_alternative or (cap.alternative_text if cap else "")
+            note = " ".join(x for x in (why, f"Instead: {instead}" if instead else "",       # D-461: why, the nearest
+                                        "The rest of your site is built as planned.") if x)  # thing, the rest unaffected
             lines.append(HeardLine(asked=item.text, status="Not possible", detail=note))
         elif item.resolution == "feature" and item.resolved_to in cat.features:
             chosen = item.alternative_accepted or (match is not None and match.source in ("user_confirmed", "user_delegated"))
@@ -217,6 +224,11 @@ def heard_lines(c: ClarificationState, cat: Catalogue, brief: ClarifiedBrief) ->
             else:
                 lines.append(HeardLine(asked=f"{fact.value} hours notice for an order", status="Not possible",
                                        detail="We can set the notice to 2 hours, 1 day or 2 days.", fixed_by_change=True))
+    for fact in c.profile:                                    # D-462: facts outside the known keys, in the owner's terms
+        if fact.key in profile.FACT_KEYS or fact.key == "count" or not fact.label:
+            continue
+        lines.append(HeardLine(asked=f"{fact.label}: {fact.value}", status="Included" if fact.source == "said" else "Your choice",
+                               detail="Noted for the site; you can change it in your business details."))
     for call in c.visitor_calls:                              # D-326: what visitors can do with their own record
         lines.append(HeardLine(asked=call.title, status="Your choice", detail=call.plain + " It has a page of its own."))
     for rule in c.owner_rules:                                # data blocks: the owner's own rules, built into the data
@@ -400,10 +412,19 @@ def code_checks(brief: ClarifiedBrief, c: ClarificationState, cat: Catalogue, li
     for u in brief.unsupported:
         if not (u.alternative_text or u.reason):
             issues.append(f"unsupported item without a note: {u.asked}")
-    for name in ("purpose", "visitor_actions"):
-        if get_slot(c, name).status != "answered":
-            issues.append(f"blocking slot not answered: {name}")
+    issues += readiness_gaps(c, brief)
     return issues
+
+
+def readiness_gaps(c: ClarificationState, brief: ClarifiedBrief) -> list[str]:
+    """What the brief still lacks before the summary can open (D-459). It replaces the fixed "blocking slots": the site
+    needs a purpose and something to show; whether visitors order, book or only read is the owner's choice, not a gate."""
+    gaps = []
+    if get_slot(c, "purpose").status != "answered":
+        gaps.append("what the site is for (save_business with what and goal)")
+    if not any(f.source != "baseline_default" for f in brief.features) and not brief.pages:
+        gaps.append("at least one part or page the owner wants")
+    return gaps
 
 
 def repair(brief: ClarifiedBrief, c: ClarificationState) -> ClarifiedBrief:
@@ -469,7 +490,7 @@ def theme_preview(brief: ClarifiedBrief, c: ClarificationState) -> dict:
 
 def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: Limits, edit_allowed: bool) -> dict:
     """The confirmation screen (v6 Section 12). Built by code; shown at the second interrupt."""
-    can_change = edit_allowed and (limits.chat_agent or c.confirmation.edits_used < limits.max_confirmation_edits)   # D-315: the chat has its own limit
+    can_change = edit_allowed                                   # D-458: a change is a chat message, counted by the chat
     selected = chosen_theme(c)["theme_id"]
     # D-309 (KI-67): a left-out wish is told once, by its "Left out" line; its assumption stays in the brief (logged)
     told = {f'"{t.owner_words}" left out' for t in c.wish_talks if t.outcome == "left_out"}
@@ -494,8 +515,7 @@ def confirmation_payload(brief: ClarifiedBrief, c: ClarificationState, limits: L
         "business_type": brief.business_type,
         "theme_preview": theme_preview(brief, c),
         "business_details_note": "Your business details (name, phone, photos) are collected in the next step.",
-        "edits_left": (max(0, limits.max_chat_messages - 1 - sum(1 for t in c.chat if t.who == "owner")) if limits.chat_agent
-                       else max(0, limits.max_confirmation_edits - c.confirmation.edits_used)) if edit_allowed else 0,
+        "edits_left": max(0, limits.max_chat_messages - 1 - sum(1 for t in c.chat if t.who == "owner")) if edit_allowed else 0,
         "actions": (["confirm", "edit", "cancel"] if can_change else ["confirm", "cancel"])
                    + (["theme_source"] if any(sources_left(c).values()) else []),
         "theme_notice": c.theme_notice,

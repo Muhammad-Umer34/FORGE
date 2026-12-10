@@ -55,10 +55,17 @@ def code_guard(text: str) -> str | None:
     return None
 
 
+def owner_reason(text: str | None) -> str:
+    """A capability reason as the owner reads it: draft notes left in the sheet ("Confirm whether ...", "TODO") are
+    dropped (SL-14)."""
+    parts = re.split(r"(?<=[.!?])\s+", (text or "").strip())
+    return " ".join(p for p in parts if p and not re.match(r"(confirm|check whether|todo|tbd)\b", p, re.IGNORECASE))
+
+
 def refusal(category: str) -> str:
     what = CATEGORIES.get(category, "this kind of site")
-    return (f"FORGE can't build {what}. If you have a different website in mind, tell me what it's for and "
-            "I'll get started.")
+    return (f"FORGE can't build {what}, because it could harm people or break the law. If you have a different "
+            "website in mind, tell me what it's for and I'll get started.")
 
 
 _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")

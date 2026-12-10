@@ -177,7 +177,7 @@ export function ThemeSources({ left, notice, busy, onReadImage, onUse }: ThemeSo
             value={url}
             disabled={disabled}
             onChange={(e) => setUrl(e.target.value)}
-            className="flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-[14px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none"
+            className="flex-1 rounded-lg border border-line bg-surface px-3 py-2 text-[14px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40"
           />
           <button
             type="submit"

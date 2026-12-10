@@ -7,10 +7,10 @@ The model only suggests ids; this module checks every id exists before using it 
 import re
 
 from agents.catalogue import Catalogue
-from agents.fallback_log import differs, fallback_decided
-from agents.clarification.schemas import VISITOR_ACTION_FEATURES, IntakeItem, IntakeOutput
+from agents.fallback_log import fallback_decided
+from agents.clarification.schemas import VISITOR_ACTION_FEATURES
 from agents.planning import data_patterns
-from agents.state import Assumption, ClarificationState, FeatureMatch, Limits, ProposedExtra, RequestedItem
+from agents.state import ClarificationState, FeatureMatch, Limits, ProposedExtra, RequestedItem
 
 _WORD = re.compile(r"[\w']+", re.UNICODE)
 
@@ -30,62 +30,10 @@ def evidence_found(evidence: str, source_text: str) -> bool:
     return bool(words) and all(w in source_words for w in words)
 
 
-def items_from_model(c: ClarificationState, raw: list[IntakeItem], source_text: str, cat: Catalogue | None = None) -> list[str]:
-    """Append model-extracted items whose evidence is in the user's text. Returns flags for dropped items.
-    With `cat` (the first message, D-307) the model's fit judgement is checked and kept on the item."""
-    from agents.clarification import wish                # here, not at the top: wish uses this module
-    flags = []
-    for it in raw:
-        if not evidence_found(it.evidence, source_text):
-            flags.append(f"dropped_unverified_item:{it.text[:40]}")
-            continue
-        c.requested_items.append(RequestedItem(
-            item_id=f"i{len(c.requested_items) + 1}",
-            text=it.text.strip(),
-            kind=it.kind,
-            evidence=it.evidence.strip(),
-            candidate_feature_id=it.candidate_feature_id,
-            alternative_feature_id=it.alternative_feature_id,
-            candidate_capability_id=it.candidate_capability_id,
-            covered_by=it.covered_by,
-            is_core=it.is_core,
-            retracted=it.retracted,
-            fit=wish.from_intake(it, source_text, cat) if cat else None,
-            fit_missing=bool(cat) and it.fit_decision is None,      # D-310: seen and logged by wish.needs_judgement
-        ))
-    return flags
-
-
-def business_from_model(out: IntakeOutput, source_text: str, cat: Catalogue) -> tuple[list[str], str | None]:
-    """The owner's quotes about the business and the model's main feature (D-306). Only quotes found in the owner's
-    text are kept (at most 5, 200 characters each); the core id only when it is a real feature and its words are too."""
-    quotes = [" ".join(q.split())[:200] for q in out.business_words if evidence_found(q, source_text)]
-    core = out.core_feature_id
-    if core not in cat.features or not evidence_found(out.core_evidence or "", source_text):
-        core = None
-    return list(dict.fromkeys(quotes))[:5], core
-
-
-_SITE_WORDS = {"website", "site", "web", "page", "pages", "webpage", "online", "presence", "for", "my", "our", "the"}
-
-
-def _restates_purpose(item: RequestedItem, c: ClarificationState) -> bool:
-    """'a website for my shop' describes the site, not a feature: it must never become a custom item."""
-    words = set(_words(item.text))
-    business = set(_words(c.business_type or ""))
-    return bool(words) and words <= (_SITE_WORDS | business) and bool(words & {"website", "site", "web", "webpage"})
-
-
-def _mentions_reference(item: RequestedItem, url: str) -> bool:
-    """'make it look like www.example.com' is a style source, not a feature to build (D-165)."""
-    host = url.lower().split("://")[-1].removeprefix("www.").split("/")[0]
-    text = f"{item.text} {item.evidence}".lower()
-    return bool(host) and (host in text or host.split(".")[0] in text.split())
-
-
 def _phrase_capability(text: str, cat: Catalogue) -> str | None:
-    """Safety net only, used when the model found no catalogue feature (D-113)."""
-    for cap in cat.capabilities.values():
+    """Safety net only, used when the model found no catalogue feature (D-113). Only capabilities FORGE never builds
+    ("impossible", D-400) are matched: a "custom_ok" one (a countdown, a branch finder) is built as a custom part (D-461)."""
+    for cap in cat.impossible_capabilities().values():
         if any(_phrase_in(p, text) for p in cap.phrases):
             return cap.capability_id
     return None
@@ -117,78 +65,6 @@ def add_match(c: ClarificationState, cat: Catalogue, feature_id: str, source: st
 
 def remove_item_matches(c: ClarificationState, item_id: str) -> None:
     c.matches = [m for m in c.matches if m.requested_item_id != item_id]
-
-
-def ground_items(c: ClarificationState, cat: Catalogue, limits: Limits | None = None) -> None:
-    """Resolve every 'unresolved' item. Already resolved or answered items are left alone."""
-    from agents.clarification import wish                # here, not at the top: wish uses this module
-    wish_on = (limits or Limits()).wish_talk
-    if wish_on:                                          # D-307: a wish the model doubts is talked about first
-        for item in c.requested_items:
-            if item.resolution == "unresolved" and item.fit and not item.retracted:
-                wish.start(c, item, cat)
-    add_implied(c, cat)                                  # facts first: they can put a feature on the site (orders)
-    on_site = {i.candidate_feature_id for i in c.requested_items if not i.retracted} | {m.feature_id for m in c.matches}
-    for item in c.requested_items:
-        if item.resolution != "unresolved":
-            continue
-        feature_id = item.candidate_feature_id if item.candidate_feature_id in cat.features else None
-        alternative = item.alternative_feature_id if item.alternative_feature_id in cat.features else None
-        capability = item.candidate_capability_id if item.candidate_capability_id in cat.capabilities else None
-        if (feature_id or capability) and not item.retracted and (phrase := _phrase_capability(item.text, cat)) != capability:
-            differs("capability_phrases", f"'{item.text}': model {capability or feature_id}, phrases {phrase}")
-
-        if item.retracted:
-            item.resolution = "dropped_by_user"
-        elif item.covered_by and (covered_field(item.covered_by, on_site, c.business_type)
-                                  or covered_by_forge(item.covered_by, cat)):
-            item.resolution, item.resolved_to = "covered", item.covered_by      # Day 3: the site already does it
-        elif capability:
-            item.resolution, item.resolved_to = "unsupported", capability
-        elif feature_id and alternative and alternative != feature_id and same_kind(feature_id, alternative, cat):
-            item.resolution, item.resolved_to = "feature", feature_id      # Day 4: no question when both mean the same
-            add_match(c, cat, feature_id, "user_stated", item)
-            c.assumptions.append(Assumption(
-                text=f'"{item.text}": {cat.features[feature_id].name}',
-                reason=f"{cat.features[alternative].name} would show the same kind of section.",
-                default_applied=feature_id))
-        elif feature_id and alternative and alternative != feature_id and wish_on:
-            # D-310: while a wish talk is available the old fixed "Which of these did you mean?" never asks; the node
-            # normally had the model judge it first (wish.needs_judgement), this is the safety net
-            item.fit = wish.unjudged(item, cat, "two features equally likely and no judgement")
-            wish.start(c, item, cat)
-        elif feature_id and alternative and alternative != feature_id:
-            item.resolution = "ambiguous"            # becomes a question of kind C
-        elif feature_id:
-            item.resolution, item.resolved_to = "feature", feature_id
-            add_match(c, cat, feature_id, "user_stated", item)
-        elif item.kind in ("style", "content"):
-            item.resolution, item.resolved_to = "noted", item.kind
-            if item.kind == "style" and not c.style_hint:
-                c.style_hint = item.text
-        elif _restates_purpose(item, c):              # the intake prompt says the site is not an item (D-305)
-            item.resolution, item.resolved_to = "noted", "purpose"
-            fallback_decided("site_words", f"'{item.text}' kept out as the site itself")
-        elif c.reference_url and _mentions_reference(item, c.reference_url):
-            item.resolution, item.resolved_to = "noted", "reference"
-        elif (cap := _phrase_capability(item.text, cat)) is not None:     # the model gave no id (D-305)
-            item.resolution, item.resolved_to = "unsupported", cap
-            fallback_decided("capability_phrases", f"'{item.text}' -> {cap}")
-        elif item.kind == "integration":
-            item.resolution, item.resolved_to = "unsupported", None   # an outside service not on the list
-        else:
-            item.resolution = "custom"                # needs generated code (tier 2)
-            if "custom_item" not in c.risk_flags:
-                c.risk_flags.append("custom_item")
-    add_implied(c, cat)
-
-
-def same_kind(a: str, b: str, cat: Catalogue) -> bool:
-    """Two features an owner could not tell apart: the same list of things (items, photos and prices) on the site.
-    Forms never count: they send different data."""
-    fa, fb = cat.features[a], cat.features[b]
-    return (a not in VISITOR_ACTION_FEATURES and b not in VISITOR_ACTION_FEATURES
-            and len(fa.content_needs) >= 3 and set(fa.content_needs) == set(fb.content_needs))
 
 
 def covered_field(field: str, feature_ids: set, business_type: str | None) -> bool:
@@ -234,11 +110,6 @@ def custom_items(c: ClarificationState) -> list[RequestedItem]:
     return [i for i in c.requested_items if i.resolution == "custom"]
 
 
-def core_unsupported_items(c: ClarificationState) -> list[RequestedItem]:
-    return [i for i in c.requested_items
-            if i.resolution == "unsupported" and i.is_core and not i.alternative_accepted and i.resolved_to != "limit"]
-
-
 def choose_baseline(c: ClarificationState, cat: Catalogue) -> str | None:
     """Starting template only, never a scope limit (D-134)."""
     if c.baseline_hint:
@@ -266,10 +137,13 @@ def site_feature_ids(c: ClarificationState, cat: Catalogue) -> list[tuple[str, s
     baseline = _baseline(cat, choose_baseline(c, cat))
     if baseline:
         candidates = _core_candidates(baseline)
-        if candidates and not set(candidates) & set(result):
+        if candidates and not set(candidates) & set(result):         # the site needs one main part to show
             result.setdefault(_core_feature(candidates, c, cat), "baseline_default")
-        for fid in baseline.default_features:
-            result.setdefault(fid, "baseline_default")
+        # the baseline's other defaults are suggestions the owner ticks on the summary (D-463), unless the owner asked
+        # for nothing at all: then they are the site (a plain information site)
+        if not result:
+            for fid in baseline.default_features:
+                result.setdefault(fid, "baseline_default")
     return [(fid, src) for fid, src in result.items() if fid not in c.removed_feature_ids]
 
 
@@ -316,6 +190,14 @@ def propose_extras(c: ClarificationState, cat: Catalogue, limits: Limits) -> Non
         return  # proposed once per run
     on_site = {fid for fid, _ in site_feature_ids(c, cat)}
     business = (c.business_type or "").lower()
+    baseline = _baseline(cat, choose_baseline(c, cat))
+    usual = [fid for fid in (baseline.default_features if baseline else ())
+             if fid in cat.features and fid not in on_site and fid not in c.removed_feature_ids
+             and cat.features[fid].inclusion != "always"]
+    for fid in usual:                                               # D-463: the baseline's defaults, offered first
+        c.proposed_extras.append(ProposedExtra(feature_id=fid, name=cat.features[fid].name,
+                                               reason="Most sites like this have it"))
+    room = max(0, limits.max_extras_shown - len(usual))
 
     def fits(types: tuple[str, ...]) -> int:
         if business and any(business in t or t in business for t in types):
@@ -329,7 +211,7 @@ def propose_extras(c: ClarificationState, cat: Catalogue, limits: Limits) -> Non
          and (not f.needs_fact or any(fact_value(c, k) for k in f.needs_fact))),     # nothing to show: not suggested
         key=lambda f: -fits(f.business_types),
     )
-    for f in candidates[:limits.max_extras_shown]:
+    for f in [f for f in candidates if f.feature_id not in usual][:room]:
         given = next((x for k in f.needs_fact for x in c.profile if x.key == k and x.sure), None)
         reason = (f'You mentioned "{given.owner_words}", so we can link it' if given
                   else f"Often useful for a {c.business_type}" if fits(f.business_types) == 2 else "Useful for most small businesses")

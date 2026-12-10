@@ -1140,7 +1140,8 @@ REPEAT_NOTE = ("Not run again: you already made this exact call in this turn. It
 def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec],
                    run_tool: Callable[[str, BaseModel], ToolResult], max_steps: int = 8,
                    budget_usd: float | None = None, last_step_tools: set[str] | None = None,
-                   stream_to: tuple[str, str, Callable[[str], None]] | None = None) -> AgentTurn:
+                   stream_to: tuple[str, str, Callable[[str], None]] | None = None,
+                   ender_shares_step: bool = False, on_step: Callable[[int], None] | None = None) -> AgentTurn:
     """
     One turn of a conversation with tools: the model answers, calls tools, sees their results, and so on until a tool
     ends the turn, it answers without a tool, or code stops it (`max_steps`; `budget_usd`, what the run may still
@@ -1160,17 +1161,23 @@ def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: 
 
     `stream_to` = (tool, argument, callback): the words of that tool argument (the message to the owner) are sent to
     the callback as the model writes them (D-336). A step answered from the cache is not streamed.
+
+    `ender_shares_step` (D-467, Plan B): a turn-ending tool called together with others runs last in the same step
+    instead of being held for the next step, so a typical owner message costs one request. The caller's tool decides
+    whether it may end the turn after what the others answered. `on_step(n)` is called before step n's tools run.
     """
     token = _AGENT_STREAM.set(stream_to)
     try:
-        return _run_agent_turn(task, system, messages, tools, run_tool, max_steps, _left(budget_usd), last_step_tools)
+        return _run_agent_turn(task, system, messages, tools, run_tool, max_steps, _left(budget_usd), last_step_tools,
+                               ender_shares_step, on_step)
     finally:
         _AGENT_STREAM.reset(token)
 
 
 def _run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: list[ToolSpec],
                     run_tool: Callable[[str, BaseModel], ToolResult], max_steps: int, budget_usd: float | None,
-                    last_step_tools: set[str] | None) -> AgentTurn:
+                    last_step_tools: set[str] | None, ender_shares_step: bool = False,
+                    on_step: Callable[[int], None] | None = None) -> AgentTurn:
     by_name = {t.name: t for t in tools}
     usage, added = CallUsage(), []
     answered: dict[str, str] = {}                       # (tool, arguments) -> what it answered, this turn
@@ -1198,11 +1205,13 @@ def _run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools:
             break
         ended = False
         calls = reply.tool_calls
+        if on_step:
+            on_step(steps)
         if last_step_tools and len(calls) > 1 and any(c.name in last_step_tools for c in calls):
             # an ending tool goes alone in its step (D-343): the others run first and the ending tool waits, because
             # what the owner reads may depend on what those answered ("Not saved ...")
             calls = [c for c in calls if c.name not in last_step_tools] + [c for c in calls if c.name in last_step_tools]
-            held = {c.id for c in calls if c.name in last_step_tools}
+            held = set() if ender_shares_step else {c.id for c in calls if c.name in last_step_tools}
         else:
             held = set()
         for call in calls:

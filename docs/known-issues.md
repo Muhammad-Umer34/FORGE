@@ -20,12 +20,12 @@ Retr = Context Retrieval.
 | KI-05 | Ticking a page-adding extra (FAQ, legal) at the 10-page cap fails the run after confirmation (`grounding.py:220-240`, `clarification/nodes.py:407-414`) | Clar | High | Fixed, see below |
 | KI-06 | Urdu, Arabic or emoji custom features all get the id `custom-item`; the second is dropped, then confirm fails (`brief.py:29-30`) | Clar | High | Fixed, see below |
 | KI-07 | Custom parts can never get a data model or API: only catalogue `onSubmit` components count as forms (`assemble.py` `form_sections`) | Plan | High | Fixed, see below |
-| KI-08 | Refusal path drops what it promises: `partial` tier never loaded; non-core refusals promise a link button that never enters the brief; a capability beats a valid feature (`catalogue.py`, `slots.py:189-195`, `grounding.py:111-117`) | Clar | Medium | Open |
+| KI-08 | Refusal path drops what it promises: `partial` tier never loaded; non-core refusals promise a link button that never enters the brief; a capability beats a valid feature (`catalogue.py`, `slots.py:189-195`, `grounding.py:111-117`) | Clar | Medium | Fixed (D-458: the fixed-question refusal path is gone; the chat saves the alternative with flag(offer_taken)) |
 | KI-09 | `brief.audience` is never filled, yet Planning uses it for copy and the hero relevance rule | Clar→Plan | Medium | Fixed, see below |
-| KI-10 | Emails and bare domains in the prompt (`info@x.pk`, "Daraz.pk store") become style references read by Playwright (`reference_style.py:34`) | Clar | Medium | Open |
+| KI-10 | Emails and bare domains in the prompt (`info@x.pk`, "Daraz.pk store") become style references read by Playwright (`reference_style.py:34`) | Clar | Medium | Fixed (D-458: only a link the owner gives on the theme-source screen is read) |
 | KI-11 | Data links are kept only one level deep (booking → class → trainer loses `trainers`), so check 9 fails every round (`assemble.complete_data`) | Plan | Medium | Fixed, see below |
 | KI-12 | A user's plan change rewrites all copy without the change text, and a text-stage failure after a change ends the run | Plan | Medium | Fixed, see below |
-| KI-13 | Custom features cannot be removed with Edit (`clarification/nodes.py:393-399`, `brief.py:48-52`) | Clar | Medium | Open |
+| KI-13 | Custom features cannot be removed with Edit (`clarification/nodes.py:393-399`, `brief.py:48-52`) | Clar | Medium | Fixed (D-461: remove_part takes a custom part by name) |
 | KI-14 | Code-fixable plan faults waste fix rounds: section/footer/spec page ids not lower-cased; code-added `/blog/[slug]` counts toward the page cap; data prompt never asks for `feature_ids` | Plan | Medium | Fixed, see below |
 | KI-15 | Retrieval offers page layouts and site-wide parts as sections ("Live chat" → WhatsApp button); weak plural handling; one generic word is enough to match (`ranker.py:25-32, 46-50`) | Retr | Medium | Fixed (D-402: only page sections are offered, two words or more must match, the description breaks ties) |
 | KI-16 | Copy rules misfire on buttons: "Let's talk", cookie "Accept"/"Decline", "Donate", "Enroll" fail the verb check (`texts.py`) | Plan | Medium-Low | Fixed, see below |
@@ -78,9 +78,9 @@ Retr = Context Retrieval.
 | SL-09 | Catalogued features are locked to their own components (cannot go custom) | Plan v2 checks | Fixed (D-402: a library feature may become a custom part with a rationale, plan check 4) |
 | SL-10 | Check 13 forces "should" features with tests into the plan, against the prompt | Accidental | Open |
 | SL-11 | Tight limits: 10 API routes, 1 plan change (page limit removed by D-212); prompts over 2,000 characters cut silently | Placeholders (D-135, D-196) | Open |
-| SL-12 | The off-topic rule can refuse websites about academic subjects (maths tuition) | Accidental wording | Open |
+| SL-12 | The off-topic rule can refuse websites about academic subjects (maths tuition) | Accidental wording | Fixed (D-461: prompt says a site about a subject is a website request) |
 | SL-13 | Sites look structurally the same: few layout options, Latin-only fonts, no RTL | Partly D-166 | Open |
-| SL-14 | Wording and baselines assume a business; refusal reasons contain draft notes ("Confirm …") | Accidental | Open |
+| SL-14 | Wording and baselines assume a business; refusal reasons contain draft notes ("Confirm …") | Accidental | Fixed (D-461: policy.owner_reason drops draft notes; D-463: defaults are suggestions) |
 | SL-15 | Revisions (D-124) not built; Project Context §2 still says four site types, against D-134 | Known | Open |
 
 ## Fixed

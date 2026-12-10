@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from agents.catalogue import load_catalogue
 from agents.clarification import brief as briefs
 from agents.clarification import grounding, nodes, profile, slots
-from agents.clarification.schemas import AnswerInterpretation, IntakeFact
+from agents.clarification.schemas import IntakeFact
 from agents.gateway import CallUsage
 from agents.planning import data_patterns
 from agents.state import ClarificationState, Limits, RunConfig
@@ -37,44 +37,11 @@ def test_a_notice_time_without_a_matching_option_is_not_locked():
     assert "orders.prep_hours" not in profile.locked_choices(c)[0]
 
 
-def test_the_how_do_customers_get_it_question_is_not_asked_when_the_owner_said_it():
-    c = owner(R1, R1_FACTS)
-    asked = []
-    for _ in range(4):
-        gap = slots.data_gap(c, LIMITS)
-        if not gap:
-            break
-        asked.append(gap.key)
-        c.questions.append(slots.build_question(gap, c, CAT, LIMITS))
-    assert asked == []                    # how orders go is said, and the safe default for "pick a time" applies
-
-
-def test_it_is_still_asked_when_nothing_was_said():
-    c = owner("I run a restaurant", [])
-    assert slots.data_gap(c, LIMITS).key == "data:orders.fulfilment"
-
-
-def test_a_half_sure_fact_is_asked_but_recommends_the_owners_words():
-    c = owner(R1, [fact("fulfilment", "delivery", "delivery within radius of 5KM", certain=False)])
-    gap = slots.data_gap(c, LIMITS)
-    q = slots.build_question(gap, c, CAT, LIMITS)
-    assert gap.key == "data:orders.fulfilment"
-    assert [(o.option_id, o.recommended) for o in q.options] == [("pickup", False), ("delivery", True), ("both", False)]
-
-
 def test_the_brief_locks_what_was_said_and_the_owners_answer_wins():
     c = owner(R1, R1_FACTS)
     assert briefs.draft_brief(c, CAT).data_choices == {"orders.fulfilment": "both", "catalogue.categories": "yes"}
     c.data_choices["orders.fulfilment"] = "pickup"
     assert briefs.draft_brief(c, CAT).data_choices["orders.fulfilment"] == "pickup"
-
-
-def test_choosing_an_option_adds_the_answer_to_the_profile():
-    c = owner("I run a restaurant", [])
-    q = slots.build_question(slots.data_gap(c, LIMITS), c, CAT, LIMITS)
-    c.questions.append(q)
-    slots.apply_option_answer(c, q, ["delivery"], CAT)
-    assert [(f.key, f.value, f.source, f.sure) for f in c.profile] == [("fulfilment", "delivery", "answered", True)]
 
 
 def test_a_later_answer_replaces_an_older_single_value_fact():
@@ -85,26 +52,6 @@ def test_a_later_answer_replaces_an_older_single_value_fact():
     item, _ = profile.facts_from_model([fact("item", "pizza", "pizza")], "we sell pizza")
     profile.merge(c, item + item)
     assert [f.value for f in c.profile if f.key == "item"] == ["pizza"]
-
-
-def test_a_typed_answer_adds_facts_with_its_own_words(monkeypatch):
-    c = owner("I want a website for my bakery", [], "bakery")
-    q = slots.build_question(slots.data_gap(c, LIMITS), c, CAT, LIMITS)
-    q.allow_other_text, q.answer_kind, q.answer_text = True, "other", "We need 48 hours notice and we deliver"
-    c.questions.append(q)
-    c.pending_question_id = q.question_id
-    asked = []
-
-    def call(state, c_, schema, system, user):
-        asked.append(user)
-        out = AnswerInterpretation(understood=True, option_ids=["delivery"], facts=[
-            IntakeFact(key="notice_hours", value="48", evidence="48 hours notice"),
-            IntakeFact(key="branches", value="9", evidence="nine branches")])          # made up: dropped
-        return out, CallUsage(calls=1)
-    monkeypatch.setattr(nodes, "_call", call)
-    c = nodes.interpret_answer({"clarification": c, "run_config": RunConfig()})["clarification"]
-    assert {(f.key, f.value, f.source) for f in c.profile} >= {("notice_hours", "48", "answered"), ("fulfilment", "delivery", "answered")}
-    assert "dropped_unverified_fact:branches" in c.input_flags and "FACT KEYS" in asked[0]
 
 
 def test_the_delivery_radius_is_kept_shown_and_never_checked():

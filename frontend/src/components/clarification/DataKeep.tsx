@@ -52,12 +52,12 @@ function AddField({ table, types, busy, onEdit, onClose }: {
         Field name
         <input id={`${id}-label`} autoFocus maxLength={60} value={label} onChange={(e) => setLabel(e.target.value)}
                placeholder="For example: Hair length"
-               className="mt-1 block w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none" />
+               className="mt-1 block w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40" />
       </label>
       <label className="text-[13px] text-ink-muted" htmlFor={`${id}-type`}>
         Kind of answer
         <select id={`${id}-type`} value={type} onChange={(e) => setType(e.target.value)}
-                className="mt-1 block w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none">
+                className="mt-1 block w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40">
           {types.map((t) => <option key={t}>{t}</option>)}
         </select>
       </label>
@@ -66,7 +66,7 @@ function AddField({ table, types, busy, onEdit, onClose }: {
           Answers to pick from, separated by commas
           <input id={`${id}-options`} value={options} onChange={(e) => setOptions(e.target.value)}
                  placeholder="Short, Medium, Long"
-                 className="mt-1 block w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none" />
+                 className="mt-1 block w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40" />
         </label>
       )}
       <label className="flex items-center gap-2 text-[14px] text-ink">
@@ -86,7 +86,7 @@ function AddField({ table, types, busy, onEdit, onClose }: {
 
 const NUMBER_TYPES = new Set(["number", "money", "duration"]);
 const OPS: [string, string][] = [["sum", "plus"], ["difference", "minus"], ["product", "times"], ["min", "the smaller of"], ["max", "the larger of"]];
-const pick = "mt-1 block w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none";
+const pick = "mt-1 block w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40";
 
 /** "+ Add a rule": a sentence shape with its blanks as drop-downs; code checks it like the planner's own rules. */
 function AddRule({ table, tables, busy, onEdit, onClose }: {
@@ -218,7 +218,7 @@ function RuleNumber({ table, rule, busy, onEdit }: {
       <label htmlFor={id} className="sr-only">Number for: {rule.label}</label>
       <input id={id} type="number" min={n.min} max={n.max} value={value} disabled={busy}
              onChange={(e) => setValue(e.target.value)}
-             className="w-20 rounded-md border border-line bg-paper px-2 py-1 text-[13px] text-ink focus:border-ember/60 focus:outline-none" />
+             className="w-20 rounded-md border border-line bg-paper px-2 py-1 text-[13px] text-ink focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40" />
       <span className="text-[12px] text-ink-faint">{n.unit}</span>
       {valid && parsed !== n.value && (
         <button type="button" disabled={busy} className={small}

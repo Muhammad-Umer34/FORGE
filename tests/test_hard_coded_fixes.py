@@ -248,27 +248,6 @@ def _fallback_lines(caplog, item):
     return [r.getMessage() for r in caplog.records if r.name == "forge.fallback" and f"[{item}]" in r.getMessage()]
 
 
-def test_unsupported_phrases_decide_only_when_the_model_gave_no_id_and_the_log_says_so(caplog):
-    import logging
-    from agents.catalogue import load_catalogue
-    from agents.clarification import grounding, slots
-    from agents.state import ClarificationState, RequestedItem
-    caplog.set_level(logging.INFO, logger="forge.fallback")
-    c = ClarificationState(slots=slots.init_slots(), business_type="shop", requested_items=[
-        RequestedItem(item_id="i1", text="pay with SadaPay", evidence="pay with SadaPay"),                 # no id: phrases
-        RequestedItem(item_id="i2", text="pay with Zindigi", evidence="pay with Zindigi",                  # model: an app
-                      candidate_capability_id="online-payments"),                                         # the list lacks
-        RequestedItem(item_id="i3", text="website for my shop", evidence="website for my shop")])         # the site itself
-    grounding.ground_items(c, load_catalogue())
-    assert [(i.resolution, i.resolved_to) for i in c.requested_items] == [
-        ("unsupported", "online-payments"), ("unsupported", "online-payments"), ("noted", "purpose")]
-    assert _fallback_lines(caplog, "capability_phrases") == [
-        "fallback decided [capability_phrases]: 'pay with SadaPay' -> online-payments",
-        "model and old check differ [capability_phrases]: 'pay with Zindigi': model online-payments, phrases None"]
-    assert _fallback_lines(caplog, "site_words") == [
-        "fallback decided [site_words]: 'website for my shop' kept out as the site itself"]
-
-
 def test_price_minutes_and_hours_come_from_the_models_fields_with_the_old_string_as_fallback(caplog):
     import logging
     from agents.clarification import profile
@@ -297,22 +276,6 @@ def test_the_models_fields_are_checked_like_the_string_was():
                       closes="11:00")]                                                                       # night shift
     facts, flags = profile.facts_from_model(raw, text)
     assert facts == [] and len(flags) == 3
-
-
-def test_the_reference_link_comes_from_the_model_when_the_users_words_hold_it(caplog):
-    import logging
-    from agents.clarification.nodes import reference_url
-    caplog.set_level(logging.INFO, logger="forge.fallback")
-    text = "Make it look like mybrand.ae please"                         # .ae: the old pattern misses it
-    assert reference_url("mybrand.ae", text) == "mybrand.ae"
-    assert reference_url("otherbrand.ae", text) is None                 # not in the user's words: dropped
-    assert reference_url("mybrand", "like mybrand") is None             # not an address
-    old = "like www.example.com and nice colours"
-    assert reference_url(None, old) == "www.example.com"                # no model answer: the pattern decides
-    assert reference_url("www.example.com", old) == "www.example.com"
-    assert _fallback_lines(caplog, "reference_link") == [
-        "model and old check differ [reference_link]: model 'mybrand.ae', pattern 'None'",
-        "fallback decided [reference_link]: www.example.com"]
 
 
 def test_owner_rows_set_the_marked_field_and_old_plans_use_the_old_names(caplog):

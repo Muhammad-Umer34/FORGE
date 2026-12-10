@@ -10,7 +10,7 @@ FORGE builds the site and shows it. Thank you for helping test it: your job is t
 
 1. Create an account with a real email and the invite code. Open the email FORGE sends and confirm your address.
 2. Make a project and describe a website for a business you know (a shop, a clinic, a bakery, a salon, a gym).
-3. Answer the questions. Read the plan FORGE shows. Change one thing if you want, then approve it.
+3. Chat with FORGE about what you need, then check its summary. Read the plan FORGE shows, change something if you want, then approve it.
 4. Wait for the build (it can take a few minutes; leave the page open). Look at the site. Click through its pages.
 5. Optional: fill in "Business details" and press "Update my site".
 

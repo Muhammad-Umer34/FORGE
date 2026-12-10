@@ -8,15 +8,9 @@ import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/components/auth/AuthProvider";
 
-export type Step = "describe" | "answer" | "confirm" | "plan" | "build";
+import { Step, STEPS } from "./steps";
 
-const STEPS: { id: Step; label: string }[] = [
-  { id: "describe", label: "Describe" },
-  { id: "answer", label: "Answer" },
-  { id: "confirm", label: "Confirm" },
-  { id: "plan", label: "Plan" },
-  { id: "build", label: "Build" },
-];
+export type { Step } from "./steps";
 
 export function ForgeMark() {
   // Anvil-like mark: a striking face over a tapered base.
@@ -95,6 +89,14 @@ export function StudioHeader({ step, failed, projectName, onStartOver, busy, dat
           )}
         </nav>
 
+        {step && current >= 0 && (
+          // below lg the full list does not fit: one short line says where you are
+          <p className="order-last w-full text-[12px] text-ink-muted lg:hidden">
+            Step {current + 1} of {STEPS.length} · <span className={failed ? "text-alert" : "font-medium text-ink"}>
+              {STEPS[current].label}{failed ? " (failed)" : ""}
+            </span>
+          </p>
+        )}
         {step && (
           <nav aria-label="Progress" className="hidden lg:block">
             <ol className="flex items-center gap-1 text-[13px]">

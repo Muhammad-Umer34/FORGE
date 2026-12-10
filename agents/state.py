@@ -93,6 +93,15 @@ class Slot(BaseModel):
     asks: int = 0                                      # times a question was asked for this slot
 
 
+class SiteLocale(BaseModel):
+    """Where the business is, for numbers, prices, times and the page language (D-400). Replaces the hard-coded
+    +92, Rs., Asia/Karachi and lang="en" (Plan A Phase 3 reads it)."""
+    country_code: str = ""                     # dialling code digits ("92", "44"); "" = unknown, show numbers as typed
+    currency: str = ""                         # symbol or code shown before prices ("Rs.", "£"); "" = no symbol
+    time_zone: str = "UTC"                     # IANA name ("Asia/Karachi", "Europe/London")
+    language: str = "en"                       # the html lang attribute
+
+
 class WishFit(BaseModel):
     """The model's judgement of one wish after code checked it (conversational-fit plan 2.4, 2.5, D-307)."""
     decision: Literal["fits", "ask_what_you_mean", "accept_with_reason", "map_to_feature", "owner_drops"] = "fits"
@@ -106,6 +115,9 @@ class WishFit(BaseModel):
     adapt_change: Optional[str] = None
     cannot_promise: list[str] = Field(default_factory=list)
     capability_id: Optional[str] = None        # not_possible: a real unsupported-list id
+    page: Optional[str] = None                 # custom: the page the owner wants it on (D-458)
+    visitor_action: str = ""                   # custom: what a visitor does with it, in the owner's words (D-458)
+    needs_data: bool = False                   # custom: it stores what visitors send or shows saved rows (D-458)
 
 
 class RequestedItem(BaseModel):
@@ -286,6 +298,7 @@ class ChatTurn(BaseModel):
 
 class ClarificationState(BaseModel):
     """Working data of the Clarification Agent. No other agent reads this."""
+    locale: SiteLocale = Field(default_factory=SiteLocale)   # where the business is (D-460)
     status: Literal[
         "idle", "analysing", "awaiting_answer", "drafting", "checking",
         "awaiting_confirmation", "generating_tests", "done", "failed", "out_of_scope", "cancelled", "replied",
@@ -415,15 +428,6 @@ class HeardLine(BaseModel):
                     "Built specially for you"]                 # the last three: wish talks (D-308)
     detail: str = ""
     fixed_by_change: bool = False     # the owner can fix it with "Change something"; the screen says so (D-304)
-
-
-class SiteLocale(BaseModel):
-    """Where the business is, for numbers, prices, times and the page language (D-400). Replaces the hard-coded
-    +92, Rs., Asia/Karachi and lang="en" (Plan A Phase 3 reads it)."""
-    country_code: str = ""                     # dialling code digits ("92", "44"); "" = unknown, show numbers as typed
-    currency: str = ""                         # symbol or code shown before prices ("Rs.", "£"); "" = no symbol
-    time_zone: str = "UTC"                     # IANA name ("Asia/Karachi", "Europe/London")
-    language: str = "en"                       # the html lang attribute
 
 
 class ClarifiedBrief(BaseModel):
@@ -902,8 +906,8 @@ class Limits(BaseModel):
     max_data_edits: int = 15                   # structured edits on the review screen, no model call (D-244)
     max_wish_followups: int = 2                # follow-up questions per wish talk, inside max_questions (D-306)
     wish_talk: bool = True                     # False: wishes take the old path exactly (D-306; nothing reads it on Day 1)
-    chat_agent: bool = False                   # True: the clarification is a chat with tools (forge-chatbot, D-315); False: the old graph.
-    # The app sets it from FORGE_CHAT_AGENT, which is on by default since D-400; runs built without a config keep the old graph
+    chat_agent: bool = False                   # read by nothing in the clarification since D-458: the chat is the only path
+    model_promise_check: bool = False          # True: a model call also reads the chat before the summary (D-466); code always checks
     max_chat_steps: int = 8                    # tool steps per owner message
     max_chat_messages: int = 40                # owner messages per chat, the first request included (the contract's
     # "max_owner_messages"; raised by D-400)
@@ -922,7 +926,8 @@ class ErrorRecord(BaseModel):
 # Raise when a change to the state or the graph means runs saved by older code can no longer be continued.
 # 2: typed BuildPlan and the planning slice (D-202).
 # 3: brief locale, feature page/data fields, fact labels, larger limits (D-400).
-STATE_VERSION = 3
+# 4: the clarification is chat only; a run paused at an old fixed question cannot continue (D-458, Plan B).
+STATE_VERSION = 4
 
 
 class RunConfig(BaseModel):

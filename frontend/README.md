@@ -1,4 +1,4 @@
-# FORGE-1 Frontend
+# FORGE studio (frontend)
 
 Next.js 16 (App Router, Cache Components) + React 19 + Tailwind v4. The browser talks only to this site;
 `next.config.ts` forwards every `/api/*` call to the FastAPI backend (D-181).
@@ -11,8 +11,10 @@ Next.js 16 (App Router, Cache Components) + React 19 + Tailwind v4. The browser 
 | `/login`, `/register` | Sign in / create an account (`?next=` returns to the page you came from) |
 | `/verify-email?token=` | Opened from the verification email; confirms the address |
 | `/forgot-password`, `/reset-password?token=` | Ask for a reset link; choose a new password |
+| `/projects/[projectId]/details` | Business details: texts, photos, prices, hours; "Update my site" |
+| `/projects/[projectId]/data` | Site data: visitor submissions and the owner's own lists |
 | `/projects` | Your projects (at most 3), create and delete (type the name to confirm) |
-| `/projects/[projectId]` | The studio for one project: Describe → Answer → Confirm → Brief, plus earlier requests |
+| `/projects/[projectId]` | The studio for one project: Describe → Chat → Confirm → Plan → Build (steps defined once in `src/components/clarification/steps.ts`), plus earlier requests |
 
 ## Structure
 
@@ -44,3 +46,13 @@ npm run dev
 ```
 
 The backend must run on `http://localhost:8000` (or set `BACKEND_URL` for the dev server). Open http://localhost:3000.
+The full setup is in the root [README](../README.md). Add `?debug=1` to a project's address to see the build's developer log.
+
+## Tests
+
+```bash
+npm test
+```
+
+Vitest with Testing Library in a simulated browser (`vitest.config.mts`, tests in `src/__tests__/`): the step model,
+the history badges, `StageProgress` and Site data paging.
