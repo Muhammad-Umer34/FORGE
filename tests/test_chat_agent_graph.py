@@ -52,19 +52,19 @@ def reply(graph, config, text: str):
     return graph.invoke(Command(resume={"text": text}), config)
 
 
-SAVE_BAKERY = ("set_business", {"business_type": "bakery", "goal": "Take cake orders", "owner_words": "small bakery in Johar Town"})
-SAVE_ORDERS = ("add_feature", {"feature_id": "order-request", "owner_words": "order cakes on the site", "reason": "cake orders"})
-SUMMARY = ("show_summary", {})
+SAVE_BAKERY = ("save_business", {"what": "bakery", "goal": "Take cake orders", "owner_words": "small bakery in Johar Town"})
+SAVE_ORDERS = ("add_part", {"kind": "library", "feature_id": "order-request", "owner_words": "order cakes on the site", "reason": "cake orders"})
+SUMMARY = ("reply", {"kind": "summary"})
 
 
 def ask(message: str, *buttons: str):
-    return ("ask_owner", {"message": message, "quick_replies": list(buttons)})
+    return ("reply", {"kind": "wait", "message": message, "buttons": list(buttons)})
 
 
 def test_the_chat_asks_waits_resumes_and_opens_the_summary(graph, monkeypatch):
     script = ScriptedModel(
         say("", SAVE_BAKERY, SAVE_ORDERS, ask("Do customers pick up, or do you deliver?", "Pick up", "Deliver", "Both")),
-        say("", ("record_fact", {"key": "fulfilment", "value": "both", "owner_words": "pick up or we deliver"}), SUMMARY))
+        say("", ("record", {"kind": "fact", "key": "fulfilment", "value": "both", "owner_words": "pick up or we deliver"}), SUMMARY))
     result, config = begin(graph, monkeypatch, script)
     chat = pending(result)
     assert chat["type"] == "chat" and chat["quick_replies"] == ["Pick up", "Deliver", "Both"]
@@ -95,7 +95,7 @@ def test_the_chat_asks_waits_resumes_and_opens_the_summary(graph, monkeypatch):
 
 def test_a_refused_tool_changes_nothing_and_the_agent_can_fix_it(graph, monkeypatch):
     script = ScriptedModel(
-        say("", SAVE_BAKERY, ("add_feature", {"feature_id": "gallery", "owner_words": "never wrote this", "reason": "x"})),
+        say("", SAVE_BAKERY, ("add_part", {"kind": "library", "feature_id": "gallery", "owner_words": "never wrote this", "reason": "x"})),
         say("", ask("What should visitors be able to do?")))
     result, config = begin(graph, monkeypatch, script)
     c = inner(graph, config)["clarification"]
@@ -126,7 +126,7 @@ def test_after_the_last_promise_check_findings_become_please_check_notes(graph, 
 def test_a_change_on_the_summary_is_another_chat_message(graph, monkeypatch):
     script = ScriptedModel(
         say("", SAVE_BAKERY, SAVE_ORDERS, SUMMARY),
-        say("", ("add_feature", {"feature_id": "gallery", "owner_words": "add a photo gallery", "reason": "photos"}), SUMMARY))
+        say("", ("add_part", {"kind": "library", "feature_id": "gallery", "owner_words": "add a photo gallery", "reason": "photos"}), SUMMARY))
     result, config = begin(graph, monkeypatch, script)
     assert pending(result)["type"] == "confirmation"
     result = graph.invoke(Command(resume={"decision": "edit", "edit_text": "Please add a photo gallery"}), config)
@@ -168,7 +168,7 @@ def test_the_message_limit_fills_a_gap_with_a_default_or_fails_plainly(graph, mo
 
 
 def test_a_chat_that_is_not_about_a_website_ends_with_the_agents_words(graph, monkeypatch):
-    script = ScriptedModel(say("", ("end_not_a_website", {"kind": "off_topic", "message": "FORGE builds websites for businesses."})))
+    script = ScriptedModel(say("", ("reply", {"kind": "end", "end_kind": "off_topic", "closing": "FORGE builds websites for businesses."})))
     result, config = begin(graph, monkeypatch, script, prompt="What is the capital of France?")
     c = result["clarification"]
     assert pending(result) is None and c.status == "replied" and c.reply.message == "FORGE builds websites for businesses."

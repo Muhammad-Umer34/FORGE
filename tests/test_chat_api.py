@@ -140,7 +140,7 @@ async def test_a_change_on_the_summary_goes_back_into_the_chat(saver, monkeypatc
 @sync
 async def test_progress_lines_say_what_was_checked_and_saved(saver, monkeypatch):
     monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", True)
-    script = ScriptedModel(say("", ("check_limit", {"need": "accept card payments"}), SAVE_BAKERY),
+    script = ScriptedModel(say("", ("look_up", {"kind": "limit", "need": "accept card payments"}), SAVE_BAKERY),
                            say("", ask("Is pay on delivery all right?", "Yes")))
     script_and_fakes(monkeypatch, script)
     async with client_for(make_graph(saver), monkeypatch) as client:
@@ -153,7 +153,7 @@ async def test_progress_lines_say_what_was_checked_and_saved(saver, monkeypatch)
 async def test_with_the_switch_off_the_old_questions_still_run(saver, monkeypatch):
     from agents.clarification.schemas import IntakeOutput
     from test_clarification_flow import BAKERY_INTAKE
-    assert settings.FORGE_CHAT_AGENT is False
+    monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", False)      # whatever .env says
     monkeypatch.setattr(nodes, "call_structured", fake_model({IntakeOutput: BAKERY_INTAKE}))
     async with client_for(make_graph(saver), monkeypatch) as client:
         made = (await client.post(URL, json={"prompt": "a bakery website with our menu"})).json()

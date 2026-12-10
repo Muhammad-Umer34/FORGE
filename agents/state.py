@@ -216,6 +216,8 @@ class BusinessFact(BaseModel):
     owner_words: str                           # the exact words from the request (or the answer) that show it
     source: Literal["said", "answered", "chosen_for_you"] = "said"
     sure: bool = False                         # True only when the model was certain and code checked the words and value
+    unit: str = ""                             # a counted fact: what is counted, plural ("branches") (D-342)
+    sizes: str = ""                            # a counted fact: the feature id whose list it sizes ("location-map")
 
 
 class FailureInfo(BaseModel):

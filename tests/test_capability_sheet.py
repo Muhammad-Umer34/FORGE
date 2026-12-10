@@ -97,7 +97,7 @@ def test_the_admin_panel_reason_says_where_the_owner_manages_things():
     assert "no admin panel" in admin.reason.lower() and "status" in admin.reason and "dashboard" in admin.reason
     assert "back office" not in admin.phrases and "manage orders in a dashboard" not in admin.phrases
     assert "customer-order-status-page" not in CAT.capabilities           # D-326: a visitor page is now provided
-    assert "visitor-pages" in CAT.provided and "add_visitor_call" in CAT.provided["visitor-pages"].what
+    assert "visitor-pages" in CAT.provided and "add_part (kind visitor_lookup)" in CAT.provided["visitor-pages"].what
 
 
 # ---------------------------------------------------------------- a request for what FORGE already gives

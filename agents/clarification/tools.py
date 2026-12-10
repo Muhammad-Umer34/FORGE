@@ -248,8 +248,238 @@ def _status_tables() -> dict[str, dict]:
     return out
 
 
+# ---------------------------------------------------------------- the seven tools the model sees (D-342)
+# One flat object per tool: a `kind` from a fixed list plus optional fields. Each kind is checked by the old per-job
+# method above, so every check stays; only the model's view is smaller. No union schemas: OpenAI refuses a tool whose
+# parameters are not one object, and the Sonnet fallback refuses oneOf at the top.
+FACT_EXTRA_KINDS = ("count", "service_area", "visitor_detail")
+MAX_COUNT = 10_000
+
+
+class LookUp(BaseModel):
+    kind: Literal["features", "feature", "limit", "draft"] = Field(
+        description="features: ready parts that fit a need. feature: details of one ready part (what it already has, "
+                    "its choices and steps); call it before recording a change to that part. limit: can FORGE do this "
+                    "(every site has it, partly, not possible). draft: what is saved.")
+    need: str = Field(default="", description="features and limit: what the owner wants, in a few plain words.")
+    feature_id: str = Field(default="", description="feature: a ready part's id.")
+
+
+class SaveBusiness(BaseModel):
+    owner_words: str = Field(description="Exact words from the owner for what you save.")
+    what: str = Field(default="", description="What the business is, a few words.")
+    goal: str = Field(default="", description="What the site is for, one short sentence.")
+    audience: Optional[str] = Field(default=None, description="Who the visitors are, only if the owner said.")
+    is_business: bool = Field(default=True, description="False for a personal or event site.")
+    visitors_only_read: bool = Field(default=False, description="True when visitors only read the site: nothing to order, book or send.")
+    theme_id: str = Field(default="", description="The theme the owner picked, an id from THEMES.")
+    style_hint: Optional[str] = Field(default=None, description="One short line about the look the owner described.")
+    personality: Optional[str] = Field(default=None, description="One of: " + ", ".join(theming.PERSONALITIES))
+    hue_family: Optional[str] = Field(default=None, description="One of: " + ", ".join(theming.HUE_FAMILIES))
+    brand_colour: Optional[str] = Field(default=None, description="A #rrggbb colour, only if the owner wrote it.")
+    prefers_dark: Optional[bool] = Field(default=None, description="True if the owner asked for a dark site.")
+
+
+class AddPart(BaseModel):
+    kind: Literal["library", "custom", "visitor_lookup"] = Field(
+        description="library: a ready part by id. custom: a small new part no ready part covers. visitor_lookup: a page "
+                    "where visitors track, list or cancel their own order, booking or request.")
+    owner_words: str = Field(description="Exact words from the owner for this one thing.")
+    feature_id: str = Field(default="", description="library: the ready part's id.")
+    change: str = Field(default="", description="library: one small agreed change, in a plain sentence. Empty if none.")
+    reason: str = Field(default="", description="library: why this part answers the owner, one short line.")
+    name: str = Field(default="", description="custom: short name of the part.")
+    shows: str = Field(default="", description="custom: what the part shows.")
+    visitor_action: str = Field(default="", description="custom: who uses it and what happens when they do.")
+    page: str = Field(default="", description="custom: the page it goes on.")
+    cannot_promise: list[str] = Field(default_factory=list, description="custom: what it will not do, as told to the owner.")
+    title: str = Field(default="", description="visitor_lookup: the page title in the owner's words, e.g. 'Track your order'.")
+    intro: str = Field(default="", description="visitor_lookup: one short line under the title.")
+    table: str = Field(default="", description="visitor_lookup: the record type from look_up(feature) visitors reach.")
+    op: str = Field(default="", description="visitor_lookup: find (one of theirs), list (all of theirs) or set (change one field, e.g. cancel).")
+    inputs: list[CallInput] = Field(default_factory=list, description="visitor_lookup: what the visitor types to prove it is theirs.")
+    returns: list[str] = Field(default_factory=list, description="visitor_lookup: columns shown back, never personal ones.")
+    set_field: str = Field(default="", description="visitor_lookup with set: the choice column to change.")
+    set_to: str = Field(default="", description="visitor_lookup with set: the option to change it to.")
+
+
+class RemovePart(BaseModel):
+    id: str = Field(description="A ready part's id, or the title of a visitor page.")
+    owner_words: str = Field(description="Exact words from the owner asking to take it off.")
+
+
+class Record(BaseModel):
+    kind: Literal["fact", "choice", "steps"] = Field(
+        description="fact: one thing the owner told you (a FACT KEY). choice: the answer to a ready part's data choice. "
+                    "steps: the steps an order, booking or request moves through on the dashboard.")
+    owner_words: str = Field(default="", description="Exact words from the owner; empty only for a choice FORGE decides.")
+    key: str = Field(default="", description="fact: a key from FACT KEYS.")
+    value: str = Field(default="", description="fact: the value. count: the number. choice: one of the options.")
+    unit: str = Field(default="", description="fact count: what is counted, plural, e.g. branches.")
+    sizes: str = Field(default="", description="fact count: the id of the ready part on the site whose list it sizes, or empty.")
+    certain: bool = Field(default=True, description="fact: False if the owner only hinted at it.")
+    name: Optional[str] = Field(default=None, description="item_price, item_minutes: the item's name.")
+    number: Optional[float] = Field(default=None, description="item_price: rupees; item_minutes: minutes.")
+    day: Optional[str] = Field(default=None, description="open_hours: the day.")
+    opens: Optional[str] = Field(default=None, description="open_hours: HH:MM.")
+    closes: Optional[str] = Field(default=None, description="open_hours: HH:MM.")
+    closed: bool = Field(default=False, description="open_hours: true when closed that day.")
+    recipe_switch: str = Field(default="", description="choice: 'recipe.switch' from look_up(feature).")
+    forge_decides: bool = Field(default=False, description="choice: True when the owner left it to FORGE.")
+    table: str = Field(default="", description="steps: the record type from look_up(feature).")
+    steps: list[str] = Field(default_factory=list, description="steps: in order, starting with the first status.")
+    proposed: bool = Field(default=False, description="steps: True when some names are FORGE's, accepted by the owner.")
+
+
+class Flag(BaseModel):
+    kind: Literal["not_included", "assumption"] = Field(
+        description="not_included: the owner was told FORGE cannot do it. assumption: a default you chose.")
+    text: str = Field(description="not_included: what the owner asked for, a few words. assumption: what you decided.")
+    reason: str = Field(description="Why, one plain sentence, as you told the owner.")
+    owner_words: str = Field(default="", description="not_included: exact words from the owner. Not needed for an assumption.")
+    capability_id: Optional[str] = Field(default=None, description="not_included: the id from look_up(limit), if any.")
+    alternative: str = Field(default="", description="not_included: the closest thing FORGE can do, as told to the owner.")
+    offer_taken: bool = Field(default=False, description="not_included: True when the owner took the alternative.")
+    is_core: bool = Field(default=False, description="not_included: True when it was the main purpose of the site.")
+
+
+class Reply(BaseModel):
+    kind: Literal["wait", "summary", "end"] = Field(
+        description="wait: ask the owner and wait. summary: open the summary screen (code checks first). end: the chat is "
+                    "not about a website.")
+    message: str = Field(default="", description=f"wait: what the owner reads, plain English, at most {MAX_REPLY_WORDS} words.")
+    buttons: list[str] = Field(default_factory=list, description=f"wait: up to {MAX_QUICK_REPLIES} short answers shown as buttons.")
+    closing: str = Field(default="", description="summary or end: one short line the owner reads.")
+    end_kind: str = Field(default="", description="end: one of " + ", ".join(END_KINDS))
+
+
+PUBLIC_TOOLS = ("look_up", "save_business", "add_part", "remove_part", "record", "flag", "reply")
+
+
+class _SevenTools:
+    """Mixed into Toolbox: the seven tools, each sending its kind to the old per-job method."""
+
+    def look_up(self, a: LookUp) -> ToolResult:
+        if a.kind == "draft":
+            return self.view_draft(ViewDraft())
+        if a.kind == "feature":
+            return self.feature_details(FeatureDetails(feature_id=a.feature_id)) if a.feature_id else \
+                self._no("kind feature needs feature_id.")
+        if not a.need.strip():
+            return self._no(f"kind {a.kind} needs need: the owner's wish in a few words.")
+        return (self.find_features(FindFeatures(need=a.need)) if a.kind == "features"
+                else self.check_limit(CheckLimit(need=a.need)))
+
+    def save_business(self, a: SaveBusiness) -> ToolResult:
+        if not self._said(a.owner_words):
+            return self._not_said()
+        done: list[str] = []
+        if a.what or a.goal:
+            done.append(self.set_business(SetBusiness(business_type=a.what, goal=a.goal, owner_words=a.owner_words,
+                                                      audience=a.audience, is_business=a.is_business)).content)
+        if any(v is not None for v in (a.style_hint, a.personality, a.hue_family, a.brand_colour, a.prefers_dark)):
+            done.append(self.set_style(SetStyle(owner_words=a.owner_words, style_hint=a.style_hint, personality=a.personality,
+                                                hue_family=a.hue_family, brand_colour=a.brand_colour,
+                                                prefers_dark=a.prefers_dark)).content)
+        if a.theme_id:
+            ids = [t["theme_id"] for t in briefs.theme_candidates(self.c)]
+            if a.theme_id not in ids:
+                done.append(f"Not saved: theme_id must be one of {', '.join(ids)}.")
+            else:
+                style = slots.get_slot(self.c, "style")      # chosen_theme reads the pick from here
+                style.status, style.values, style.source = "answered", [a.theme_id], self._source(a.owner_words)
+                done.append("Saved the theme.")
+        if a.visitors_only_read:
+            done.append(self.no_visitor_actions(NoVisitorActions(owner_words=a.owner_words)).content)
+        if not done:
+            return self._no("nothing to save: give what and goal, a look, a theme_id, or visitors_only_read.")
+        return ToolResult(" ".join(done))
+
+    def add_part(self, a: AddPart) -> ToolResult:
+        if a.kind == "library":
+            if not a.feature_id:
+                return self._no("kind library needs feature_id.")
+            added = self.add_feature(AddFeature(feature_id=a.feature_id, owner_words=a.owner_words, reason=a.reason or a.change))
+            if added.content.startswith("Not saved") or not a.change.strip():
+                return added
+            return ToolResult(added.content + " " + self.adapt_feature(
+                AdaptFeature(feature_id=a.feature_id, change=a.change, owner_words=a.owner_words)).content)
+        if a.kind == "custom":
+            missing = [n for n in ("name", "shows", "visitor_action", "page") if not getattr(a, n).strip()]
+            if missing:
+                return self._no(f"kind custom needs {', '.join(missing)}. Ask the owner until each is clear.")
+            what = f"Shows {a.shows.rstrip('.')}. {a.visitor_action.rstrip('.')}. On the {a.page.strip()} page."
+            return self.add_custom_part(AddCustomPart(name=a.name, what_it_does=what, cannot_promise=a.cannot_promise,
+                                                      owner_words=a.owner_words))
+        if a.op not in ("find", "list", "set"):
+            return self._no("kind visitor_lookup needs op: find, list or set.")
+        return self.add_visitor_call(AddVisitorCall(title=a.title, intro=a.intro, table=a.table, op=a.op, inputs=a.inputs,
+                                                    returns=a.returns, set_field=a.set_field, set_to=a.set_to,
+                                                    owner_words=a.owner_words))
+
+    def remove_part(self, a: RemovePart) -> ToolResult:
+        if a.id in self.cat.features:
+            return self.remove_feature(RemoveFeature(feature_id=a.id, owner_words=a.owner_words))
+        return self.remove_visitor_call(RemoveVisitorCall(title=a.id, owner_words=a.owner_words))
+
+    def record(self, a: Record) -> ToolResult:
+        if a.kind == "choice":
+            return self.set_data_choice(SetDataChoice(recipe_switch=a.recipe_switch, value=a.value,
+                                                      owner_words=a.owner_words, forge_decides=a.forge_decides))
+        if a.kind == "steps":
+            return self.set_status_steps(SetStatusSteps(table=a.table, steps=a.steps, owner_words=a.owner_words,
+                                                        proposed=a.proposed))
+        if a.key == "service_area":
+            return self.set_service_areas(SetServiceAreas(areas=[a.value], owner_words=a.owner_words))
+        if a.key == "visitor_detail":
+            return self.set_visitor_details(SetVisitorDetails(details=[a.value], owner_words=a.owner_words))
+        if a.key == "count":
+            return self._count(a)
+        return self.record_fact(RecordFact(key=a.key, value=a.value, owner_words=a.owner_words, certain=a.certain,
+                                           name=a.name, number=a.number, day=a.day, opens=a.opens, closes=a.closes,
+                                           closed=a.closed))
+
+    def _count(self, a: Record) -> ToolResult:
+        """A counted fact (D-342): a number, a unit, and the ready part whose list it sizes."""
+        from agents.planning.content_schema import load_needs
+        if not self._said(a.owner_words):
+            return self._not_said()
+        unit = _line(a.unit, 40).lower()
+        if not a.value.strip().isdigit() or not 1 <= int(a.value) <= MAX_COUNT or not unit:
+            return self._no(f"a count needs value = a whole number from 1 to {MAX_COUNT} and a unit (what is counted).")
+        if a.sizes:
+            f = self.cat.features.get(a.sizes)
+            needs = load_needs()
+            if f is None or a.sizes not in self._on_site():
+                return self._no(f"sizes must be the id of a ready part on the site; {a.sizes} is not. Leave it empty if no list depends on it.")
+            if not any(n["kind"] == "list" for cid in f.component_ids for n in needs.get(cid, {}).get("needs", [])):
+                return self._no(f"{f.name} has no list to size. Leave sizes empty.")
+        fact = profile.BusinessFact(key="count", value=str(int(a.value)), owner_words=_line(a.owner_words, 80),
+                                    source="said" if self._said_first(a.owner_words) else "answered", sure=a.certain,
+                                    unit=unit, sizes=a.sizes)
+        self.c.profile = [p for p in self.c.profile if not (p.key == "count" and p.unit == unit)] + [fact]
+        return ToolResult(f"Saved: {fact.value} {unit}" + (f", sizing {self.cat.features[a.sizes].name}." if a.sizes else "."))
+
+    def flag(self, a: Flag) -> ToolResult:
+        if a.kind == "assumption":
+            return self.note_assumption(NoteAssumption(text=a.text, reason=a.reason))
+        return self.note_not_included(NoteNotIncluded(capability_id=a.capability_id, asked=a.text, owner_words=a.owner_words,
+                                                      offer_taken=a.offer_taken, is_core=a.is_core, reason=a.reason,
+                                                      alternative=a.alternative))
+
+    def reply(self, a: Reply) -> ToolResult:
+        if a.kind == "wait":
+            return self.ask_owner(AskOwner(message=a.message, quick_replies=a.buttons))
+        if a.kind == "end":
+            return self.end_not_a_website(EndNotAWebsite(kind=a.end_kind, message=a.closing or a.message))
+        result = self.show_summary(ShowSummary())
+        if result.ends_turn:
+            self.summary_line = _line(a.closing, 300)
+        return result
+
+
 # ---------------------------------------------------------------- the toolbox
-class Toolbox:
+class Toolbox(_SevenTools):
     """The tools for one chat. `request_text` is the owner's first message; later owner messages are read from
     `c.chat`. After a turn the node reads `outbox` (the message to show), `brief` (set when the summary is ready) and
     `reply` (set when the chat ended without a website)."""
@@ -261,6 +491,7 @@ class Toolbox:
         self.notify: Callable[[str], None] | None = None   # Day 6: a short plain line for the screen's "FORGE is checking"
         self.outbox: Outbox | None = None
         self.brief: ClarifiedBrief | None = None
+        self.summary_line = ""                      # reply(summary): the line shown with the summary (D-342)
         self._tools: dict[str, tuple[str, type[BaseModel], Callable]] = {}
         for name, args, text, fn in (
             ("find_features", FindFeatures, "Library features whose description fits a need, with what each does.", self.find_features),
@@ -289,10 +520,20 @@ class Toolbox:
             ("end_not_a_website", EndNotAWebsite, "End the chat when it is not about a website and nothing about the site is known.", self.end_not_a_website),
         ):
             self._tools[name] = (text, args, fn)
+        for name, args, text, fn in (                 # the seven the model sees (D-342); the ones above stay for code and tests
+            ("look_up", LookUp, "Read only. Find ready parts for a need, see one part's details, check whether FORGE can do something, or see the draft.", self.look_up),
+            ("save_business", SaveBusiness, "Save what the business is, what the site is for, who visits, the look or the chosen theme, or that visitors only read the site.", self.save_business),
+            ("add_part", AddPart, "Put a part on the site: a ready part (with an optional small change), a small custom part, or a page where visitors look up their own order or booking.", self.add_part),
+            ("remove_part", RemovePart, "Take a ready part or a visitor page off the site because the owner asked.", self.remove_part),
+            ("record", Record, "Save a detail the planner needs: a fact (a FACT KEY, a count, a place served, what visitors must give), the answer to a data choice, or the order or booking steps.", self.record),
+            ("flag", Flag, "Save something the owner was told FORGE cannot do, or a default you chose. Both show on the summary.", self.flag),
+            ("reply", Reply, "Talk to the owner and end your turn: ask and wait, open the summary, or end a chat that is not about a website. Always alone in its step.", self.reply),
+        ):
+            self._tools[name] = (text, args, fn)
 
     # ---- running
     def specs(self) -> list[ToolSpec]:
-        return [ToolSpec(name=n, description=d, args=a) for n, (d, a, _) in self._tools.items()]
+        return [ToolSpec(name=n, description=d, args=a) for n, (d, a, _) in self._tools.items() if n in PUBLIC_TOOLS]
 
     def run(self, name: str, args: BaseModel) -> ToolResult:
         """The gateway's `run_tool`. A refusal is a normal answer the agent reads; every call is logged."""
@@ -306,9 +547,9 @@ class Toolbox:
     def _note(name: str, args: BaseModel, result: ToolResult) -> str | None:
         """The line the owner sees while the agent works. It says what was looked up or what was saved, never what
         FORGE concluded: the agent's own message says that."""
-        if name in LOOK_UPS:
+        if name in LOOK_UPS or (name == "look_up" and getattr(args, "kind", "") != "draft"):
             return f"Checking: {_line(getattr(args, 'need', None) or getattr(args, 'feature_id', ''), 80)}"
-        if name in NOT_SHOWN or not result.content.startswith("Saved"):
+        if name in NOT_SHOWN or (name == "flag" and getattr(args, "kind", "") == "assumption") or not result.content.startswith("Saved"):
             return None
         return _line(result.content, 120)
 
