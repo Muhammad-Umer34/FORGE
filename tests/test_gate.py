@@ -66,7 +66,7 @@ def test_did_you_mean_is_fixed_by_code_without_a_model_call(monkeypatch):
 
 def test_a_model_fix_that_helps_is_kept(monkeypatch):
     res, _, lines = _run(monkeypatch, BAD, [GOOD])
-    assert res.ok and res.rounds == 1 and res.files[PART.file] == GOOD
+    assert res.ok and res.rounds == 1 and res.files[PART.file] == '"use client"\n\n' + GOOD   # D-401: browser only
     assert any("Fix round 1" in line for line in lines)
 
 
@@ -87,7 +87,7 @@ def test_a_failure_in_forge_code_stops_with_a_message(monkeypatch):
 def test_a_code_check_issue_gets_a_fix_round_and_a_better_fix_is_kept(monkeypatch):
     clickable = 'export function Card() { return <div onClick={() => go()}>row</div> }\n'
     res, _, lines = _run(monkeypatch, clickable, [GOOD])
-    assert res.ok and res.check_rounds == 1 and res.files[PART.file] == GOOD
+    assert res.ok and res.check_rounds == 1 and res.files[PART.file] == '"use client"\n\n' + GOOD
     assert any("code-check issue" in line for line in lines)
 
 

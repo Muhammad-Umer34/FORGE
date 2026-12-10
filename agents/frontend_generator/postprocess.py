@@ -4,22 +4,20 @@ Post-processors (D-229): plain code that cleans every model-written file before 
 small, predictable ways; fixing those by code costs nothing, while a build plus a model fix round costs time and money.
 
 Each check fixes what it safely can and reports the rest as an issue, which goes to the build gate's fix round:
-1. imports: only allowed modules; unused imports removed;
+1. imports: unused imports removed (an import that is not allowed is blocked by the safety scan, code_scan.py, D-401);
 2. icons: every lucide-react name exists in the installed package, else the closest real name;
 3. colours: raw greys, white and black become theme tokens; other raw colours and hex values are issues;
 4. paths: a file outside the part's own folder is rejected (the template and library are read-only);
 5. packages: only what the site template has installed (no installs);
-6. keyboard: a clickable <div> (or span, li…) with no role is reported (found in a live run, 2026-11-20).
+6. keyboard: a clickable <div> (or span, li…) with no role is reported (found in a live run, 2026-11-20);
+7. "use client" on every file: model code runs only in the visitor's browser (D-401).
 """
 import difflib
 import re
 from functools import lru_cache
 
 from agents.build_worker import TEMPLATE
-
-UI_PARTS = {p.stem for p in (TEMPLATE / "components" / "ui").glob("*.tsx")}
-# shortcut: the allow-list is what the template already installs; extra packages need an install step on the worker.
-ALLOWED = {"react", "next/link", "lucide-react", "@/lib/utils"} | {f"@/components/ui/{p}" for p in UI_PARTS}
+from agents.frontend_generator.code_scan import ALLOWED_IMPORTS as ALLOWED, ensure_use_client
 _IMPORT = re.compile(r'^import\s+(?P<what>[\s\S]*?)\s+from\s+["\'](?P<mod>[^"\']+)["\'];?[ \t]*\n?', re.M)
 _GREY = r"(?:slate|gray|zinc|neutral|stone)"
 _HUE = r"(?:red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)"
@@ -61,8 +59,7 @@ def fix_imports(code: str, folder: str, extra_allowed: frozenset = frozenset()) 
         mod, what = m.group("mod"), m.group("what")
         own = mod.startswith("./") or mod.startswith("@/" + folder)
         if mod not in ALLOWED and mod not in extra_allowed and not own:
-            issues.append(f"import from '{mod}' is not allowed; use only: {', '.join(sorted(ALLOWED))}")
-            continue
+            continue                     # left in place: the safety scan blocks it (D-401), not a cosmetic check
         names = _names(what)
         keep = [(a, b) for a, b in names if _used(body, b)]
         if names and not keep:
@@ -160,6 +157,7 @@ def postprocess(files: dict[str, str], folder: str, extra_allowed: frozenset = f
             issues.setdefault(path, []).append(f"{path} is outside the part's folder {folder}")
             continue
         if path.endswith((".tsx", ".ts")):
+            code = ensure_use_client({path: code})[path]
             code, f1, i1 = fix_imports(code, folder, extra_allowed)
             code, f2 = fix_icons(code)
             code, f3, i3 = fix_colours(code)

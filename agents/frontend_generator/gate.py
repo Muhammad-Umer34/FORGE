@@ -8,13 +8,16 @@ When the model-written parts break the build:
 3. then a fallback: a part that still fails is dropped and the page shows its fallback section, so the rest of the
    site still builds.
 A failure in a code-made file that no part caused is a FORGE bug: the gate stops with a clear message.
+Before all of this, the safety scan (code_scan.py, D-401) is a hard gate: a part with unsafe code gets one fix round,
+and if the fix is still unsafe the part is dropped to its fallback. Every later fix is scanned too; an unsafe fix is
+thrown away. Code-check issues (colours, keyboard) stay quality hints: they get fix rounds but never drop a part.
 """
 import re
 from dataclasses import dataclass, field
 from typing import Callable
 
 from agents import build_worker
-from agents.frontend_generator import patcher, variant_writer
+from agents.frontend_generator import code_scan, patcher, variant_writer
 from agents.frontend_generator.custom_writer import Part, accept, system_prompt
 from agents.frontend_generator.postprocess import postprocess
 from agents.gateway import BudgetExceededError, CallUsage, call_files, call_text, usage_of
@@ -33,6 +36,7 @@ class GateResult:
     fallbacks: list[tuple[str, str]] = field(default_factory=list)   # (part name, why)
     rounds: int = 0                                # model fix rounds used (build errors and code checks)
     check_rounds: int = 0                          # of which for code-check issues
+    safety_rounds: int = 0                         # of which for the safety scan (D-401)
     code_fixes: int = 0
     builds: int = 0
     usage: list[CallUsage] = field(default_factory=list)
@@ -120,7 +124,7 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
         if not accepted:
             progress(f"The fix for {part.name} broke its contract ({why}); kept the previous version")
             return None
-        return postprocess(accepted, part.folder, part.allowed_imports)[0]
+        return safe(sid, postprocess(accepted, part.folder, part.allowed_imports)[0])
 
     def ask_patch_fix(sid: str, layer: str, issues: list[build_worker.Issue]) -> dict[str, str] | None:
         """A fix round of a customised component (D-285): patch blocks against the current copy, not a whole file."""
@@ -142,12 +146,48 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
         if checked.text is None:
             progress(f"The fix for {part.name} was refused ({checked.why[:100]}); kept the previous version")
             return None
-        return postprocess({part.file: checked.text}, part.folder, part.allowed_imports)[0]
+        return safe(sid, postprocess({part.file: checked.text}, part.folder, part.allowed_imports)[0])
+
+    def unsafe(sid: str, files: dict[str, str]) -> dict[str, list[code_scan.Violation]]:
+        return code_scan.scan_files(files, written[sid].folder, written[sid].allowed_imports)
+
+    def safe(sid: str, files: dict[str, str]) -> dict[str, str] | None:
+        """A model fix is used only when the safety scan finds nothing in it (D-401)."""
+        try:
+            found = unsafe(sid, files)
+        except code_scan.ScanUnavailable as error:
+            progress(f"The fix for {written[sid].name} could not be checked ({error}); kept the previous version")
+            return None
+        if found:
+            progress(f"The fix for {written[sid].name} has {code_scan.describe(found)}; kept the previous version")
+            return None
+        return files
 
     def check_issues(sid: str, files: dict[str, str]) -> list[build_worker.Issue]:
         found = postprocess(files, written[sid].folder, written[sid].allowed_imports)[2]
         return [build_worker.Issue(path, int((re.match(r"line (\d+)", m) or [0, 1])[1]), 1, m, "CHECK")
                 for path, messages in found.items() for m in messages]
+
+    for sid in list(written):                          # S. the safety scan: one fix round, then the fallback (D-401)
+        try:
+            found = unsafe(sid, files_of[sid])
+        except code_scan.ScanUnavailable as error:
+            progress(str(error))
+            drop(sid, "its code could not be checked for safety")
+            continue
+        if not found:
+            continue
+        issues = [build_worker.Issue(path, v.line, 1, v.rule, "SAFETY") for path, vs in found.items() for v in vs]
+        res.rounds += 1
+        res.safety_rounds += 1
+        progress(f"Safety fix round for {written[sid].name}: {code_scan.describe(found)}")
+        fixed = ask_fix(sid, "safety scan", issues)    # scanned inside: None when still unsafe or unusable
+        if sid not in written:                         # dropped for the budget
+            continue
+        if fixed is None:
+            drop(sid, f"{code_scan.describe(found)} that a fix did not remove")
+        else:
+            files_of[sid] = fixed
 
     for _ in range(MAX_CHECK_ROUNDS):                  # 0. code checks the build cannot see (keyboard, colours)
         failing = {sid: check_issues(sid, files_of[sid]) for sid in list(written)}

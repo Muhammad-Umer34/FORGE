@@ -141,15 +141,18 @@ Tailwind CSS 4. Rules:
 - Write exactly one file, at the path given, with a named export `export function <Export>(props)` (no default export).
 - Use the props given exactly: copy the interface into the file unchanged, or keep the import type line as given.
   Every prop may be missing: give sensible defaults so the part renders with no props.
-- Put "use client" on the first line only if you use state, effects or event handlers.
+- Put "use client" on the first line: the part runs only in the visitor's browser.
 - Style with Tailwind and the site's theme tokens only: bg-background text-foreground bg-card text-card-foreground
   bg-primary text-primary-foreground bg-secondary text-secondary-foreground bg-muted text-muted-foreground bg-accent
   text-accent-foreground border-border ring-ring; rounded-md, rounded-lg or rounded-xl (the site sets the radius).
   Never raw colours: no gray-500, no blue-600, no hex values.
-- Imports allowed: react; next/link; lucide-react icons; @/lib/utils (cn); these interface parts:
+- Imports allowed: react; next/link; lucide-react icons; @/lib/utils (cn, and safeEmbed(url) as the src of an
+  <iframe> that shows a YouTube, Vimeo or Google Maps embed); these interface parts:
 {ui}
   Nothing else: no other custom part, no next/image (use <img>), no network calls (no fetch, no /api/ paths,
-  no process.env), no external URLs.
+  no process.env), no external URLs. Never use eval, document.cookie, dangerouslySetInnerHTML, <script>, or
+  code that changes window.location (use a link); use window and document only as window.x or document.x.
+  Code that breaks these rules is removed from the site.
 - A part that sends something is a form: labelled fields and, on submit, a thank-you message. It sends nothing yet.
 - Accessible: semantic HTML, a label for every input, alt text on images, buttons with visible text. Anything
   clickable is a <button type="button"> or a checkbox <input> with a <label>, never a <div onClick>: a keyboard
@@ -174,11 +177,7 @@ def accept(part: Part, files: dict[str, str]) -> tuple[dict[str, str] | None, st
         return None, f"did not write {part.file}"
     if not re.search(rf"export\s+(?:function|const)\s+{part.export_name}\b", main):
         return None, f"does not export {part.export_name}"
-    from agents.integration.checks import FORBIDDEN_IN_MODEL_PARTS      # integration check I9, enforced here first
-    for path, text in files.items():
-        if hit := FORBIDDEN_IN_MODEL_PARTS.search(text):
-            return None, f"{path} uses '{hit.group(0)}': only FORGE's own forms may reach the API"
-    return files, ""
+    return files, ""           # unsafe code is not refused here: the gate's safety scan gives it one fix round (D-401)
 
 
 _TS = {"string": "string", "number": "number", "boolean": "boolean", "string[]": "string[]"}

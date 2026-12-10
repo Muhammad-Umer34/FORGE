@@ -133,6 +133,7 @@ class Site:
         self.owner = {k: v for k, v in (details or {}).items() if v not in (None, "", [], {})}
         self.written = written or {}              # section id -> {"module", "export_name"} of a model-written part
         self.modules: dict[str, str] = {}         # export name -> import path, for parts outside components/
+        self.client_parts: dict[str, str] = {}    # export name -> the model-written module its browser-only wrapper loads
         from agents.backend_generator.agent import form_specs
         from agents.backend_generator.site_lists import site_lists
         self.forms = form_specs(plan)             # section id -> its DataForm spec (D-248)
@@ -414,7 +415,8 @@ class Site:
             return "DataForm", f"<DataForm {{...{_js({'spec': spec})}}} />"
         if part:
             name, props = part["export_name"], self.props(section)
-            self.modules[name] = part["module"]
+            self.modules[name] = client_module(name)          # D-401: the page imports the browser-only wrapper,
+            self.client_parts[name] = part["module"]          # never the model's file itself
             if part.get("variant") and section.customise:       # a patched copy takes the extra props too (D-284)
                 for p in section.customise.extra_props:         # the owner's own answer first (D-287), else the plan's sample
                     given = self.owner.get(snake(p.name))
@@ -447,6 +449,29 @@ class Site:
         if "category" in columns and "categories" in props:
             extra += f" categories={{asCategories({rows}, {_js(columns['category'][0])}, {_js(props.pop('categories'))})}}"
         return f"<{name} {{...{_js(props)}}}{extra} />"
+
+
+# ---------------------------------------------------------------- model-written parts load in the browser only (D-401)
+CLIENT_FOLDER = "components/forge-client"
+
+
+def client_module(export_name: str) -> str:
+    return f"@/{CLIENT_FOLDER}/{export_name}"
+
+
+def client_wrapper(export_name: str, module: str) -> str:
+    """A code-made file that loads a model-written part with `ssr: false`: `next build` bundles the part, but neither
+    the build nor the dev server runs it; only the visitor's browser does. Same name and props as the part."""
+    return (f'"use client"\n\n// Made by FORGE (D-401): the model-written part runs only in the visitor\'s browser.\n'
+            f'import dynamic from "next/dynamic"\n\n'
+            f'export const {export_name} = dynamic(() => import("{module}").then((m) => m.{export_name}), {{\n'
+            f'  ssr: false,\n'
+            f'  loading: () => (\n'
+            f'    <div className="mx-auto max-w-6xl px-6 py-16" aria-busy="true">\n'
+            f'      <div className="h-40 animate-pulse rounded-lg bg-muted" />\n'
+            f'    </div>\n'
+            f'  ),\n'
+            f'}})\n')
 
 
 # ---------------------------------------------------------------- files
@@ -615,6 +640,8 @@ def compile_site(plan: BuildPlan, business_type: str | None = None, seed: str = 
         files["lib/routes.json"] = routes_json(plan)              # visitor call (D-334)
     files["content/site.json"] = _js({"business_name": site.business, "sample_content": site.samples_left,
                                       "menu": site.nav_links(), "direction_preset": plan.direction_preset}) + "\n"
+    for name, module in site.client_parts.items():      # D-401
+        files[f"{CLIENT_FOLDER}/{name}.tsx"] = client_wrapper(name, module)
     return dict(sorted(files.items()))
 
 
