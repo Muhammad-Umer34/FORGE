@@ -108,8 +108,10 @@ def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = f
     placed = page_forms(files)
 
     # I1
+    from agents.frontend_generator.compiler import PAGE_ONLY_SPEC_KEYS
     specs = {json.dumps(s, sort_keys=True) for s in forms.values()}
     for page, spec in placed:
+        spec = {k: v for k, v in spec.items() if k not in PAGE_ONLY_SPEC_KEYS}      # the cart is the page's own (D-339)
         check("I1", json.dumps(spec, sort_keys=True) in specs,
               f"{page}: its {spec.get('table')} form has no spec in lib/forms.json")
     for spec in forms.values():

@@ -21,7 +21,7 @@ def _one_form_plan(business, recipe, feature, component):
     return built_plan(brief, site, DataDesign(recipes=[RecipeChoice(pattern=recipe, feature_ids=[feature])], routes=[]))[1]
 
 
-PLANS = {"salon": salon_plan, "bakery": bakery_plan,
+PLANS = {"salon": salon_plan, "bakery": bakery_plan, "restaurant": lambda: restaurant_plan(),
          "yoga": lambda: _one_form_plan("yoga studio", "classes", "booking", "booking-form"),
          "jobs": lambda: _one_form_plan("hiring company", "applications", "contact-form", "contact-form")}
 
@@ -57,6 +57,31 @@ def test_the_parts_of_a_real_plan_fit(name):
     assert {c.id for c in checks} >= {"I1", "I2", "I3", "I4", "I7", "I8", "I10", "I12"}
     assert {"database", "backend", "frontend", "integration"} == set(manifest["agents"])
     assert next(f for f in manifest["files"] if f["path"] == "lib/schemas.ts")["agent"] == "backend"
+
+
+def restaurant_plan():
+    """A menu page with the cart's menu grid next to an order form with items, and a track-my-order call: the Cravv
+    build that failed its join check on the cart key (D-339)."""
+    from test_visitor_calls import TRACK
+    brief = _live_brief("restaurant", [("menu-catalog", "must"), ("order-request", "must")], ["home", "menu", "order"],
+                        ["menu-catalog", "order-request"])
+    brief.visitor_calls = [TRACK]
+    site = SiteDesign(direction=CHOSEN, pages=[page("home", "/", "Home"), page("menu", "/menu", "Menu"),
+                                               page("order", "/order", "Order")],
+                      sections=_sections(("menu", "menu-catalog", "menu-catalog-grid"),
+                                         ("order", "order-request", "order-request-form")))
+    data = DataDesign(recipes=[RecipeChoice(pattern="orders", feature_ids=["order-request", "menu-catalog"])], routes=[])
+    return built_plan(brief, site, data)[1]
+
+
+def test_a_menu_with_the_cart_next_to_an_order_form_and_a_tracking_page_fits():
+    plan = restaurant_plan()
+    p = parts(plan)
+    assert '"cart"' in p["frontend"]["app/order/page.tsx"]                  # the cart is really on the page
+    assert "cart" not in json.loads(p["backend"]["lib/forms.json"])["order.order-request"]      # and not in the backend's copy
+    files, _ = join(p)
+    assert [c.message for c in run_checks(files, plan) if not c.ok] == []
+    assert any(c.id == "I13" and c.ok for c in run_checks(files, plan))     # the tracking call is in the route list too
 
 
 def test_the_join_refuses_two_parts_that_disagree_and_keeps_no_secrets():
