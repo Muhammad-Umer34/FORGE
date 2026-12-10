@@ -26,7 +26,15 @@
       "SadaPay",
       "NayaPay",
       "bank transfer verification",
-      "cash on delivery tracking"
+      "cash on delivery tracking",
+      "pay by card",
+      "pay with card",
+      "pay with a card",
+      "card payment",
+      "card payments",
+      "online payment",
+      "take payments online",
+      "accept payments online"
     ],
     "reason": "Payments are out of FORGE's scope.",
     "alternativeComponents": [
@@ -83,7 +91,10 @@
       "Google login",
       "Facebook login",
       "single sign-on",
-      "OTP login"
+      "OTP login",
+      "customer login",
+      "create an account",
+      "members log in"
     ],
     "reason": "Authentication and private user areas are out of FORGE's scope.",
     "alternativeComponents": [
@@ -131,7 +142,9 @@
       "Zendesk chat",
       "Drift",
       "Facebook Messenger chat plugin",
-      "ChatGPT on my site"
+      "ChatGPT on my site",
+      "live chat support",
+      "AI chat"
     ],
     "reason": "Chatbots and live chat are not available.",
     "alternativeComponents": [
@@ -363,7 +376,9 @@
       "Klaviyo",
       "SendGrid",
       "Brevo",
-      "ConvertKit"
+      "ConvertKit",
+      "send emails automatically",
+      "automatic emails to customers"
     ],
     "reason": "The signup form collects addresses only; sending is outside FORGE.",
     "alternativeComponents": [
@@ -559,7 +574,14 @@
       "send OTP by SMS",
       "bulk SMS",
       "Telegram bot",
-      "automated replies"
+      "automated replies",
+      "send WhatsApp messages automatically",
+      "WhatsApp messages automatically",
+      "automatic WhatsApp",
+      "automatically send WhatsApp",
+      "send SMS automatically",
+      "automatic SMS",
+      "text customers automatically"
     ],
     "reason": "The WhatsApp button only opens a chat link. Sending automated messages needs API keys, which components do not use.",
     "alternativeComponents": [
@@ -582,7 +604,9 @@
       "X feed",
       "YouTube channel feed",
       "social wall",
-      "Instagram widget"
+      "Instagram widget",
+      "show my Instagram posts",
+      "Instagram posts on the site"
     ],
     "reason": "No live social feed embeds. Only icon links are supported.",
     "alternativeComponents": [
@@ -605,7 +629,13 @@
       "TripAdvisor",
       "pull reviews automatically",
       "show my Google rating live",
-      "review widget"
+      "review widget",
+      "pull reviews from Google",
+      "reviews from Google",
+      "import Google reviews",
+      "import reviews from Google",
+      "fetch Google reviews",
+      "reviews from TripAdvisor"
     ],
     "reason": "Reviews cannot be pulled from review platforms; testimonials are entered by the owner.",
     "alternativeComponents": [

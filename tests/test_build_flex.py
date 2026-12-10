@@ -235,3 +235,19 @@ def test_the_build_cache_is_kept_and_restored(tmp_path, monkeypatch):
     fresh.mkdir()
     build_worker._restore(fresh, "req/1")
     assert (fresh / ".next" / "cache" / "x").read_text() == "cached" and (fresh / "tsconfig.tsbuildinfo").read_text() == "info"
+
+
+def test_plain_wordings_of_impossible_things_match_their_capability():
+    """Plan B's chat (2026-12-11): these wordings matched no phrase, so they were not refused."""
+    import re
+
+    from agents.catalogue import impossible_capabilities
+
+    def hit(text):
+        return next((cid for cid, cap in impossible_capabilities().items()
+                     if any(re.search(rf"(?<!\w){re.escape(p.lower())}(?!\w)", text.lower()) for p in cap.phrases)), None)
+
+    assert hit("customers should pay by card on the site") == "online-payments"
+    assert hit("send WhatsApp messages automatically when an order comes") == "messaging-sms-whatsapp-api"
+    assert hit("pull reviews from Google onto the home page") == "review-platform-sync"
+    assert hit("a countdown to our opening day") is None
