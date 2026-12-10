@@ -1,7 +1,8 @@
 // D:\FYP\FORGE-1\frontend\src\services\businessDetails.ts
 // The owner's business details for their site (backend/routes/business_details.py, D-259, D-260).
 
-import { apiBlob, apiFetch } from "./client";
+import { ApiError, apiBlob, apiFetch } from "./client";
+import { followRun, progressOf } from "./requests";
 
 export type Widget =
   | "text" | "long_text" | "number" | "money" | "date" | "time" | "datetime" | "email" | "phone" | "url"
@@ -60,6 +61,10 @@ export interface DetailsForm {
 }
 
 export interface ApplyResult {
+  ok?: boolean;
+  status?: "processing";      // FORGE_ASYNC_STEPS: the work goes on in the background; follow the request's events
+  request_id?: string;
+  message?: string;
   steps: string[];
   checks: number;
   built: boolean | null;
@@ -94,4 +99,26 @@ export function imageBlob(projectId: string, id: string): Promise<Blob> {
 
 export function applyDetails(projectId: string): Promise<ApplyResult> {
   return apiFetch(`${base(projectId)}/apply`, { method: "POST" });
+}
+
+/** "Update my site" to the end (D-470). With FORGE_ASYNC_STEPS the call answers at once with status "processing";
+ *  each step then comes as a progress event of the request and the last event is the result. Without it the call
+ *  itself answers with the result. A failed update is thrown as an ApiError with the backend's message. */
+export async function applyAndFollow(projectId: string, onStep: (label: string) => void): Promise<ApplyResult> {
+  const started = await applyDetails(projectId);
+  if (started.status !== "processing" || !started.request_id) return started;
+  let result: ApplyResult | null = null;
+  const steps: string[] = [];
+  await followRun(projectId, started.request_id, (event) => {
+    const step = progressOf(event);
+    if (event.type === "result") result = event as unknown as ApplyResult;
+    else if (step) {
+      steps.push(step.label);
+      onStep(step.label);
+    }
+  });
+  const end = result as ApplyResult | null;
+  if (!end) throw new ApiError(0, "FORGE lost track of the update. Open your site to see whether it changed, or try again.");
+  if (end.ok === false) throw new ApiError(500, end.message ?? "Your details could not be put into the site.");
+  return { ...end, steps: end.steps?.length ? end.steps : steps };
 }

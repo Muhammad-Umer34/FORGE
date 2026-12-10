@@ -6,6 +6,15 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-11 · Plan B phase 5, part two: the studio follows background steps (D-470)
+
+- Built on Plan A PR 33 (merged into this branch; one conflict in `run_agent_turn`, both changes kept).
+- Background start/confirm/plan change, reload-safe streams (Last-Event-ID), background "Update my site", asleep-preview notice.
+- `npm test`: 16 tests in 6 files pass; build passes; lint 0 errors.
+- Offline pytest with `site_template` packages installed: 1363 passed, 2 failed. Both come from `%-d` in
+  `agents/frontend_generator/compiler.py:351`, which Windows' strftime rejects (Plan A file; reported to the friend).
+- Not done: changing a built site by chat (not in PR 33). Not yet tried in the browser with a real model.
+
 ## 2026-12-11 · forge-next, Plan A Phase 4: speed and cost (D-404)
 - Branch `feat/build-flex` from `forge-next` after PR 31. New `agents/models.json`, `backend/services/progress_log.py`, `tests/test_speed.py`. Changed: `agents/build_worker.py`, `agents/frontend_generator/gate.py` and `agent.py`, `agents/planning/nodes.py`, `prompts.py`, `schemas.py`, `graph.py`, shared `agents/state.py` (`PlanningState.prewritten_texts`), `agents/gateway.py`, `agents/preview.py`, `agents/database_generator/agent.py`, `gate.py`, `provision.py`, `agents/content_merge/injector.py`, `backend/routes/requests.py`, `backend/routes/business_details.py`, `backend/services/call_records.py`, `backend/core/config.py` (FORGE_ASYNC_STEPS, off), `scripts/openrouter_prices.py`.
 - Checked: new tests in test_speed.py, test_gateway.py, test_build_flex.py, test_preview_share.py, test_db_provision.py; build times measured on the salon site (14.7 s full, 3.2 s type check only, 1.2 s with cache). Full suite with a local PostgreSQL: 1653 passed, the same 28 container-only failures.

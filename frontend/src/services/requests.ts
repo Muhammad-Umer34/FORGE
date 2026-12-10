@@ -68,7 +68,7 @@ export type BuildEvent = {
   file?: string;
   input?: FrontendInput;
   // shared contract 6.3: one progress shape for every stage, sent once the backend reports real steps
-  type?: "progress";
+  type?: "progress" | "result";                    // "result": the end of a background "Update my site" (D-470)
   step?: string;
   label?: string;
   done?: number;
@@ -91,6 +91,18 @@ export type FrontendInput = {
   content_fields: number;
 };
 
+/** Whether a built site's live preview still runs (D-470). "too_many_previews": FORGE put it to sleep for a newer
+ *  one; "not_running": never started on this server, or the server restarted. */
+export interface PreviewStatus {
+  running: boolean;
+  url: string | null;
+  stopped?: "too_many_previews" | "not_running";
+}
+
+export function previewStatus(projectId: string, requestId: string): Promise<PreviewStatus> {
+  return apiFetch(`${one(projectId, requestId)}/preview`);
+}
+
 /** Start the live preview of a built site again from its saved files (after a reload or a server restart). */
 export function startPreview(projectId: string, requestId: string): Promise<{ url: string }> {
   return apiFetch(`${one(projectId, requestId)}/preview`, { method: "POST" });
@@ -98,4 +110,27 @@ export function startPreview(projectId: string, requestId: string): Promise<{ ur
 
 export function followRun(projectId: string, requestId: string, onEvent: (event: BuildEvent) => void): Promise<void> {
   return apiEvents(`${one(projectId, requestId)}/events`, (data) => onEvent(data as BuildEvent));
+}
+
+// A step the backend runs in the background (FORGE_ASYNC_STEPS, D-404) answers with one of these at once.
+const WORKING = ["processing", "planning"];
+
+/** A background step (D-404, D-470): follow its progress until the run ends, then read where the request stands.
+ *  A stream that cannot be read is not an error: the request is read anyway. After `rounds` rounds a run still
+ *  working is returned as it is (the studio then shows "Check again"). Also used after a reload. */
+export async function settleRun(projectId: string, first: RequestEnvelope,
+                                onStep: (step: NonNullable<ReturnType<typeof progressOf>>) => void, rounds = 3): Promise<RequestEnvelope> {
+  let next = first;
+  for (let round = 0; round < rounds && WORKING.includes(next.status); round += 1) {
+    try {
+      await followRun(projectId, next.request_id, (event) => {
+        const step = progressOf(event);
+        if (step) onStep(step);
+      });
+    } catch {
+      /* read the request below */
+    }
+    next = await getRequest(projectId, next.request_id);
+  }
+  return next;
 }

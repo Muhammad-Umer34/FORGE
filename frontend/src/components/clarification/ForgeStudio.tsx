@@ -2,12 +2,12 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/services/client";
 import { listRequests } from "@/services/projects";
 import {
   cancelRequest, confirmBrief, createRequest, decidePlan, getRequest, readImageColours, resumeRequest, retryBuild, retryPlan,
-  followRun, BuildEvent, progressOf, sendMessage, startPreview,
+  followRun, BuildEvent, previewStatus, progressOf, sendMessage, settleRun, startPreview,
 } from "@/services/requests";
 import { RequestSummary } from "@/types/auth";
 import { ConfirmationDecision, PlanDecision, ReplyData, RequestEnvelope } from "@/types/request";
@@ -64,12 +64,21 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
   const replayed = useRef<string | null>(null);
   const openedCurrent = useRef(false);
 
+  const settle = (first: RequestEnvelope) => settleRun(projectId, first, setStage);
+
+  // Whether the shown site's preview still runs (D-470); stable, so the panel checks on its own timer only.
+  const previewRequest = envelope?.request_id;
+  const checkPreview = useCallback(
+    () => (previewRequest ? previewStatus(projectId, previewRequest) : Promise.reject(new Error("no request"))),
+    [projectId, previewRequest],
+  );
+
   const run = async (kind: Busy, call: () => Promise<RequestEnvelope>, said?: string) => {
     setBusy(kind);
     setStage(null);
     setError(null);
     try {
-      const next = await call();
+      const next = await settle(await call());
       if (next.status === "reply") {
         // Not a website request: answer on the start screen; no run to resume (D-150).
         setReply({ said: said ?? "", data: next.data as ReplyData });
@@ -117,7 +126,8 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
       setBusy("restore");
       try {
         const env = await getRequest(projectId, current.id);
-        if (active) setEnvelope(env);
+        // still working after a reload: follow it again (D-470)
+        if (active) setEnvelope(await settleRun(projectId, env, setStage));
       } catch {
         /* deleted meanwhile, or not ours: the composer stays */
       } finally {
@@ -298,7 +308,8 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
                       onWake={envelope ? async () => {
                         const { url } = await startPreview(projectId, envelope.request_id);
                         setBuildEvents((events) => [...events, { message: "Live preview is running", url: `${url}${url.includes("?") ? "&" : "?"}w=${Date.now()}` }]);
-                      } : undefined} />
+                      } : undefined}
+                      onCheck={checkPreview} />
         )}
 
         <div aria-busy={busy !== null} className={busy && busy !== "message" ? "pointer-events-none opacity-50 transition-opacity duration-300" : "transition-opacity duration-300"}>
