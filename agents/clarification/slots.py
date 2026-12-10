@@ -27,7 +27,7 @@ VISITOR_ACTION_LABELS = {
 def init_slots() -> list[Slot]:
     return [
         Slot(name="purpose", importance="blocking"),
-        Slot(name="visitor_actions", importance="blocking"),
+        Slot(name="visitor_actions", importance="optional"),   # D-459: a choice, never a gate
         Slot(name="style", importance="optional"),
     ]
 

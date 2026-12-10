@@ -149,18 +149,6 @@ async def test_progress_lines_say_what_was_checked_and_saved(saver, monkeypatch)
     assert lines == ["Checking: accept card payments", "Saved: bakery. Take cake orders"]
 
 
-@sync
-async def test_with_the_switch_off_the_old_questions_still_run(saver, monkeypatch):
-    from agents.clarification.schemas import IntakeOutput
-    from test_clarification_flow import BAKERY_INTAKE
-    monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", False)      # whatever .env says
-    monkeypatch.setattr(nodes, "call_structured", fake_model({IntakeOutput: BAKERY_INTAKE}))
-    async with client_for(make_graph(saver), monkeypatch) as client:
-        made = (await client.post(URL, json={"prompt": "a bakery website with our menu"})).json()
-        assert made["status"] == "needs_clarification" and made["data"]["type"] == "question"
-        assert (await client.post(f"{URL}/{made['request_id']}/message", json={"text": "hello"})).status_code == 409
-
-
 def test_the_run_config_carries_the_switch_and_the_chat_model(monkeypatch):
     monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", True)
     config = routes._run_config()

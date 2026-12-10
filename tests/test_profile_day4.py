@@ -141,10 +141,6 @@ def test_we_added_is_dropped_when_the_request_shows_the_feature(monkeypatch):
     assert review_run(monkeypatch, stated_item=True) == []
 
 
-def test_we_added_stays_for_a_feature_nothing_in_the_request_shows(monkeypatch):
-    assert review_run(monkeypatch, stated_item=False) == ['We added "WhatsApp chat". You may not have asked for it.']
-
-
 def test_a_noted_line_the_facts_already_say_is_not_shown_twice():
     c = restaurant()
     c.requested_items.append(RequestedItem(item_id="i99", text="Offer delivery within 5 km and takeaway.", kind="style",

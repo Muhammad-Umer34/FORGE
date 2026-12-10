@@ -14,24 +14,20 @@ from langgraph.config import get_stream_writer
 from langgraph.types import interrupt
 
 from agents.catalogue import Catalogue, load_catalogue
-from agents.clarification import acceptance, grounding, intent, policy, profile, prompts, slots, wish
+from agents.clarification import acceptance, grounding, intent, policy, profile, prompts, slots
 from agents.clarification import brief as briefs
-from agents.clarification.schemas import (
-    ChatAnswer, PromiseFindings, NO_VISITOR_ACTION, AnswerInterpretation, BriefReview, ConfirmationDecision, EditInterpretation, WishTurnDecision,
-    IntakeOutput, GeneratedTests, UserAnswer,
-)
+from agents.clarification.schemas import ChatAnswer, ConfirmationDecision, GeneratedTests, PromiseFindings
 from agents import reference_style, theming
 from agents.fallback_log import differs, fallback_decided
-from agents.planning import data_patterns
 from agents.clarification.tools import ShowSummary, Toolbox
 from agents import gateway
 from agents.gateway import (
     AgentMessage, run_agent_turn,
-    SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, ModelCallError, call_structured, usage_of,
+    SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, call_structured, usage_of,
 )
 from agents.state import (
     Assumption, BriefCheck, ChatTurn, ClarificationState, ClarifiedBrief, FailureInfo, GraphState, Limits,
-    UsageSummary, WishTurn, budget_left, can_freeze, sum_usage,
+    UsageSummary, budget_left, can_freeze, sum_usage,
 )
 
 TASK = "clarification"
@@ -112,7 +108,7 @@ def question_payload(q, max_questions: int, reask: bool = False) -> dict:
 
 def confirmation_view(state: GraphState) -> dict:
     c, limits = state["clarification"], state["run_config"].limits
-    edit_allowed = chat_messages_left(c, limits) > 0 if limits.chat_agent else slots.free_text_allowed(c, limits)
+    edit_allowed = chat_messages_left(c, limits) > 0
     return briefs.confirmation_payload(state["brief"], c, limits, edit_allowed=edit_allowed)
 
 
@@ -303,53 +299,6 @@ def areas(names: list[str]) -> list[str]:
     return list(out)[:20]
 
 
-def intake(state: GraphState) -> dict:
-    c, limits, cat = _ctx(state)
-    if category := policy.code_guard(policy.mask_private(state["request"].prompt)):     # D-255, layer 1
-        return {"clarification": _reply(c, "prohibited", "", category)}
-    text = _prompt(state)
-    obvious = intent.prefilter(text)          # greetings and word-less text: no model call (D-151)
-    if obvious:
-        return {"clarification": _reply(c, obvious, text)}
-    try:
-        business, features, unsupported = prompts.fit_blocks(c, cat)                     # D-306
-        out, usage = _call(state, c, IntakeOutput, prompts.INTAKE_SYSTEM,
-                           prompts.intake_user(text, features, unsupported, profile.key_help(),
-                                                data_patterns.switch_help(), business))
-    except InvalidOutputError as error:
-        return {"clarification": _fail(c, "intake", "understanding", str(error)), "usage": _spent(error)}
-
-    if out.message_kind != "website_request":    # N3: greeting, question about FORGE, off-topic, unclear
-        return {"clarification": _reply(c, out.message_kind, text, out.prohibited_category), "usage": usage}
-    c.is_website_request = True
-
-    c.detected_language, c.romanized = out.detected_language, out.romanized
-    c.is_business, c.business_type, c.goal, c.style_hint = out.is_business, out.business_type, out.goal, out.style_hint
-    c.audience = out.audience
-    c.visitor_details = [" ".join(d.split())[:60] for d in out.visitor_details if d.strip()][:10]   # D-246
-    c.service_areas = areas(out.service_areas)                                                       # D-269
-    c.profile, fact_flags = profile.facts_from_model(out.facts, text)                                # Day 1: record only
-    c.business_words, c.core_feature_id = grounding.business_from_model(out, text, cat)               # D-306
-    c.input_flags += fact_flags
-    c.personality = out.personality if out.personality in theming.PERSONALITIES else None
-    c.hue_family = out.hue_family if out.hue_family in theming.HUE_FAMILIES else None
-    # A hex code in the user's own words wins over the model's reading of it (D-158).
-    c.brand_colour = theming.find_hex(text) or theming.normalise_hex(out.brand_colour)
-    c.prefers_dark = out.prefers_dark
-    c.reference_url = reference_url(out.reference_link, text)     # 'make it look like www.example.com' (D-165)
-    if out.purpose_known and (out.business_type or out.goal):
-        purpose = slots.get_slot(c, "purpose")
-        purpose.status, purpose.values, purpose.source = "answered", [out.business_type or out.goal], "user_stated"
-    if out.no_visitor_actions:
-        actions = slots.get_slot(c, "visitor_actions")
-        actions.status, actions.values, actions.source = "answered", [NO_VISITOR_ACTION], "user_stated"
-    dropped = grounding.items_from_model(c, out.items, text, cat)                  # D-307: with the fit judgement
-    c.input_flags += dropped
-    if dropped:
-        c.risk_flags.append("dropped_unverified_item")
-    return {"clarification": c, "usage": usage}
-
-
 def reference_url(model_link: str | None, text: str) -> str | None:
     """The model's reference link when the user's words hold it (D-305); else the old address pattern decides, and the
     log says so, so paid runs show whether the pattern is still needed."""
@@ -382,185 +331,6 @@ def read_reference(state: GraphState) -> dict:
     return {"clarification": c}
 
 
-# ---------------------------------------------------------------- N4 - N8
-def ground_items(state: GraphState) -> dict:
-    c, limits, cat = _ctx(state)
-    spent = _judge_wishes(state, c, cat, limits)
-    grounding.ground_items(c, cat, limits)
-    slots.fill_slots_from_items(c)
-    c.status = "analysing"
-    return {"clarification": c, "usage": spent} if spent else {"clarification": c}
-
-
-def _judge_wishes(state: GraphState, c: ClarificationState, cat: Catalogue, limits: Limits) -> UsageSummary | None:
-    """
-    D-310: a wish with no usable fit judgement (none given, or "fits" while two features are equally likely) is not
-    taken as "fits" and never goes to the old fixed question: the model takes one more look with the wish call (the
-    first turn of a talk, so its question is in its own words). No call left or output broken twice: unsure, so ask.
-    Only while Limits.wish_talk is on.
-    """
-    if not limits.wish_talk:
-        return None
-    total = None
-    for item in c.requested_items:
-        why = wish.needs_judgement(item, cat)
-        if not why:
-            continue
-        fallback_decided("wish_fit", f"'{(item.evidence or item.text)[:40]}': {why}, the model judges it again")
-        if not slots.free_text_allowed(c, limits):
-            item.fit = wish.unjudged(item, cat, "no model call left")
-            continue
-        business, features, unsupported = prompts.fit_blocks(c, cat)
-        user = prompts.wish_user(_prompt(state), item.evidence or item.text, [], 0, limits.max_wish_followups,
-                                 wish.suggested(item, cat), business, features, unsupported, profile.key_help())
-        try:
-            out, usage = _call(state, c, WishTurnDecision, prompts.WISH_SYSTEM, user)
-            item.fit = wish.from_decision(out, item, [_prompt(state), item.evidence or item.text], cat)
-        except InvalidOutputError as error:
-            item.fit = wish.unjudged(item, cat, "no usable output")
-            usage = _spent(error)
-        total = sum_usage(total, usage)
-    return total
-
-
-def select_question(state: GraphState) -> dict:
-    c, limits, cat = _ctx(state)
-    action, value = slots.select_next(c, cat, limits)
-    if action == "ask":
-        if value.kind == "M":                                 # one more follow-up used for this wish (D-307)
-            wish.talk_for(c, value.slot.removeprefix("item:")).follow_ups_used += 1
-        c.questions.append(value)
-        c.pending_question_id = value.question_id
-        c.status = "awaiting_answer"
-    elif action == "draft":
-        c.status = "drafting"
-    elif missing := slots.apply_defaults(c, cat, limits):    # questions used up: stated defaults (D-219)
-        _fail(c, "select_question", "missing_info", missing=missing)
-    else:
-        c.status = "drafting"
-    return {"clarification": c}
-
-
-def ask_user(state: GraphState) -> dict:
-    """Interrupt only (N7)."""
-    c = state["clarification"]
-    q = _pending_question(c)
-    reask = sum(1 for other in c.questions if other.slot == q.slot) > 1
-    payload = question_payload(q, state["run_config"].limits.max_questions, reask)
-    raw = interrupt(payload, response_schema=UserAnswer)
-    answer = UserAnswer.model_validate(raw if isinstance(raw, dict) else raw.model_dump())
-    c = c.model_copy(deep=True)
-    q = _pending_question(c)
-    q.answer_kind, q.answer_option_ids = answer.kind, answer.option_ids
-    if answer.text:
-        q.answer_text = prompts.sanitise(answer.text, prompts.MAX_ANSWER_CHARS)[0]
-    return {"clarification": c}
-
-
-def interpret_answer(state: GraphState) -> dict:
-    c, limits, cat = _ctx(state)
-    q = _pending_question(c)
-    answer = UserAnswer(question_id=q.question_id, kind=q.answer_kind or "other",
-                        option_ids=q.answer_option_ids, text=q.answer_text)
-    c.questions_used += 1
-    c.pending_question_id = None
-    c.status = "analysing"
-    update: dict = {"clarification": c}
-
-    if slots.validate_answer(q, answer):
-        return update                       # not usable: the same gap is asked again (counts as a question)
-    if answer.kind == "option":
-        slots.apply_option_answer(c, q, answer.option_ids, cat)
-    elif answer.kind == "you_decide":
-        slots.apply_you_decide(c, q, cat)
-    else:
-        if not slots.free_text_allowed(c, limits):
-            return update
-        clean, flags = prompts.sanitise(answer.text or "", prompts.MAX_ANSWER_CHARS)
-        c.input_flags += [f for f in flags if f not in c.input_flags]
-        c.risk_flags.append("free_text_answer")
-        talk = wish.talk_for(c, q.slot.removeprefix("item:")) if q.kind == "M" else None
-        if talk and talk.status == "open":
-            # D-308: the typed words are read by the wish call, which sees the whole talk, instead of the answer call
-            talk.turns.append(WishTurn(who="owner", text=" ".join(clean.split()), at=datetime.now(timezone.utc)))
-            if spent := _wish_turn(state, c, talk, clean, cat, limits):
-                update["usage"] = spent
-            return update
-        options = [o.model_dump(include={"option_id", "label"}) for o in q.options]
-        try:
-            out, usage = _call(state, c, AnswerInterpretation, prompts.ANSWER_SYSTEM,
-                               prompts.answer_user(q.text, options, clean, cat.feature_summary(), profile.key_help()))
-        except InvalidOutputError as error:   # other ModelCallErrors pause the run (persistence plan)
-            return {"clarification": _fail(c, "interpret_answer", "system", str(error)), "usage": _spent(error)}
-        update["usage"] = usage
-        if out.understood:
-            allowed = [o for o in out.option_ids if o in {opt.option_id for opt in q.options}]
-            if q.kind == "G":                     # D-261: only the business label is taken
-                if out.business_type:
-                    c.business_type, c.is_business = out.business_type[:60], True
-            elif q.kind == "A" and (out.business_type or out.goal):
-                c.business_type, c.goal = out.business_type or c.business_type, out.goal or c.goal
-                if out.is_business is not None:
-                    c.is_business = out.is_business
-                purpose = slots.get_slot(c, "purpose")
-                purpose.status, purpose.values, purpose.source = "answered", [c.business_type or c.goal], "user_confirmed"
-            elif allowed:
-                slots.apply_option_answer(c, q, allowed if q.multi_select else allowed[:1], cat)
-            if q.kind in ("C", "M"):
-                pass                      # the typed words belong to the item asked about, handled below
-            elif out.new_items:
-                c.input_flags += grounding.items_from_model(c, out.new_items, answer.text or "")
-            new_facts, fact_flags = profile.facts_from_model(out.facts, clean, source="answered")   # Day 2
-            profile.merge(c, new_facts)
-            c.input_flags += fact_flags
-            _details_and_areas(c, out.visitor_details, out.service_areas)                         # D-308
-        if q.kind == "C":
-            # "None of these fit, I'll type my own": the typed words end the question (friend test B6, D-301). They
-            # describe the very item asked about, so they are not a new item that would be asked about again.
-            item = next((i for i in c.requested_items if f"item:{i.item_id}" == q.slot), None)
-            if item and item.resolution in ("unresolved", "ambiguous"):
-                item.resolution, item.resolved_to = "custom", None
-                item.text = " ".join(clean.split())[:160] or item.text
-                if "custom_item" not in c.risk_flags:
-                    c.risk_flags.append("custom_item")
-
-    if c.out_of_scope:
-        c.status = "out_of_scope"
-    return update
-
-
-def _details_and_areas(c: ClarificationState, details: list[str], places: list[str]) -> None:
-    """What visitors must tell the owner and the areas served, from a typed answer: added to what is known, with the
-    same trimming as the first reading (D-246, D-269, D-308)."""
-    c.visitor_details = list(dict.fromkeys(c.visitor_details + [" ".join(d.split())[:60] for d in details
-                                                                  if d.strip()]))[:10]
-    if places:
-        c.service_areas = areas(c.service_areas + places)
-
-
-def _wish_turn(state: GraphState, c: ClarificationState, talk, clean: str, cat: Catalogue,
-               limits: Limits) -> UsageSummary | None:
-    """A typed reply on a wish (kind M, D-308): the model reads the business, the features, the first request and the
-    whole talk and returns a decision; wish.apply_turn checks and applies it. Output broken twice is a "not
-    understood" turn with a fallback question, never a failed run."""
-    business, features, unsupported = prompts.fit_blocks(c, cat)
-    turns = [(t.who, t.text) for t in talk.turns]
-    user = prompts.wish_user(_prompt(state), talk.owner_words, turns, talk.follow_ups_used, limits.max_wish_followups,
-                             talk.feature_ids, business, features, unsupported, profile.key_help())
-    try:
-        out, usage = _call(state, c, WishTurnDecision, prompts.WISH_SYSTEM, user)
-    except InvalidOutputError as error:
-        wish.apply_turn(c, talk.item_id, None, _prompt(state), cat)
-        return _spent(error)
-    new_facts = []
-    if out.understood:
-        new_facts, fact_flags = profile.facts_from_model(out.facts, clean, source="answered")
-        c.input_flags += fact_flags
-        _details_and_areas(c, out.visitor_details, out.service_areas)
-    wish.apply_turn(c, talk.item_id, out, _prompt(state), cat, new_facts)
-    return usage
-
-
 # ---------------------------------------------------------------- N9 - N11
 def draft_brief(state: GraphState) -> dict:
     c, limits, cat = _ctx(state)
@@ -577,47 +347,14 @@ def _implied_by_facts(c: ClarificationState, cat: Catalogue, feature_id: str) ->
 
 
 def check_brief(state: GraphState) -> dict:
+    """Code checks on a redrawn brief (a new theme source). The chat's promise check ran before the summary first
+    opened, so no model review runs here (D-458)."""
     c, limits, cat = _ctx(state)
-    brief = state["brief"]
-    issues = briefs.code_checks(brief, c, cat, limits)
-    update: dict = {"clarification": c}
-
-    review_notes: list[str] = []
-    reviewed = c.check.reviewed_by_model if c.check else False
-    if not issues and c.risk_flags and not reviewed and slots.free_text_allowed(c, limits) and not limits.chat_agent:   # D-315: the promise check replaces it
-        answers = [q.answer_text or ", ".join(q.answer_option_ids) for q in c.questions if q.answer_kind]
-        try:   # optional call (D-126): a failure only skips the review
-            out, usage = _call(state, c, BriefReview, prompts.REVIEW_SYSTEM,
-                               prompts.review_user(_prompt(state), answers, briefs.brief_view_for_model(brief)))
-            update["usage"] = usage
-            reviewed = True
-            # Only features read from the request itself can be "invented"; the user chose, delegated or saw the rest (D-148).
-            stated = {f.id: f.name for f in brief.features if f.source == "user_stated" and not f.requested_item_id
-                      and not _implied_by_facts(c, cat, f.id)}      # Day 4: what the request itself shows is not "added"
-            review_notes += [f'We added "{stated[i]}". You may not have asked for it.'
-                             for i in out.invented_feature_ids if i in stated]
-            review_notes += [f'We may not have covered: "{m}".' for m in out.missed_requests   # Day 2, D-310
-                             if not profile.covered(c, m, told=limits.wish_talk)]
-            if limits.wish_talk and c.wish_talks and (goal := _goal(out.goal)) and goal != c.goal:
-                # D-310: the goal line is rewritten from what was settled, not left as the first message said it
-                c.goal = goal
-                brief = brief.model_copy(update={"goal": goal})
-                brief.clarified_text = briefs.clarified_text(brief, c)
-                update["brief"] = brief
-        except ModelCallError as error:
-            update["usage"] = _spent(error)
-
-    c.check = BriefCheck(passed=not issues, issues=issues or review_notes, reviewed_by_model=reviewed,
-                         repaired=c.repairs_used > 0)
+    issues = briefs.code_checks(state["brief"], c, cat, limits)
+    c.check = BriefCheck(passed=not issues, issues=issues, reviewed_by_model=False, repaired=c.repairs_used > 0)
     if issues and c.repairs_used >= limits.max_repairs:
         _fail(c, "check_brief", "system", "brief failed code checks: " + "; ".join(issues))
-    return update
-
-
-def _goal(text: str | None) -> str | None:
-    """The review's goal sentence when it is plain, short text (D-310); else None and the goal is kept."""
-    clean = " ".join((text or "").split())
-    return clean if clean and len(clean) <= 200 and "<" not in clean else None
+    return {"clarification": c}
 
 
 def repair(state: GraphState) -> dict:
@@ -691,52 +428,13 @@ def apply_confirmation(state: GraphState) -> dict:
         c.status = "drafting"                 # redraw the brief and the screen with the new theme
         return {"clarification": c}
 
-    if decision == "edit" and limits.chat_agent:             # D-315: a change is another chat message
+    if decision == "edit":                                   # D-315: a change is another chat message
         text = (c.pending_edit_text or "").strip()
         c.pending_edit_text = None
         if text and chat_messages_left(c, limits) > 0:
             c.chat.append(ChatTurn(who="owner", text=" ".join(text.split()), at=datetime.now(timezone.utc)))
             c.check, c.status = None, "analysing"
         return {"clarification": c}                          # no text or no message left: the summary is shown again
-
-    if decision == "edit":
-        update: dict = {"clarification": c}
-        text = c.pending_edit_text or ""
-        c.pending_edit_text = None
-        if not text or c.confirmation.edits_used >= limits.max_confirmation_edits or not slots.free_text_allowed(c, limits):
-            return update                    # edit not possible: show the confirmation screen again
-        c.confirmation.edits_used += 1
-        flags = prompts.sanitise(text, prompts.MAX_ANSWER_CHARS)[1]
-        c.input_flags += [f for f in flags if f not in c.input_flags]
-        c.risk_flags.append("free_text_edit")
-        current = [{"id": f.id, "name": f.name} for f in state["brief"].features]
-        business, features, unsupported = prompts.fit_blocks(c, cat)        # D-309: the same blocks as the intake
-        try:
-            out, usage = _call(state, c, EditInterpretation, prompts.EDIT_SYSTEM,
-                               prompts.edit_user(current, text, features, unsupported, business))
-        except InvalidOutputError as error:
-            return {"clarification": _fail(c, "apply_confirmation", "system", str(error)), "usage": _spent(error)}
-        update["usage"] = usage
-        if out.understood:
-            brief_ids = {f.id for f in state["brief"].features}
-            for fid in out.remove_feature_ids:
-                if fid in brief_ids and fid not in c.removed_feature_ids:
-                    c.removed_feature_ids.append(fid)
-                    for item in c.requested_items:
-                        if item.resolved_to == fid:
-                            item.resolution = "dropped_by_user"
-                            grounding.remove_item_matches(c, item.item_id)
-            # D-309: with the fit judgement, checked against the change's own words; ground_items opens a talk for a
-            # wish the model doubts (only while Limits.wish_talk is on), so it takes the same path as the first message
-            c.input_flags += grounding.items_from_model(c, out.add_items, text, cat)
-            if out.style_hint:
-                c.style_hint = out.style_hint
-            if out.service_areas:                              # "I only deliver in DHA and Gulberg" (D-269)
-                c.service_areas = areas(out.service_areas)
-            _details_and_areas(c, out.visitor_details, [])
-        c.check = None                       # the brief changes: check it again, including the review
-        c.status = "analysing"
-        return update
 
     # confirm: ticked extras join the brief, the rest are rejected; then redraft and re-run the code checks
     for extra in c.proposed_extras:

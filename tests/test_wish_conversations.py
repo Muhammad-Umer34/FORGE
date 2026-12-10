@@ -99,25 +99,6 @@ INTAKE_WITH_BUSINESS = BAKERY_INTAKE.model_copy(update={
     "business_words": ["my bakery", "invented words"], "core_feature_id": "menu-catalog", "core_evidence": "our menu"})
 
 
-def test_intake_stores_checked_business_words_and_shows_the_model_what_features_do(graph, monkeypatch):
-    seen: list[str] = []
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: capture(seen), GeneratedTests: bakery_tests, BriefReview: BriefReview()}))
-    result, config = start(graph, "a website for my bakery with our menu")
-    c = clarification_now(graph, config)
-    assert c.business_words == ["my bakery"] and c.core_feature_id == "menu-catalog"
-    assert CAT.components["menu-catalog-grid"].description in seen[0] and "Why not:" in seen[0]
-    assert pending(result)["kind"] == "B"                    # same first question as the old flow
-
-
-def test_old_fake_intake_leaves_the_new_fields_empty(graph, monkeypatch):
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: BAKERY_INTAKE, GeneratedTests: bakery_tests, BriefReview: BriefReview()}))
-    _, config = start(graph, "a website for my bakery with our menu")
-    c = clarification_now(graph, config)
-    assert c.business_words == [] and c.core_feature_id is None and c.wish_talks == []
-
-
 # ---------------------------------------------------------------- 1.3 core feature from the model (W-02b)
 def site(c) -> dict[str, str]:
     return dict(grounding.site_feature_ids(c, CAT))
@@ -166,23 +147,6 @@ def test_wish_talk_survives_strict_checkpoint_serialisation():
     c = ClarificationState(wish_talks=[a_talk()])
     back = serde.loads_typed(serde.dumps_typed(c))
     assert back == c
-
-
-def test_w21_paused_run_with_a_wish_talk_resumes_from_the_checkpoint(graph, monkeypatch):
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: BAKERY_INTAKE, GeneratedTests: bakery_tests, BriefReview: BriefReview()}))
-    result, config = start(graph, "a website for my bakery with our menu")
-    q = pending(result)
-    inner = next(t.state for t in graph.get_state(config, subgraphs=True).tasks if t.state)   # the paused sub-graph
-    c = inner.values["clarification"].model_copy(deep=True)
-    c.wish_talks = [a_talk()]
-    graph.update_state(inner.config, {"clarification": c})
-    result = graph.invoke(Command(resume={"question_id": q["question_id"], "kind": "option",
-                                          "option_ids": ["order-request"]}), config)
-    q = pending(result)                    # Day 2 (D-307): an open talk is asked next, with FORGE's last question
-    assert q["kind"] == "M" and q["text"] == "Do you mean your services and prices?"
-    talks = clarification_now(graph, config).wish_talks
-    assert len(talks[0].turns) == 2 and talks[0].turns == c.wish_talks[0].turns and talks[0].follow_ups_used == 2
 
 
 # ================================================================ Day 2 (D-307): the first message can open a talk
@@ -441,59 +405,6 @@ def test_not_possible_needs_a_real_capability():
 
 
 # ---------------------------------------------------------------- 2.3 kind M through the graph
-def test_salon_menu_is_asked_in_the_models_words_with_the_suggested_buttons(graph, monkeypatch):
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK))
-    q = pending(result)
-    assert q["kind"] == "M" and q["text"] == MENU_QUESTION and q["allow_you_decide"] and q["allow_other_text"]
-    assert [(o["option_id"], o["label"]) for o in q["options"]] == [
-        ("services-price-list", CAT.features["services-price-list"].name),
-        ("menu-catalog", CAT.features["menu-catalog"].name), (wish.LEAVE_OUT, "Leave it out")]
-
-
-def test_w18_pressing_a_suggested_feature_maps_it_without_a_model_call(graph, monkeypatch):
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK))
-    result = reply(graph, config, pending(result), kind="option", option_ids=["services-price-list"])
-    screen = to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert c.wish_talks[0].outcome == "mapped" and [t.who for t in c.wish_talks[0].turns] == ["forge", "owner"]
-    ids = {m.feature_id for m in c.matches}
-    assert "services-price-list" in ids and "menu-catalog" not in ids
-    assert any(line["status"] == "Your choice" and line["asked"] == "a menu" for line in screen["heard"])
-
-
-def test_leave_it_out_button_drops_the_wish(graph, monkeypatch):
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK))
-    result = reply(graph, config, pending(result), kind="option", option_ids=[wish.LEAVE_OUT])
-    to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert item(c, "a menu").resolution == "dropped_by_user" and c.wish_talks[0].outcome == "dropped"
-
-
-def test_w17_you_decide_on_a_wish_leaves_it_out_and_says_so(graph, monkeypatch):
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK))
-    result = reply(graph, config, pending(result), kind="you_decide")
-    to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert item(c, "a menu").resolution == "left_out" and c.wish_talks[0].outcome == "left_out"
-    assert any(a.text == '"I also want a menu" left out' and "You decide" in a.reason for a in c.assumptions)
-    assert "menu-catalog" not in {m.feature_id for m in c.matches}
-
-
-def test_w03_two_unclear_replies_use_up_the_follow_ups_and_the_wish_is_left_out(graph, monkeypatch):
-    again = WishTurnDecision(fit_decision="ask_what_you_mean", question="A list of your services and prices, or a "
-                             "food or drinks list?", feature_ids=["services-price-list", "menu-catalog"])
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK), answer=never_called, turns=scripted(again, again))
-    asked = []
-    while (q := pending(result)) and q.get("kind") == "M":
-        asked.append(q)
-        result = reply(graph, config, q, kind="other", text="menu")
-    assert len(asked) == 2                                                  # never a third question about it
-    to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert item(c, "a menu").resolution == "left_out" and c.wish_talks[0].follow_ups_used == 2
-    assert any("could not work out" in a.reason for a in c.assumptions)
-
-
 def test_w16_no_questions_left_means_the_wish_is_left_out_and_told():
     c = grounded(SALON, salon(MENU_ASK))
     limits = Limits()
@@ -561,160 +472,6 @@ def test_the_wish_decision_stays_on_the_strict_path_and_defaults_to_understood()
 
 
 # ---------------------------------------------------------------- 3.2 the turns (W-01 .. W-11, W-20)
-def test_w01_owner_says_services_and_prices_so_the_price_list_is_their_choice(graph, monkeypatch):
-    mapped = WishTurnDecision(fit_decision="map_to_feature", feature_ids=["services-price-list"],
-                              evidence=["my services and prices"], reason="You mean the services you offer and their prices.")
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK), turns=scripted(mapped))
-    asked, result = m_questions(graph, result, config, "my services and prices")
-    screen = to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    talk = c.wish_talks[0]
-    assert len(asked) == 1 and talk.follow_ups_used == 1 and talk.outcome == "mapped"
-    assert [(t.who, t.text) for t in talk.turns][1:] == [("owner", "my services and prices")]
-    ids = {m.feature_id for m in c.matches}
-    assert "services-price-list" in ids and "menu-catalog" not in ids
-    line = line_for(screen, "a menu")
-    assert line["status"] == "Your choice" and "services you offer" in line["detail"]
-    assert CAT.features["services-price-list"].name in line["detail"]
-
-
-def test_w02_owner_explains_a_real_menu_so_it_is_added_as_asked(graph, monkeypatch):
-    accept = WishTurnDecision(fit_decision="accept_with_reason", feature_ids=["menu-catalog"], owner_explained=True,
-                              evidence=["we serve tea, coffee and snacks to waiting clients"],
-                              reason="You serve tea and snacks to waiting clients and want to show them")
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK), turns=scripted(accept))
-    asked, result = m_questions(graph, result, config, TEA)
-    screen = to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert len(asked) == 1 and c.wish_talks[0].outcome == "accepted" and c.wish_talks[0].explained
-    assert "menu-catalog" in {m.feature_id for m in c.matches}
-    line = line_for(screen, "a menu")
-    assert line["status"] == "Added as you asked"
-    assert "waiting clients" in line["detail"] and "Not usual for a ladies salon" in line["detail"]
-
-
-def test_day2_limit_a_typed_explanation_is_now_understood_and_not_asked_again(graph, monkeypatch):
-    """KI-66: on Day 2 "I serve tea to waiting clients" was read only against the buttons, so the question came back."""
-    accept = WishTurnDecision(fit_decision="accept_with_reason", feature_ids=["menu-catalog"], owner_explained=True,
-                              evidence=["I serve tea to waiting clients"], reason="You serve tea to waiting clients")
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK), answer=never_called, turns=scripted(accept))
-    asked, result = m_questions(graph, result, config, "I serve tea to waiting clients")
-    assert len(asked) == 1 and (pending(result) or {}).get("kind") != "M"
-    c = clarification_now(graph, config)
-    assert item(c, "a menu").resolution == "feature" and item(c, "a menu").resolved_to == "menu-catalog"
-
-
-def test_w03_the_second_question_is_never_the_first_one_again(graph, monkeypatch):
-    same = WishTurnDecision(fit_decision="ask_what_you_mean", question=MENU_QUESTION,
-                            feature_ids=["services-price-list", "menu-catalog"])
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK), turns=scripted(same, same))
-    asked, result = m_questions(graph, result, config, "menu", "menu")
-    assert len(asked) == 2 and asked[0]["text"] == MENU_QUESTION and asked[1]["text"] != MENU_QUESTION
-    screen = to_summary(graph, result, config)
-    line = line_for(screen, "a menu")
-    assert line["status"] == "Left out" and "Use Change" in line["detail"]
-
-
-def test_w04_typed_home_visits_map_to_booking_with_the_address_and_areas(graph, monkeypatch):
-    text = "a website for my ladies salon in Johar Town with online booking. I also want delivery"
-    delivery = IntakeItem(text="delivery", kind="feature", evidence="I also want delivery",
-                          candidate_feature_id="order-request", fit_decision="ask_what_you_mean",
-                          fit_feature_ids=["booking", "order-request"], fit_evidence=["I also want delivery"],
-                          fit_question="Do you go to your clients' homes, or do you sell products you send out?")
-    home = WishTurnDecision(fit_decision="map_to_feature", feature_ids=["booking"],
-                            evidence=["I go to the customer's house for haircuts"], visitor_details=["home address"],
-                            service_areas=["DHA", "Gulberg"], reason="You go to your clients' homes for haircuts.")
-    out = salon(delivery, facts=[IntakeFact(key="fulfilment", value="delivery", evidence="I also want delivery")])
-    result, config = run(graph, monkeypatch, text, out, turns=scripted(home))
-    _, result = m_questions(graph, result, config, "I go to the customer's house for haircuts, in DHA and Gulberg")
-    screen = to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    ids = {m.feature_id for m in c.matches}
-    assert "booking" in ids and "order-request" not in ids and grounding.fact_value(c, "fulfilment") is None
-    assert c.visitor_details == ["home address"] and c.service_areas == ["DHA", "Gulberg"]
-    assert "Areas you serve: DHA, Gulberg." in screen["summary"] and "Delivers only to" not in screen["summary"]
-
-
-def test_w05_owner_sells_hair_oil_so_products_and_orders_are_added_with_delivery(graph, monkeypatch):
-    text = "a website for my ladies salon in Johar Town with online booking. I also want delivery"
-    delivery = IntakeItem(text="delivery", kind="feature", evidence="I also want delivery",
-                          candidate_feature_id="order-request", fit_decision="ask_what_you_mean",
-                          fit_feature_ids=["booking", "order-request"], fit_evidence=["I also want delivery"],
-                          fit_question="Do you go to your clients' homes, or do you sell products you send out?")
-    oil = WishTurnDecision(fit_decision="map_to_feature", feature_ids=["product-grid", "order-request"],
-                           evidence=["I sell hair oil and want to deliver it"], reason="You sell hair oil and deliver it.",
-                           facts=[IntakeFact(key="fulfilment", value="delivery", evidence="want to deliver it")])
-    out = salon(delivery, facts=[IntakeFact(key="fulfilment", value="delivery", evidence="I also want delivery")])
-    result, config = run(graph, monkeypatch, text, out, turns=scripted(oil))
-    _, result = m_questions(graph, result, config, "I sell hair oil and want to deliver it")
-    result, data = data_questions(graph, result, config)
-    assert not any(q["slot"].endswith(".fulfilment") for q in data)              # the owner already said it
-    screen = pending(result)
-    c = clarification_now(graph, config)
-    assert {"product-grid", "order-request", "booking"} <= {m.feature_id for m in c.matches}
-    assert grounding.fact_value(c, "fulfilment") == "delivery"
-    assert line_for(screen, "delivery")["status"] == "Your choice"
-
-
-def test_w08_a_rude_owner_gets_polite_questions_and_with_no_explanation_the_wish_is_left_out(graph, monkeypatch):
-    polite = WishTurnDecision(fit_decision="ask_what_you_mean", understood=False,
-                              question="Sure. Should the menu show your services and prices?")
-    short = WishTurnDecision(fit_decision="accept_with_reason", feature_ids=["menu-catalog"], evidence=["do it"])
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK), turns=scripted(polite, short))
-    asked, result = m_questions(graph, result, config, "just do it, are you stupid", "do it")
-    assert len(asked) == 2
-    screen = to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert item(c, "a menu").resolution == "left_out" and "menu-catalog" not in {m.feature_id for m in c.matches}
-    built = [q["text"] for q in asked] + [q.get("note", "") for q in asked] + [a.reason for a in c.assumptions] \
-        + [line["detail"] for line in screen["heard"]]
-    assert not any("stupid" in text for text in built)
-
-
-def test_w09_owner_changes_their_mind_and_the_summary_says_so(graph, monkeypatch):
-    check_back = WishTurnDecision(fit_decision="ask_what_you_mean", understood=True,
-                                  question="Got it. Shall we show your drinks and snacks with their prices?",
-                                  feature_ids=["menu-catalog"])
-    drop = WishTurnDecision(fit_decision="owner_drops", evidence=["actually forget it"],
-                            changed_mind="actually forget it", reason="You decided not to have a menu.")
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK), turns=scripted(check_back, drop))
-    asked, result = m_questions(graph, result, config, "yes a food menu for the waiting area", "actually forget it")
-    assert len(asked) == 2 and asked[1]["context"] == {"asked": MENU_QUESTION}     # D-309: the reply is not echoed
-    screen = to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert item(c, "a menu").resolution == "dropped_by_user" and c.wish_talks[0].outcome == "dropped"
-    line = line_for(screen, "a menu")
-    assert line["status"] == "Left out"
-    assert 'You first said "yes a food menu for the waiting area", then "actually forget it"' in line["detail"]
-
-
-def test_w10_an_off_topic_reply_is_asked_again_with_a_note_and_never_fails_the_run(graph, monkeypatch):
-    off = WishTurnDecision(fit_decision="ask_what_you_mean", understood=False,
-                           question="Let's stay with your site: should the menu list your services and prices?")
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK), turns=scripted(off, off))
-    asked, result = m_questions(graph, result, config, "what is the capital of France", "and of Spain?")
-    assert len(asked) == 2 and "note" not in asked[0] and "context" not in asked[0]
-    assert asked[1]["note"] == wish.NOT_UNDERSTOOD and asked[1]["text"].startswith("Let's stay with your site")
-    assert asked[1]["context"] == {"asked": asked[0]["text"]} and "capital" not in str(asked[1])   # not echoed (D-309)
-    to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert c.status != "failed" and item(c, "a menu").resolution == "left_out"
-
-
-def test_w11_broken_model_output_is_a_not_understood_turn_with_the_fallback_question(graph, monkeypatch, caplog):
-    accept = WishTurnDecision(fit_decision="accept_with_reason", feature_ids=["menu-catalog"], owner_explained=True,
-                              evidence=["we serve tea"])
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK),
-                         turns=scripted(InvalidOutputError("bad output twice"), accept))
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        asked, result = m_questions(graph, result, config, "hmm", "we serve tea to waiting clients")
-    assert len(asked) == 2 and asked[1]["text"] == 'You asked for "I also want a menu". What should it do on your site?'
-    assert asked[1]["note"] == wish.NOT_UNDERSTOOD and "[wish_turn]" in caplog.text
-    to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert c.status != "failed" and c.wish_talks[0].follow_ups_used == 2 and c.wish_talks[0].outcome == "accepted"
-
-
 def test_follow_ups_run_out_after_the_owner_explained_so_it_is_added_as_asked():
     c = grounded(SALON, salon(MENU_ASK))
     talk = c.wish_talks[0]
@@ -741,22 +498,6 @@ def test_explained_needs_the_quote_in_a_reply_not_the_first_message():
     assert talk.outcome == "left_out"
 
 
-def test_w20_two_wishes_share_the_questions_and_the_rest_is_left_out_and_told(graph, monkeypatch):
-    text = SALON + " and delivery"
-    delivery = IntakeItem(text="delivery", kind="feature", evidence="and delivery", candidate_feature_id="order-request",
-                          fit_decision="ask_what_you_mean", fit_feature_ids=["booking", "order-request"],
-                          fit_evidence=["and delivery"], fit_question="Do you go to clients' homes?")
-    unclear = [WishTurnDecision(fit_decision="ask_what_you_mean", question=f"Question {n}?") for n in range(4)]
-    result, config = run(graph, monkeypatch, text, salon(MENU_ASK, delivery), turns=scripted(*unclear))
-    asked, result = m_questions(graph, result, config, "hmm", "hmm", "hmm", "hmm")
-    assert len(asked) == Limits().max_questions == 4
-    assert [q["slot"] for q in asked].count(asked[0]["slot"]) == 2              # each wish gets its own 2 turns
-    screen = to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert [t.outcome for t in c.wish_talks] == ["left_out", "left_out"]
-    assert {line["status"] for line in screen["heard"] if line["asked"] in ("a menu", "delivery")} == {"Left out"}
-
-
 def test_no_question_left_takes_the_same_ran_out_rule():
     c = grounded(SALON, salon(MENU_ASK))
     c.wish_talks[0].explained = True                       # even an explained wish with no question left...
@@ -773,20 +514,6 @@ def test_wish_talk_off_opens_no_talk_so_no_wish_call_is_made():
 
 
 # ---------------------------------------------------------------- 3.3 answers to other questions carry details and areas
-def test_a_typed_answer_to_the_visitor_question_can_add_details_and_areas(graph, monkeypatch):
-    answer = AnswerInterpretation(understood=True, option_ids=["order-request"], visitor_details=["home address"],
-                                  service_areas=["DHA", "DHA "])
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: BAKERY_INTAKE, GeneratedTests: generated_tests_for_every_feature, BriefReview: BriefReview(),
-        AnswerInterpretation: answer}))
-    result, config = start(graph, "a website for my bakery with our menu")
-    q = pending(result)
-    assert q["kind"] == "B" and "note" not in q and "context" not in q         # other questions look as before
-    reply(graph, config, q, kind="other", text="people order cakes and we bring them to their home in DHA")
-    c = clarification_now(graph, config)
-    assert c.visitor_details == ["home address"] and c.service_areas == ["DHA"]
-
-
 # ---------------------------------------------------------------- 3.4 - 3.6 the summary
 def test_w27_a_custom_part_is_shown_as_built_specially_with_what_it_will_not_do():
     c = grounded(CAFE, cafe(LOYALTY))
@@ -859,35 +586,6 @@ def test_edit_prompt_has_the_same_fit_rule_and_the_fit_blocks():
     assert "THE BUSINESS SO FAR" not in old and "UNSUPPORTED LIST" not in old
 
 
-def test_w19_a_wish_added_on_the_summary_opens_a_talk_through_the_real_edit_call(graph, monkeypatch):
-    accept = WishTurnDecision(fit_decision="accept_with_reason", feature_ids=["menu-catalog"], owner_explained=True,
-                              evidence=["we serve tea, coffee and snacks to waiting clients"],
-                              reason="You serve tea and snacks to waiting clients")
-    edit = _Edit(understood=True, add_items=[FOOD_MENU], visitor_details=["hair length"])
-    result, config = to_summary_then_edit(graph, monkeypatch, edit, turns=scripted(accept))
-    q = pending(result)
-    assert q["type"] == "question" and q["kind"] == "M" and q["text"] == MENU_QUESTION
-    asked, result = m_questions(graph, result, config, TEA)
-    screen = to_summary(graph, result, config)
-    c = clarification_now(graph, config)
-    assert "menu-catalog" in {m.feature_id for m in c.matches} and c.wish_talks[0].outcome == "accepted"
-    assert line_for(screen, "a food menu")["status"] == "Added as you asked"
-    assert "hair length" in c.visitor_details                                   # the edit can carry visitor details
-
-
-def test_w19_you_decide_on_an_edit_wish_leaves_it_out_and_tells_it_once(graph, monkeypatch):
-    edit = _Edit(understood=True, add_items=[FOOD_MENU])
-    result, config = to_summary_then_edit(graph, monkeypatch, edit)
-    q = pending(result)
-    assert q["kind"] == "M"
-    result = reply(graph, config, q, kind="you_decide")
-    screen = to_summary(graph, result, config)
-    assert line_for(screen, "a food menu")["status"] == "Left out"
-    assert not any("left out" in a for a in screen["assumptions"])          # KI-67: told once, by the line
-    c = clarification_now(graph, config)
-    assert any(a.default_applied == "left_out" for a in c.assumptions)        # still logged as an assumption
-
-
 def test_w19_with_wish_talk_off_an_edit_wish_takes_todays_path():
     c = grounded(SALON, salon(), Limits(wish_talk=False))
     grounding.items_from_model(c, [FOOD_MENU], "add a food menu", CAT)
@@ -905,13 +603,6 @@ def test_an_edit_item_that_simply_fits_is_added_as_today():
 
 
 # ---------------------------------------------------------------- KI-67 rough edges
-def test_the_re_ask_shows_our_question_and_never_the_owners_own_reply(graph, monkeypatch):
-    rude = WishTurnDecision(fit_decision="ask_what_you_mean", understood=False, question="Should it list your prices?")
-    result, config = run(graph, monkeypatch, SALON, salon(MENU_ASK), turns=scripted(rude, rude))
-    asked, _ = m_questions(graph, result, config, "you idiot", "whatever")
-    assert asked[1]["context"] == {"asked": MENU_QUESTION} and "idiot" not in str(asked[1])
-
-
 # ---------------------------------------------------------------- W-26 custom parts that need payment or login
 @pytest.mark.parametrize("description,cap", [
     ("A card that shows the stamps; customers pay online for the deposit.", "online-payments"),
@@ -1068,56 +759,7 @@ def _drive_with_replies(graph, config, result, replies: list[str]) -> tuple[list
 from test_clarification_flow import metrics  # noqa: E402
 
 
-@pytest.mark.parametrize("request_id", [r["id"] for r in OWNER_REQUESTS])
-def test_owner_set_with_fit_fields_and_wish_talk_on_ends_as_before(graph, monkeypatch, request_id):
-    request = next(r for r in OWNER_REQUESTS if r["id"] == request_id)
-    two_ways = _two_ways(request)
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: _with_fit_fields(request), GeneratedTests: generated_tests_for_every_feature,
-        BriefReview: BriefReview(), WishTurnDecision: first_look if two_ways else never_called}))
-    result, config = start(graph, request["text"])
-    asked, screen = metrics.drive(graph, config, result)
-    report = metrics.measure(request, asked, screen)
-    assert metrics.clean(report), report
-    # every wish fits: no talk, no wish call; D-310: "fits" with two features equally likely (R12) is looked at again
-    # and asked in the model's own words, never the old fixed question
-    assert len(clarification_now(graph, config).wish_talks) == len(two_ways)
-    assert all(q["kind"] != "C" for q in asked)
-
-
 UNCLEAR = " I also want something special for my regular customers."
-
-
-@pytest.mark.parametrize("request_id", [r["id"] for r in OWNER_REQUESTS])
-def test_owner_set_with_one_unclear_wish_talked_about_and_dropped(graph, monkeypatch, request_id):
-    """Each owner request plus one unclear wish: one question in the model's words, a typed reply, the owner drops it.
-    Everything the owner asked for is still accounted for, and the wish is told once as Left out."""
-    request = next(r for r in OWNER_REQUESTS if r["id"] == request_id)
-    out = recorded_intake(request)
-    out.items.append(IntakeItem(
-        text="something special for regular customers", kind="feature",
-        evidence="something special for my regular customers", fit_decision="ask_what_you_mean",
-        fit_evidence=["something special for my regular customers"],
-        fit_question="What would you like to give your regular customers on the site, for example a discount note?",
-        fit_reason="It is not clear what it should do."))
-    drop = WishTurnDecision(fit_decision="owner_drops", evidence=["leave it out for now"],
-                            reason="You chose to leave it out.")
-    two_ways = _two_ways(request)                    # D-310: R12's two-way wish is talked about first, then mapped
-    mapped = [WishTurnDecision(fit_decision="map_to_feature", feature_ids=[i["feature"]], evidence=[i["evidence"]],
-                               reason="You said which one.") for i in two_ways]
-    replies = scripted(*mapped, drop)
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: out, GeneratedTests: generated_tests_for_every_feature, BriefReview: BriefReview(),
-        WishTurnDecision: lambda user: first_look(user) if "nothing yet" in user else replies(user)}))
-    result, config = start(graph, request["text"] + UNCLEAR)
-    asked, screen = _drive_with_replies(graph, config, result,
-                                        [i["evidence"] for i in two_ways] + ["leave it out for now"])
-    assert screen is not None and [q["kind"] for q in asked].count("M") == 1 + len(two_ways)
-    report = metrics.measure(request, [q for q in asked if q["kind"] != "M"], screen)
-    assert report["missing_lines"] == [] and report["missing_features"] == [] and report["internal_notes"] == [], report
-    lines = [h for h in screen["heard"] if h["asked"] == "something special for regular customers"]
-    assert len(lines) == 1 and lines[0]["status"] == "Left out"
-    assert not any("special" in a for a in screen["assumptions"])
 
 
 # ================================================================ D-310: the fit judgement is required and always used
@@ -1176,79 +818,6 @@ def test_d310_prompts_ask_for_a_judgement_on_every_item_and_tie_two_features_to_
     assert (prompts.PROMPT_VERSIONS["review"], prompts.PROMPT_VERSIONS["wish"]) == ("v6.3", "v1.3")
 
 
-def test_d310_p1_fits_with_two_features_is_asked_in_the_models_words_not_the_old_question(graph, monkeypatch, caplog):
-    seen = []
-
-    def look(user):
-        seen.append(user)
-        return FIRST_LOOK_ASK
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        result, config = run(graph, monkeypatch, P1_TEXT, p1(TWO_WAYS), turns=look)
-    q = pending(result)
-    assert q["kind"] == "M" and q["text"] == OWN_QUESTION and "Which of these did you mean" not in q["text"]
-    assert [o["option_id"] for o in q["options"]] == ["services-price-list", "menu-catalog", wish.LEAVE_OUT]
-    assert len(seen) == 1 and "nothing yet" in seen[0]                      # one first look by the wish call
-    assert any("two features equally likely" in m for m in logged(caplog, "wish_fit"))
-    c = clarification_now(graph, config)
-    assert "menu-catalog" not in {m.feature_id for m in c.matches} and "services-price-list" not in {m.feature_id for m in c.matches}
-    # P2: the owner presses the services button: price list, no food menu
-    screen = to_summary(graph, reply(graph, config, q, kind="option", option_ids=["services-price-list"]), config)
-    ids = {f["id"] for f in screen["features"]}
-    assert "services-price-list" in ids and "menu-catalog" not in ids
-
-
-def test_d310_p3_a_missing_judgement_is_not_fits_the_model_looks_again(graph, monkeypatch, caplog):
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        result, config = run(graph, monkeypatch, P1_TEXT, p1(NO_JUDGEMENT), turns=lambda _u: FIRST_LOOK_ASK)
-    q = pending(result)
-    assert q["kind"] == "M" and q["text"] == OWN_QUESTION
-    assert any("no fit judgement from the model" in m for m in logged(caplog, "wish_fit"))
-    assert "menu-catalog" not in {m.feature_id for m in clarification_now(graph, config).matches}   # not added silently
-
-
-def test_d310_a_missing_judgement_that_the_model_then_says_fits_is_added_without_a_question(graph, monkeypatch, caplog):
-    fits = WishTurnDecision(fit_decision="fits", reason="Your clients see what they can order.")
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        result, config = run(graph, monkeypatch, P1_TEXT, p1(NO_JUDGEMENT), turns=lambda _u: fits)
-    screen = to_summary(graph, result, config)                             # no question about the menu
-    assert "menu-catalog" in {f["id"] for f in screen["features"]}
-    assert any("judged again: fits" in m for m in logged(caplog, "wish_fit"))
-
-
-def test_d310_a_missing_judgement_with_broken_output_is_asked_never_fits(graph, monkeypatch, caplog):
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        result, config = run(graph, monkeypatch, P1_TEXT, p1(NO_JUDGEMENT),
-                             turns=scripted(InvalidOutputError("bad output twice")))
-    q = pending(result)
-    assert q["kind"] == "M" and q["text"] == 'You asked for "I want a menu on the site". What should it do on your site?'
-    assert any("no usable output" in m for m in logged(caplog, "wish_fit")) and logged(caplog, "wish_question")
-    assert "menu-catalog" not in {m.feature_id for m in clarification_now(graph, config).matches}
-
-
-def test_d310_a_missing_judgement_with_no_call_left_is_asked_without_a_call(graph, monkeypatch, caplog):
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: p1(NO_JUDGEMENT), GeneratedTests: generated_tests_for_every_feature, BriefReview: never_called,
-        WishTurnDecision: never_called}))
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        result, config = start(graph, P1_TEXT, Limits(call_hard_cap=2))  # intake used the only free call
-    q = pending(result)
-    assert q["kind"] == "M" and any("no model call left" in m for m in logged(caplog, "wish_fit"))
-
-
-def test_d310_with_the_wish_talk_off_the_old_paths_are_unchanged(graph, monkeypatch):
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: p1(TWO_WAYS), GeneratedTests: generated_tests_for_every_feature, BriefReview: BriefReview(),
-        WishTurnDecision: never_called}))
-    result, _ = start(graph, P1_TEXT, Limits(wish_talk=False))
-    assert pending(result)["kind"] == "C"                                  # the old fixed question, as before
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: p1(NO_JUDGEMENT), GeneratedTests: generated_tests_for_every_feature, BriefReview: BriefReview(),
-        WishTurnDecision: never_called}))
-    result, config = start(graph, P1_TEXT, Limits(wish_talk=False))
-    screen = to_summary(graph, result, config)
-    assert "menu-catalog" in {f["id"] for f in screen["features"]} and clarification_now(graph, config).wish_talks == []
-
-
 def test_d310_grounding_alone_never_leaves_a_two_way_wish_for_the_old_question(caplog):
     with caplog.at_level(logging.WARNING, logger="forge.fallback"):
         c = grounded(P1_TEXT, p1(TWO_WAYS))                                 # no node, so no first look: the safety net
@@ -1268,49 +837,6 @@ def test_d310_the_models_own_judgement_is_logged_too(caplog):
 
 LEFT_OUT_REVIEW = BriefReview(missed_requests=["a menu", "ladies salon in Johar Town", "a gallery of my work"],
                               goal="Let clients see the salon and book a time online.")
-
-
-def test_d310_p4_a_left_out_wish_is_told_once_and_not_again_under_please_check(graph, monkeypatch):
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: salon(MENU_ASK), GeneratedTests: generated_tests_for_every_feature, BriefReview: LEFT_OUT_REVIEW,
-        WishTurnDecision: never_called}))
-    result, config = start(graph, SALON)
-    q = pending(result)
-    screen = to_summary(graph, reply(graph, config, q, kind="you_decide"), config)
-    assert [h["status"] for h in screen["heard"] if h["asked"] == "a menu"] == ["Left out"]
-    # the left-out wish and the words about where the salon is are not "missed"; a real miss is still shown
-    assert screen["please_check"] == ['We may not have covered: "a gallery of my work".']
-    assert not any("menu" in a for a in screen["assumptions"])
-
-
-def test_d310_the_goal_line_is_rewritten_from_what_was_settled(graph, monkeypatch):
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: salon(MENU_ASK).model_copy(update={"goal": "Show the salon menu"}),
-        GeneratedTests: generated_tests_for_every_feature, BriefReview: LEFT_OUT_REVIEW, WishTurnDecision: never_called}))
-    result, config = start(graph, SALON)
-    screen = to_summary(graph, reply(graph, config, pending(result), kind="you_decide"), config)
-    assert "Goal: Let clients see the salon and book a time online." in screen["summary"]
-    assert "salon menu" not in screen["summary"]
-    assert clarification_now(graph, config).goal == "Let clients see the salon and book a time online."
-
-
-def test_d310_an_applied_answer_is_not_reported_as_missed(graph, monkeypatch):
-    mapped = WishTurnDecision(fit_decision="map_to_feature", feature_ids=["services-price-list"],
-                              evidence=["my services and their prices"], reason="You want your services and prices.")
-    review = BriefReview(missed_requests=["yes, my services and their prices"])
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: salon(MENU_ASK), GeneratedTests: generated_tests_for_every_feature, BriefReview: review,
-        WishTurnDecision: scripted(mapped)}))
-    result, config = start(graph, SALON)
-    result = reply(graph, config, pending(result), kind="other", text="yes, my services and their prices")
-    screen = to_summary(graph, result, config)
-    assert screen["please_check"] == [] and "services-price-list" in {f["id"] for f in screen["features"]}
-
-
-def test_d310_unsafe_or_missing_review_goal_keeps_the_goal():
-    assert nodes._goal(None) is None and nodes._goal("  ") is None
-    assert nodes._goal("<b>x</b>") is None and nodes._goal("x" * 201) is None
-    assert nodes._goal(" Book  a time. ") == "Book a time."
 
 
 def test_d310_with_the_talk_off_the_review_filter_is_as_before():

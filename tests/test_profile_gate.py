@@ -87,26 +87,6 @@ def test_a_later_answer_replaces_an_older_single_value_fact():
     assert [f.value for f in c.profile if f.key == "item"] == ["pizza"]
 
 
-def test_a_typed_answer_adds_facts_with_its_own_words(monkeypatch):
-    c = owner("I want a website for my bakery", [], "bakery")
-    q = slots.build_question(slots.data_gap(c, LIMITS), c, CAT, LIMITS)
-    q.allow_other_text, q.answer_kind, q.answer_text = True, "other", "We need 48 hours notice and we deliver"
-    c.questions.append(q)
-    c.pending_question_id = q.question_id
-    asked = []
-
-    def call(state, c_, schema, system, user):
-        asked.append(user)
-        out = AnswerInterpretation(understood=True, option_ids=["delivery"], facts=[
-            IntakeFact(key="notice_hours", value="48", evidence="48 hours notice"),
-            IntakeFact(key="branches", value="9", evidence="nine branches")])          # made up: dropped
-        return out, CallUsage(calls=1)
-    monkeypatch.setattr(nodes, "_call", call)
-    c = nodes.interpret_answer({"clarification": c, "run_config": RunConfig()})["clarification"]
-    assert {(f.key, f.value, f.source) for f in c.profile} >= {("notice_hours", "48", "answered"), ("fulfilment", "delivery", "answered")}
-    assert "dropped_unverified_fact:branches" in c.input_flags and "FACT KEYS" in asked[0]
-
-
 def test_the_delivery_radius_is_kept_shown_and_never_checked():
     c = owner(R1, R1_FACTS)
     assert profile.delivery_radius(c) == "5"

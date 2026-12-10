@@ -20,7 +20,6 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Callable, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -109,6 +108,9 @@ class AddCustomPart(BaseModel):
     what_it_does: str = Field(description="What the part does for the visitor, in one or two plain sentences.")
     cannot_promise: list[str] = Field(default_factory=list, description="What it will not do, said to the owner.")
     owner_words: str
+    page: str = ""                 # D-458: kept as data for the planner, not only in the prose
+    visitor_action: str = ""
+    needs_data: bool = False
 
 
 class RecordFact(BaseModel):
@@ -255,6 +257,7 @@ def _status_tables() -> dict[str, dict]:
 FACT_EXTRA_KINDS = ("count", "service_area", "visitor_detail")
 MAX_COUNT = 10_000
 MAX_OWNER_RULES = 8
+MAX_FREE_FACTS = 12
 
 
 class LookUp(BaseModel):
@@ -279,6 +282,10 @@ class SaveBusiness(BaseModel):
     hue_family: Optional[str] = Field(default=None, description="One of: " + ", ".join(theming.HUE_FAMILIES))
     brand_colour: Optional[str] = Field(default=None, description="A #rrggbb colour, only if the owner wrote it.")
     prefers_dark: Optional[bool] = Field(default=None, description="True if the owner asked for a dark site.")
+    country_code: str = Field(default="", description="Dialling code digits of the business's country, e.g. 44, only if the owner's words show the country.")
+    currency: str = Field(default="", description="Symbol or code shown before prices, e.g. £ or Rs., only if known from the owner's words.")
+    time_zone: str = Field(default="", description="IANA time zone of the business, e.g. Europe/London, only if known.")
+    language: str = Field(default="", description="The site's language code, e.g. en, only if the owner asked for another.")
 
 
 class AddPart(BaseModel):
@@ -292,7 +299,9 @@ class AddPart(BaseModel):
     name: str = Field(default="", description="custom: short name of the part.")
     shows: str = Field(default="", description="custom: what the part shows.")
     visitor_action: str = Field(default="", description="custom: who uses it and what happens when they do.")
-    page: str = Field(default="", description="custom: the page it goes on.")
+    page: str = Field(default="", description="custom: the page it goes on (any name, e.g. Home, Courses, Fees).")
+    needs_data: bool = Field(default=False, description="custom: True when it saves what visitors send or shows saved items "
+                                                         "(a quiz that emails results, a list the owner updates).")
     cannot_promise: list[str] = Field(default_factory=list, description="custom: what it will not do, as told to the owner.")
     title: str = Field(default="", description="visitor_lookup: the page title in the owner's words, e.g. 'Track your order'.")
     intro: str = Field(default="", description="visitor_lookup: one short line under the title.")
@@ -316,7 +325,8 @@ class Record(BaseModel):
                     "what visitors send or pick (no two bookings with the same car and slot, a fee worked out from others, "
                     "only cars of the chosen branch).")
     owner_words: str = Field(default="", description="Exact words from the owner; empty only for a choice FORGE decides.")
-    key: str = Field(default="", description="fact: a key from FACT KEYS.")
+    key: str = Field(default="", description="fact: a key from FACT KEYS, or your own short snake_case key for anything else.")
+    label: str = Field(default="", description="fact with your own key: what it means in plain words, e.g. 'Parking'.")
     value: str = Field(default="", description="fact: the value. count: the number. choice: one of the options.")
     unit: str = Field(default="", description="fact count: what is counted, plural, e.g. branches.")
     sizes: str = Field(default="", description="fact count: the id of the ready part on the site whose list it sizes, or empty.")
@@ -395,9 +405,41 @@ class _SevenTools:
                 done.append("Saved the theme.")
         if a.visitors_only_read:
             done.append(self.no_visitor_actions(NoVisitorActions(owner_words=a.owner_words)).content)
+        if any((a.country_code, a.currency, a.time_zone, a.language)):
+            done.append(self._locale(a))
         if not done:
-            return self._no("nothing to save: give what and goal, a look, a theme_id, or visitors_only_read.")
+            return self._no("nothing to save: give what and goal, a look, a theme_id, visitors_only_read, or where the business is.")
         return ToolResult(" ".join(done))
+
+    def _locale(self, a: SaveBusiness) -> str:
+        """Where the business is (D-460): country code, currency, time zone, language. Each value is checked; a bad one is
+        named and the others are still saved."""
+        from zoneinfo import ZoneInfo
+        loc, bad = self.c.locale, []
+        if a.country_code:
+            digits = a.country_code.strip().lstrip("+")
+            if digits.isdigit() and 1 <= len(digits) <= 3:
+                loc.country_code = digits
+            else:
+                bad.append("country_code must be 1 to 3 digits")
+        if a.currency:
+            cur = _line(a.currency, 6)
+            if cur and not any(ch.isdigit() for ch in cur):
+                loc.currency = cur
+            else:
+                bad.append("currency must be a short symbol or code")
+        if a.time_zone:
+            try:
+                ZoneInfo(a.time_zone.strip())
+                loc.time_zone = a.time_zone.strip()
+            except Exception:
+                bad.append("time_zone must be an IANA name such as Europe/London")
+        if a.language:
+            if re.fullmatch(r"[a-z]{2,3}(-[A-Za-z]{2,4})?", a.language.strip()):
+                loc.language = a.language.strip()
+            else:
+                bad.append("language must look like en or ur")
+        return "Saved where the business is." + (" Not saved: " + "; ".join(bad) + "." if bad else "")
 
     def add_part(self, a: AddPart) -> ToolResult:
         if a.kind == "library":
@@ -412,9 +454,10 @@ class _SevenTools:
             missing = [n for n in ("name", "shows", "visitor_action", "page") if not getattr(a, n).strip()]
             if missing:
                 return self._no(f"kind custom needs {', '.join(missing)}. Ask the owner until each is clear.")
-            what = f"Shows {a.shows.rstrip('.')}. {a.visitor_action.rstrip('.')}. On the {a.page.strip()} page."
+            what = f"Shows {a.shows.rstrip('.')}. {a.visitor_action.rstrip('.')}."
             return self.add_custom_part(AddCustomPart(name=a.name, what_it_does=what, cannot_promise=a.cannot_promise,
-                                                      owner_words=a.owner_words))
+                                                      owner_words=a.owner_words, page=a.page, visitor_action=a.visitor_action,
+                                                      needs_data=a.needs_data))
         if a.op not in ("find", "list", "set"):
             return self._no("kind visitor_lookup needs op: find, list or set.")
         return self.add_visitor_call(AddVisitorCall(title=a.title, intro=a.intro, table=a.table, op=a.op, inputs=a.inputs,
@@ -441,9 +484,30 @@ class _SevenTools:
             return self.set_visitor_details(SetVisitorDetails(details=[a.value], owner_words=a.owner_words))
         if a.key == "count":
             return self._count(a)
+        if a.key not in profile.FACT_KEYS:
+            return self._free_fact(a)
         return self.record_fact(RecordFact(key=a.key, value=a.value, owner_words=a.owner_words, certain=a.certain,
                                            name=a.name, number=a.number, day=a.day, opens=a.opens, closes=a.closes,
                                            closed=a.closed))
+
+    def _free_fact(self, a: Record) -> ToolResult:
+        """A fact outside the known keys (D-462): any snake_case key with a plain label, kept for the planner and the
+        business details form. The known keys keep their own checks."""
+        if not self._said(a.owner_words):
+            return self._not_said()
+        key = _line(a.key, 40).lower()
+        label, value = _line(a.label, 60), _line(a.value, 200)
+        if not re.fullmatch(r"[a-z][a-z0-9_]{1,39}", key):
+            return self._no("key must be short snake_case, e.g. parking or wheelchair_access.")
+        if not label or not value:
+            return self._no("a fact with your own key needs label (what it means) and value.")
+        if sum(1 for p in self.c.profile if p.key not in profile.FACT_KEYS) >= MAX_FREE_FACTS and \
+                not any(p.key == key for p in self.c.profile):
+            return self._no(f"at most {MAX_FREE_FACTS} facts of your own can be saved; keep the ones the site needs.")
+        fact = profile.BusinessFact(key=key, label=label, value=value, owner_words=_line(a.owner_words, 80),
+                                    source="said" if self._said_first(a.owner_words) else "answered", sure=a.certain)
+        self.c.profile = [p for p in self.c.profile if p.key != key] + [fact]
+        return ToolResult(f"Saved: {label} = {value}.")
 
     def _rule(self, a: Record) -> ToolResult:
         """A rule the owner stated (data blocks): the planner turns each into rules from its menu, or says why not."""
@@ -598,7 +662,7 @@ class Toolbox(_SevenTools):
         """The sheet's "cannot" entry that the text asks for, or None (the same checks as the wish talk, KI-68)."""
         from agents.planning.checks import forbidden_capability     # here: planning imports this package
         cap_id = grounding._phrase_capability(text, self.cat) or forbidden_capability(text, self.cat)
-        return self.cat.capabilities.get(cap_id) if cap_id else None
+        return self.cat.impossible_capabilities().get(cap_id) if cap_id else None   # D-461: custom_ok never refuses
 
     def _cannot_text(self, cap) -> str:
         features = [self.cat.features[f].name + f" ({f})" for f in cap.alternative_feature_ids if f in self.cat.features]
@@ -615,7 +679,7 @@ class Toolbox(_SevenTools):
                 for f in self.cat.features.values() if f.inclusion != "always"}
         found = _ranked(a.need, docs, 5)
         if not found:
-            return ToolResult("No library feature fits those words. Try check_limit, or other words for the need.")
+            return ToolResult("No ready part fits those words. Try look_up(limit), other words, or a custom part.")
         lines = []
         for fid in found:
             f = self.cat.features[fid]
@@ -626,7 +690,7 @@ class Toolbox(_SevenTools):
     def feature_details(self, a: FeatureDetails) -> ToolResult:
         f = self.cat.features.get(a.feature_id)
         if f is None:
-            return ToolResult(f"There is no feature {a.feature_id}. Use an id from find_features.")
+            return ToolResult(f"There is no feature {a.feature_id}. Use an id from look_up(features).")
         does = " ".join(dict.fromkeys(self.cat.components[cid].description.strip() for cid in f.component_ids))
         lines = [f"{f.feature_id}: {f.name}. {does}", f"Owner provides: {', '.join(f.content_needs) or 'nothing'}.",
                  f"Page: {f.main_page or 'every page'}."]
@@ -643,7 +707,7 @@ class Toolbox(_SevenTools):
                 if steps:
                     lines.append(f"Status steps for table {e['name']} ({e['label']}): unless the owner names their own, a row moves "
                                  f"through {' or '.join(', '.join(v) for v in steps['variants'])} (first: {steps['start']}). "
-                                 "Change them with set_status_steps; the dashboard builds exactly the steps saved.")
+                                 "Change them with record(kind=steps); the dashboard builds exactly the steps saved.")
         return ToolResult("\n".join(lines))
 
     def _applies(self, rid: str, recipe: dict, switch_id: str) -> str:
@@ -676,8 +740,8 @@ class Toolbox(_SevenTools):
         docs |= {f"cannot:{k}": f"{' '.join(c.phrases)} {c.reason} {c.alternative_text}" for k, c in cat.capabilities.items()}
         keys = ([f"cannot:{exact}"] if exact else []) + [k for k in _ranked(a.need, docs, 3) if k != f"cannot:{exact}"]
         if not keys:
-            return ToolResult("Nothing on the sheet matches. If find_features has no match either, it may be a small custom "
-                              "part (add_custom_part checks it again).")
+            return ToolResult("Nothing on the sheet matches. If look_up(features) has no match either, build it as a custom "
+                              "part with add_part(kind=custom).")
         lines = []
         for key in keys[:3]:
             kind, _, ident = key.partition(":")
@@ -687,6 +751,9 @@ class Toolbox(_SevenTools):
             elif kind == "half":
                 h = next(x for x in cat.halfway if x.halfway_id == ident)
                 lines.append(f"HALFWAY ({h.halfway_id}): FORGE cannot {h.need}. It can: {h.offer}")
+            elif cat.capabilities[ident].kind == "custom_ok":                  # D-461
+                lines.append(f"CUSTOM PART ({ident}): not a ready part, but FORGE builds it as a custom part. Add it with "
+                             "add_part(kind=custom) once the owner has said what it shows and where it goes.")
             else:
                 lines.append("CANNOT: " + self._cannot_text(cat.capabilities[ident]) + (" [exact match]" if ident == exact else ""))
         return ToolResult("\n".join(lines))
@@ -774,7 +841,7 @@ class Toolbox(_SevenTools):
     def add_feature(self, a: AddFeature) -> ToolResult:
         f = self.cat.features.get(a.feature_id)
         if f is None:
-            return self._no(f"{a.feature_id} is not a feature id. Use find_features to get a real one.")
+            return self._no(f"{a.feature_id} is not a feature id. Use look_up(features) to get a real one.")
         if f.inclusion == "always":
             return self._no(f"{f.name} is added to every site by FORGE; there is nothing to add.")
         if not self._said(a.owner_words):
@@ -818,7 +885,7 @@ class Toolbox(_SevenTools):
     def adapt_feature(self, a: AdaptFeature) -> ToolResult:
         c = self.c
         if a.feature_id not in self.cat.features or a.feature_id not in self._on_site():
-            return self._no(f"{a.feature_id} is not on the site. Add it first with add_feature.")
+            return self._no(f"{a.feature_id} is not on the site. Add it first with add_part(kind=library).")
         if not self._said(a.owner_words):
             return self._not_said()
         change = _line(a.change, 200)
@@ -863,11 +930,13 @@ class Toolbox(_SevenTools):
         item = RequestedItem(item_id=f"i{len(c.requested_items) + 1}", text=name, kind="feature",
                              evidence=_line(a.owner_words, 200), resolution="custom",
                              fit=WishFit(decision="accept_with_reason", build="custom", agreed_name=name,
-                                         agreed_description=what, cannot_promise=cannot))
+                                         agreed_description=what, cannot_promise=cannot,
+                                         page=_line(a.page, 40) or None, visitor_action=_line(a.visitor_action, 200),
+                                         needs_data=a.needs_data))
         c.requested_items.append(item)
         if "custom_item" not in c.risk_flags:
             c.risk_flags.append("custom_item")
-        hint = f" Note: the library feature {close[0]} looks close; check feature_details if it would do instead." if close else ""
+        hint = f" Note: the ready part {close[0]} looks close; check look_up(feature) if it would do instead." if close else ""
         return ToolResult(f"Saved: custom part '{name}'. It is built from scratch, so tell the owner what it will not do.{hint}")
 
     def record_fact(self, a: RecordFact) -> ToolResult:
@@ -915,7 +984,7 @@ class Toolbox(_SevenTools):
         recipe = data_patterns.load().get(recipe_id)
         switch = next((s for s in (recipe or {}).get("switches", []) if s["id"] == switch_id), None)
         if switch is None:
-            return self._no(f"{a.recipe_switch} is not a data choice. feature_details lists them as recipe.switch.")
+            return self._no(f"{a.recipe_switch} is not a data choice. look_up(feature) lists them as recipe.switch.")
         option = next((o for o in switch["options"] if o["value"] == a.value), None)
         if option is None:
             return self._no(f"{a.value} is not an option. The options are: {', '.join(o['value'] for o in switch['options'])}.")
@@ -1012,7 +1081,9 @@ class Toolbox(_SevenTools):
         c = self.c
         cap = self.cat.capabilities.get(a.capability_id) if a.capability_id else None
         if a.capability_id and cap is None:
-            return self._no(f"{a.capability_id} is not on the cannot list. Use an id from check_limit, or leave it empty.")
+            return self._no(f"{a.capability_id} is not on the cannot list. Use an id from look_up(limit), or leave it empty.")
+        if cap and cap.kind == "custom_ok":
+            return self._no(f"{cap.capability_id} is not refused: FORGE builds it as a custom part. Use add_part(kind=custom).")
         if not self._said(a.owner_words):
             return self._not_said()
         asked = _line(a.asked, 120) or _line(a.owner_words, 120)
@@ -1057,11 +1128,8 @@ class Toolbox(_SevenTools):
     def show_summary(self, a: ShowSummary) -> ToolResult:
         c, cat = self.c, self.cat
         slots.fill_slots_from_items(c)
-        missing = [n for n in ("purpose", "visitor_actions") if slots.get_slot(c, n).status != "answered"]
-        if missing:
-            return self._no("still missing: " + ", ".join({"purpose": "what the site is for (set_business)",
-                                                          "visitor_actions": "what visitors do on the site (add_feature, or no_visitor_actions)"}[m]
-                                                         for m in missing) + ".")
+        if slots.get_slot(c, "purpose").status != "answered":            # D-459: the only question that must be settled
+            return self._no("still missing: what the site is for (save_business with what and goal).")
         grounding.add_implied(c, cat)
         grounding.propose_extras(c, cat, self.limits)
         brief = briefs.draft_brief(c, cat)
@@ -1078,9 +1146,9 @@ class Toolbox(_SevenTools):
     def end_not_a_website(self, a: EndNotAWebsite) -> ToolResult:
         c = self.c
         if a.kind not in END_KINDS:
-            return self._no(f"kind must be one of {', '.join(END_KINDS)}. For anything else keep talking with ask_owner.")
+            return self._no(f"kind must be one of {', '.join(END_KINDS)}. For anything else keep talking with reply(kind=wait).")
         if c.business_type or c.matches or any(i.resolution != "unresolved" for i in c.requested_items):
-            return self._no("something about the site is already saved, so this is a website chat. Keep talking with ask_owner.")
+            return self._no("something about the site is already saved, so this is a website chat. Keep talking with reply(kind=wait).")
         message = _line(a.message, 600)
         if not message:
             return self._no("write the message as plain text without tags.")

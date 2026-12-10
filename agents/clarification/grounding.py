@@ -84,8 +84,9 @@ def _mentions_reference(item: RequestedItem, url: str) -> bool:
 
 
 def _phrase_capability(text: str, cat: Catalogue) -> str | None:
-    """Safety net only, used when the model found no catalogue feature (D-113)."""
-    for cap in cat.capabilities.values():
+    """Safety net only, used when the model found no catalogue feature (D-113). Only capabilities FORGE never builds
+    ("impossible", D-400) are matched: a "custom_ok" one (a countdown, a branch finder) is built as a custom part (D-461)."""
+    for cap in cat.impossible_capabilities().values():
         if any(_phrase_in(p, text) for p in cap.phrases):
             return cap.capability_id
     return None

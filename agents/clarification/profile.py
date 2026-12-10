@@ -189,7 +189,7 @@ def merge(c: ClarificationState, new: list[BusinessFact]) -> None:
     """Facts from a typed answer join the profile. A later answer to a single-value key replaces the older fact
     (the owner just said it); a repeatable key only adds what is new."""
     for fact in new:
-        if FACT_KEYS[fact.key][1]:
+        if fact.key in FACT_KEYS and FACT_KEYS[fact.key][1]:      # a free key (D-462) holds one value
             if not any(f.key == fact.key and f.value.lower() == fact.value.lower() for f in c.profile):
                 c.profile.append(fact)
         else:

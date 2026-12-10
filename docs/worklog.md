@@ -22,6 +22,12 @@ Dates are the commit dates in git.
 - Left: custom parts still have no data (Phase 3 adds `@/lib/site-data` to the allow-list); no paid run.
 
 ---
+## 2026-12-11 · Plan B phase 3: one chat path, driven by context (D-458–462)
+
+- Removed the fixed-question path from the clarification graph and nodes; the chat agent is the only way in. Deleted the 61 tests that drove that path (test_clarification_flow, test_wish_conversations, and one each in the profile, chat graph and chat API tests).
+- Readiness check instead of blocking slots; free facts with labels; locale saved by `save_business` and copied to the brief; custom parts keep page, visitor action and needs-data; refusals only for `impossible` capabilities.
+- New `tests/test_chat_phase3.py` (46 tests). Offline suite: 1308 passed, 23 failed, 183 skipped. The same 23 fail on forge-next without these changes (frontend compiler, gate, patcher, postprocess, variant writer: build side).
+- Not done in this phase: bakery/salon examples inside the old prompt blocks, baselines as suggestions (grounding.py), KI-10. Phrase gap for Plan A's capability file: "send WhatsApp messages automatically" and "pull reviews from Google" match no phrase.
 
 ## 2026-12-10 · forge-next, Plan A Phase 0: the contract commit (D-400)
 - Branch `forge-next` from main 8c207a5. Exactly section 6 of `FORGE-SHARED-CONTRACT.md` plus the 12-request set (`scripts/unusual_requests.json`).

@@ -158,8 +158,7 @@ def test_the_message_limit_fills_a_gap_with_a_default_or_fails_plainly(graph, mo
     script = ScriptedModel(*steps(SAVE_BAKERY, ask("What should visitors do?", "Order")))
     result, config = begin(graph, monkeypatch, script, limits=Limits(chat_agent=True, max_chat_messages=2))
     screen = pending(reply(graph, config, "Order"))
-    assert screen["type"] == "confirmation"                           # apply_defaults gave visitors a way to act
-    assert any("chosen for you" in a for a in screen["assumptions"])
+    assert screen["type"] == "confirmation"                           # D-459: what visitors do is no longer a gate
     script = ScriptedModel(say("", ask("What do you want?")))
     result, config = begin(graph, monkeypatch, script, prompt="hmm", limits=Limits(chat_agent=True, max_chat_messages=2))
     result = reply(graph, config, "not sure")
@@ -229,13 +228,3 @@ def test_the_budget_ends_the_chat_plainly(graph, monkeypatch):
     c = result["clarification"]
     assert c.status == "failed" or pending(result)["type"] == "chat"             # one step may pass the cap; the next turn stops
 
-
-def test_with_the_switch_off_the_old_graph_runs(graph, monkeypatch):
-    from agents.clarification.schemas import IntakeOutput
-    from test_clarification_flow import BAKERY_INTAKE
-    monkeypatch.setattr(nodes, "call_structured", fake_model({IntakeOutput: BAKERY_INTAKE}))
-    rid = f"req_{uuid.uuid4().hex[:8]}"
-    config = {"configurable": {"thread_id": rid}}
-    state = initial_state(RequestInfo(request_id=rid, user_id="test", project_id="test", prompt="a bakery with our menu",
-                                      created_at=datetime.now(timezone.utc)))
-    assert pending(graph.invoke(state, config))["type"] == "question" and Limits().chat_agent is False

@@ -49,10 +49,10 @@ def test_code_checks_pass_for_a_good_brief():
 
 def test_code_checks_catch_unanswered_slot_and_open_item():
     c = bakery()
-    slots.get_slot(c, "visitor_actions").status = "missing"
+    slots.get_slot(c, "purpose").status = "missing"            # D-459: purpose is the one gate left
     c.requested_items.append(RequestedItem(item_id="i9", text="a thing", resolution="ambiguous"))
     issues = briefs.code_checks(briefs.draft_brief(c, CAT), c, CAT, LIMITS)
-    assert any("visitor_actions" in i for i in issues)
+    assert any("what the site is for" in i for i in issues)
     assert any("unresolved requested items" in i for i in issues)
 
 

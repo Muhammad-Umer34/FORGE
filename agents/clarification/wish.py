@@ -196,7 +196,8 @@ def custom_capability(talk: WishTalk, cat: Catalogue) -> str | None:
     `nameParts` (the plan check on record types and routes). What it will not do (cannot_promise) is not read."""
     from agents.planning.checks import forbidden_capability     # here: planning imports this package
     text = f"{talk.agreed_name or ''} {talk.agreed_description or ''}"
-    return grounding._phrase_capability(text, cat) or forbidden_capability(text, cat)
+    found = grounding._phrase_capability(text, cat) or forbidden_capability(text, cat)
+    return found if found in cat.impossible_capabilities() else None      # D-461: only impossible ones refuse
 
 
 def talk_for(c: ClarificationState, item_id: str | None) -> WishTalk | None:

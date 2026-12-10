@@ -44,7 +44,7 @@ def test_every_tool_has_a_schema_and_a_description():
 def test_find_features_ranks_by_shared_words_and_says_what_each_does():
     out = call(box(), "find_features", need="customers book an appointment time").content
     assert out.splitlines()[0].startswith("- booking:")
-    assert "No library feature" in call(box(), "find_features", need="zzzz qqqq").content
+    assert "No ready part" in call(box(), "find_features", need="zzzz qqqq").content
 
 
 def test_feature_details_lists_data_choices_and_status_steps():
@@ -323,10 +323,10 @@ def test_ask_owner_refuses_a_repeat_a_long_message_and_tags():
     assert b.outbox is None
 
 
-def test_show_summary_needs_purpose_and_visitor_actions_then_opens():
+def test_show_summary_needs_purpose_then_opens():
     b = box()
     out = call(b, "show_summary")
-    assert refused(out) and "what the site is for" in out.content and "what visitors do" in out.content and b.brief is None
+    assert refused(out) and "what the site is for" in out.content and b.brief is None
     call(b, "set_business", business_type="bakery", goal="Take cake orders", owner_words="small bakery in Johar Town")
     call(b, "add_feature", feature_id="order-request", owner_words="order cakes on the site", reason="x")
     out = call(b, "show_summary")

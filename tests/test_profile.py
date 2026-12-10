@@ -116,19 +116,6 @@ def run_intake(monkeypatch, text, facts):
     return nodes.intake(state)["clarification"], asked
 
 
-def test_the_intake_step_keeps_the_profile_and_the_brief_and_plan_copy_it(monkeypatch):
-    c, asked = run_intake(monkeypatch, R1, R1_FACTS + [fact("branches", "7", "invented seven")])
-    assert {f.key for f in c.profile} == {"fulfilment", "delivery_radius_km", "branches", "menu_categories"}
-    assert "dropped_unverified_fact:branches" in c.input_flags and "FACT KEYS" in asked[0]
-    cat = load_catalogue()
-    brief = briefs.draft_brief(c, cat)
-    assert [(f.key, f.value) for f in brief.profile] == [(f.key, f.value) for f in c.profile]
-    assert brief.profile[0] is not c.profile[0]                                           # a copy, not the same object
-    for words in ("5KM", "two branches"):                                                  # values stay out of model views
-        assert words not in str(briefs.brief_view_for_model(brief))
-    assert BuildPlan().profile == []                                                       # empty by default
-
-
 def test_the_plan_gets_an_exact_copy_of_the_brief_profile():
     from test_planning import built_plan, salon_brief
     brief = salon_brief()
