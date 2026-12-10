@@ -88,10 +88,13 @@ How to design (D-242):
   the record type they send (a pet's breed on appointments), or as fields of a custom record type linked to it
   (pets: name, breed, age). Use the detail's words in the field's label.
 - entities: only for data no recipe can hold; at most {{max_custom}} such record types. Same field types; rules only
-  from this menu, with the settings named: unique_together (fields), no_overlap (start, end, resource), capacity
+  from this menu, with the settings named: unique_together (fields), no_overlap (start, end, resources: any number of fields; two rows clash only when ALL are the same), capacity
   (parent and parent_capacity, or group_by and max_count; overflow refuse or waitlist), within_hours, lead_time
   (start, hours), max_advance (start, days), status_flow (field, moves), range (field, min_value, max_value),
-  required_if (field, when_field, when_value), end_from_duration, date_order (start, end). Visitor submissions need
+  required_if (field, when_field, when_value), end_from_duration, date_order (start, end), copy_from_reference
+  (via: a link; pairs of own field and the linked row's field, filled by code), sum_from_references (field: the
+  total; pairs of own link and the linked row's number, e.g. a fee made of two chosen rows' fees). Two things that
+  must not share a slot are two unique_together rules (slot + A, slot + B), never one rule over all three. Visitor submissions need
   a "status" choice field and a status_flow rule.
 - At most {{max_entities}} record types in total and {{max_routes}} routes.
 - routes: route_id is "METHOD /api/path". Each route uses one record type, lists request_fields from that record

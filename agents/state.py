@@ -567,7 +567,14 @@ class TextSlot(BaseModel):
 DataFieldType = Literal["text", "long_text", "number", "money", "date", "time", "datetime", "email", "phone", "url",
                         "boolean", "choice", "image", "duration", "reference"]
 RuleKind = Literal["unique_together", "no_overlap", "capacity", "within_hours", "lead_time", "max_advance",
-                   "status_flow", "range", "required_if", "end_from_duration", "date_order"]
+                   "status_flow", "range", "required_if", "end_from_duration", "date_order", "copy_from_reference",
+                   "sum_from_references"]
+
+
+def overlap_resources(params: dict) -> list[str]:
+    """The fields a no_overlap rule keeps apart by: none (everything), one, or a combination (two rows clash only
+    when they share ALL of them). `resources` (a list) wins over the older single `resource`."""
+    return list(params.get("resources") or ([params["resource"]] if params.get("resource") else []))
 
 
 class DataField(BaseModel):
@@ -614,6 +621,22 @@ class DataEntity(BaseModel):
     sample_rows: int = 0                       # sample rows the preview gets, set by code
     public_status: str = ""                    # a submission table whose rows the public may read once status == this ("Shown")
     public_columns: list[str] = Field(default_factory=list)  # the only columns the public gets back (an allow-list)
+
+    def worked_out(self) -> set[str]:
+        """Fields code fills in, never a visitor: the status, an end time worked out from a length, values copied
+        from a linked row, and totals added up from linked rows (the "worked out" rule blocks)."""
+        out = {"status"}
+        for r in self.rules:
+            if not r.enabled:
+                continue
+            if r.kind == "end_from_duration":
+                out.add(r.params.get("end"))
+            elif r.kind == "copy_from_reference":
+                out |= {x.get("own") for x in r.params.get("pairs", [])}
+            elif r.kind == "sum_from_references":
+                out.add(r.params.get("field"))
+        out.discard(None)
+        return out
 
 
 class ApiRoute(BaseModel):

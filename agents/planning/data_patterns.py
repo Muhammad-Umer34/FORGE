@@ -11,7 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from agents.state import DataEntity, DataField, DataRule
+from agents.state import DataEntity, DataField, DataRule, overlap_resources
 
 PATTERNS_FILE = Path(__file__).resolve().parents[2] / "components" / "data_patterns.json"
 NAME = re.compile(r"^[a-z][a-z0-9_]{0,40}$")
@@ -98,7 +98,9 @@ def resolve_switches(recipe: dict, chosen: dict[str, str], locked: dict[str, str
 
 def _locked_by(when: dict | None, recipe_id: str, locked: dict[str, str]) -> bool:
     """Locked only when every answer it depends on came from the owner (one "Let FORGE decide" leaves it editable)."""
-    return bool(when) and all(f"{recipe_id}.{s}" in locked for s in when)
+    shape = {s["id"] for s in load().get(recipe_id, {}).get("switches", []) if s.get("shape")}   # picks which fields exist
+    asked = [s for s in (when or {}) if s not in shape]
+    return bool(asked) and all(f"{recipe_id}.{s}" in locked for s in asked)
 
 
 def personal_name(name: str, ftype: str) -> bool:
@@ -464,8 +466,10 @@ def describe(e: DataEntity, r: DataRule, by_name: dict[str, DataEntity]) -> str:
     if k == "unique_together":
         return f"Only one {one(what)} per {' and '.join(_q(e, f) for f in p.get('fields', []))}"
     if k == "no_overlap":
-        if p.get("resource"):
-            return f"No two {what} for the same {_ref_label(e, p['resource'], by_name)} at overlapping times"
+        res = overlap_resources(p)
+        if res:
+            same = " and ".join(_ref_label(e, x, by_name) for x in res)
+            return f"No two {what} for the same {same} at overlapping times"
         return f"No two {what} at overlapping times"
     if k == "capacity":
         extra = "extra bookings go on the waitlist" if p.get("overflow") == "waitlist" else "extra bookings are refused"
@@ -498,6 +502,17 @@ def describe(e: DataEntity, r: DataRule, by_name: dict[str, DataEntity]) -> str:
         parent = by_name.get((_field(e, p["via"]) or DataField(name="x", type="text")).reference or "")
         return (f"{_q(e, p['end'])} is worked out from the chosen {_ref_label(e, p['via'], by_name)}'s "
                 f"{_q(parent, p.get('duration', 'duration'))}")
+    if k == "copy_from_reference":
+        via = _ref_label(e, p["via"], by_name)
+        parent = by_name.get((_field(e, p["via"]) or DataField(name="x", type="text")).reference or "")
+        what = " and ".join(_q(e, x["own"]) for x in p["pairs"])
+        return f"{what[:1].upper() + what[1:]} are taken from the chosen {via}" if len(p["pairs"]) > 1 \
+            else f"{what[:1].upper() + what[1:]} is taken from the chosen {via}"
+    if k == "sum_from_references":
+        parts = " + ".join(f"the {_ref_label(e, x['own'], by_name)}'s "
+                           f"{_q(by_name.get((_field(e, x['own']) or DataField(name='x', type='text')).reference or ''), x['parent'])}"
+                           for x in p["pairs"])
+        return f"{_q(e, p['field'])} is worked out as {parts}"
     if k == "date_order":
         days = p.get("min_days")
         tail = (f", by at least {int(days)} day" + ("s" if int(days) > 1 else "")) if days and int(days) > 0 else ""
@@ -552,6 +567,12 @@ def _rule_problems(e: DataEntity, r: DataRule, fields: dict[str, DataField],
             out.append(f"'{key}' field '{name}' must be one of {sorted(types)}")
         return pool[name]
 
+    def need_name(name: str, types: set[str], key: str) -> None:
+        if name not in fields:
+            out.append(f"'{key}' names '{name}', which '{e.name}' does not have")
+        elif fields[name].type not in types:
+            out.append(f"'{key}' field '{name}' must be one of {sorted(types)}")
+
     def parent_of(key: str) -> DataEntity | None:
         f = need(key, {"reference"})
         return by_name.get(f.reference or "") if f else None
@@ -561,7 +582,8 @@ def _rule_problems(e: DataEntity, r: DataRule, fields: dict[str, DataField],
         if not p.get("fields") or any(x not in fields for x in p["fields"]):
             out.append("'fields' must name fields of the record type")
     elif k == "no_overlap":
-        need("resource", {"reference", "text", "choice"}, optional=True)
+        for x in overlap_resources(p):
+            need_name(x, {"reference", "text", "choice"}, "resources")
         s, t = need("start", TIME_TYPES), need("end", TIME_TYPES)
         if s and t and s.type != t.type:
             out.append("start and end must have the same type")
@@ -615,6 +637,37 @@ def _rule_problems(e: DataEntity, r: DataRule, fields: dict[str, DataField],
         parent = parent_of("via")
         if parent:
             need("duration", {"duration"}, on=parent)
+    elif k in ("copy_from_reference", "sum_from_references"):
+        pairs = p.get("pairs") or []
+        if not pairs or len(pairs) > 8 or any(not isinstance(x, dict) for x in pairs):
+            out.append("needs 1 to 8 'pairs'")
+            pairs = []
+        if k == "copy_from_reference":
+            via = parent_of("via")
+            for x in pairs:
+                own = fields.get(x.get("own", ""))
+                src = {f.name: f for f in via.fields}.get(x.get("parent", "")) if via else None
+                if own is None:
+                    out.append(f"'own' names '{x.get('own')}', which '{e.name}' does not have")
+                if via and src is None:
+                    out.append(f"'parent' names '{x.get('parent')}', which '{via.name}' does not have")
+                if own is not None and src is not None and own.type != src.type:
+                    out.append(f"'{own.name}' and '{src.name}' must have the same type")
+                if own is not None and own.type == "reference":
+                    out.append(f"'{own.name}' is a link; links cannot be copied")
+        else:
+            total = need("field", {"number", "money"})
+            for x in pairs:
+                link = fields.get(x.get("own", ""))
+                target = by_name.get(link.reference or "") if link and link.type == "reference" else None
+                if target is None:
+                    out.append(f"'own' must name a link, not '{x.get('own')}'")
+                    continue
+                src = {f.name: f for f in target.fields}.get(x.get("parent", ""))
+                if src is None or src.type not in ("number", "money"):
+                    out.append(f"'parent' must name a number or money field of '{target.name}'")
+                elif total is not None and src.type != total.type:
+                    out.append(f"'{x.get('parent')}' must have the same type as '{total.name}'")
     elif k == "date_order":
         s, t = need("start", TIME_TYPES | {"time"}), need("end", TIME_TYPES | {"time"})
         if s and t and s.type != t.type:

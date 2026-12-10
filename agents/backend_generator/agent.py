@@ -13,6 +13,7 @@ The route handlers themselves are the same for every site (site_template/app/api
 import json
 from typing import Callable
 
+from agents.database_generator.slots import slot_pick_entities
 from agents.file_store import active_store
 from agents.planning.assemble import form_sections
 from agents.state import AgentArtifacts, BuildPlan, DataEntity, DataField, RunConfig
@@ -26,7 +27,7 @@ class BackendBuildError(RuntimeError):
 
 # ---------------------------------------------------------------- what visitors fill in
 def worked_out(e: DataEntity) -> set[str]:
-    return {"status"} | {r.params.get("end") for r in e.rules if r.kind == "end_from_duration" and r.enabled}
+    return e.worked_out()
 
 
 def label_field(e: DataEntity) -> str:
@@ -108,6 +109,11 @@ def form_specs(plan: BuildPlan) -> dict[str, dict]:
             spec["times"] = {"field": start.name,
                              "picks": [p for p in (timing.get("resource"), (kinds.get("end_from_duration") or {}).get("via"))
                                        if p]}
+        if "times" not in spec and (pick := slot_pick_entities(plan.data_entities, e.name)):
+            # the visitor picks a day, then one of that day's free rows of the list (a slot); the other choices that
+            # share a one-per rule with it (the instructor, the car) narrow the slots when they are made
+            spec["times"] = {"field": pick["field"], "picks": [], "slots": True,
+                             "also": [x for x in pick["others"] if any(f["name"] == x for f in fields)]}
         out[sid] = spec
     return out
 

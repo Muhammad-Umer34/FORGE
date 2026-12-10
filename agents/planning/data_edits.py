@@ -24,7 +24,7 @@ TYPE_WORDS = {v: k for k, v in SIMPLE_TYPES.items()} | {"duration": "Length of t
 # Numbers an owner may change, per rule kind: (setting, unit, min, max).
 NUMBERS = {"lead_time": ("hours", "hours", 0, 720), "max_advance": ("days", "days", 1, 365),
            "date_order": ("min_days", "days", 0, 365), "capacity": ("max", "in total", 1, 10000)}
-FIXED_RULES = {"end_from_duration"}                     # works out a value; turning it off would leave it empty
+FIXED_RULES = {"end_from_duration", "copy_from_reference", "sum_from_references"}                     # works out a value; turning it off would leave it empty
 
 
 class DataEdit(BaseModel):

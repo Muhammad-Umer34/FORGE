@@ -8,6 +8,7 @@ import os
 import re
 
 from agents.catalogue import Catalogue
+from agents.database_generator.slots import slot_pick_entities
 from agents.planning import data_patterns, direction, fixed
 from agents.planning.content_schema import derive_content_schema, list_sizes, load_needs, needs_of, sample_content
 from agents.planning.schemas import DataDesign, PlanPatch, SiteDesign
@@ -371,7 +372,7 @@ def route_fields(plan: BuildPlan, added: set[str] = frozenset()) -> None:
         e = entities.get(r.entity or "")
         if not e or not e.pattern:
             continue
-        worked_out = {"status"} | {x.params.get("end") for x in e.rules if x.kind == "end_from_duration"}
+        worked_out = e.worked_out()
         names = [f.name for f in e.fields if f.name not in worked_out]          # code fills these, not the visitor
         if r.method == "POST":
             sent = [f for f in r.request_fields if f in names]
@@ -399,7 +400,8 @@ def _real_paths(plan: BuildPlan, entities: dict) -> dict[str, str]:
     for r in plan.api_routes:
         e = entities.get(r.entity or "")
         if e and e.pattern:
-            booking = any(x.kind in ("within_hours", "no_overlap") and x.enabled for x in e.rules)
+            booking = (any(x.kind in ("within_hours", "no_overlap") and x.enabled for x in e.rules)
+                       or bool(slot_pick_entities(plan.data_entities, e.name)))
             if r.method == "GET" and e.role == "submission" and not booking:
                 continue          # visitors' messages are private and have no free times (integration check I3, D2)
             tail = "/availability" if r.method == "GET" and e.role == "submission" else ""
