@@ -31,6 +31,11 @@ Dates are the commit dates in git.
 - Left: migration 0013 must be applied (`alembic upgrade head`) before a build finishes on a real database, or saving status `built` breaks the check constraint (needs Muhammad's OK for the real Supabase). The async endpoints (contract 6.5) come in Plan A Phase 4.
 
 ---
+## 2026-12-11 · Plan B phase 2: setup that works first time (D-457)
+- Branch `feat/chat-studio`. New `.env.example`; root `README.md` rewritten (it was one line); `frontend/README.md` and `docs/friends-note.md` updated to the new steps.
+- Checked: every name in `.env.example` was taken from a grep of `os.getenv`/`os.environ`, `gateway.py`'s per-task names and `process.env`. Not checked: a fresh clone set up from the README on another machine.
+- Left: `backend/README.md` still names the `FORGE-1` folder and Gemini as the default; it belongs to the build side (Plan A).
+
 ## 2026-12-11 · Plan B phase 1: studio fixes (D-450 – D-456)
 - Branch `feat/chat-studio` (from `main`). `frontend/src`: new `components/clarification/steps.ts` and `StageProgress.tsx`; `ForgeStudio.tsx`, `StudioHeader.tsx`, `RequestHistory.tsx`, `BuildPanel.tsx`, `ChatThread.tsx`, `PlanReview.tsx`, `ConfirmationPanel.tsx`, `OutcomeView.tsx`, `RequestComposer.tsx`, `projects/SiteData.tsx`, `services/requests.ts`, `types/request.ts`; focus rings in 13 files; the five unused SVGs in `public/` removed.
 - Checked: `npm run build` passes; `eslint` shows only the older error in the build replay effect (also on `main`); `tsc` only the two missing Next-generated types. Not checked in a browser against a running backend.
