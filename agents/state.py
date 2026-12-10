@@ -570,7 +570,13 @@ DataFieldType = Literal["text", "long_text", "number", "money", "date", "time", 
                         "boolean", "choice", "image", "duration", "reference"]
 RuleKind = Literal["unique_together", "no_overlap", "capacity", "within_hours", "lead_time", "max_advance",
                    "status_flow", "range", "required_if", "end_from_duration", "date_order", "computed",
-                   "narrows"]
+                   "narrows", "copy_from_reference"]
+
+
+def overlap_resources(params: dict) -> list[str]:
+    """The fields a no_overlap rule keeps apart by: none (everything), one, or a combination (two rows clash only
+    when they share ALL of them). `resources` (a list) wins over the older single `resource`."""
+    return list(params.get("resources") or ([params["resource"]] if params.get("resource") else []))
 
 
 class DataField(BaseModel):
@@ -623,10 +629,23 @@ class DataEntity(BaseModel):
         """Fields a visitor never sends: the status, fields the owner or code fills, and fields a rule works out."""
         return {"status"} | {f.name for f in self.fields if f.filled_by != "visitor"} | self.rule_filled()
 
+    worked_out = not_from_visitor
+
     def rule_filled(self) -> set[str]:
-        """Fields a rule fills on every saved row: an end worked out from a length, a value worked out from others."""
-        return ({r.params.get("end") for r in self.rules if r.kind == "end_from_duration" and r.enabled}
-                | {r.params.get("target") for r in self.rules if r.kind == "computed" and r.enabled})
+        """Fields a rule fills on every saved row: an end worked out from a length, a value worked out from others,
+        values copied from the chosen linked row."""
+        out = set()
+        for r in self.rules:
+            if not r.enabled:
+                continue
+            if r.kind == "end_from_duration":
+                out.add(r.params.get("end"))
+            elif r.kind == "computed":
+                out.add(r.params.get("target"))
+            elif r.kind == "copy_from_reference":
+                out |= {x.get("own") for x in r.params.get("pairs", [])}
+        out.discard(None)
+        return out
 
 
 class ApiRoute(BaseModel):

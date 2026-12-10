@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 from agents.database_generator.routes import build_routes
 from agents.planning.data_patterns import NAME, RESERVED
-from agents.state import DataEntity, DataField, DataRule
+from agents.state import DataEntity, DataField, DataRule, overlap_resources
 
 SCHEMA_NAME = re.compile(r"^(site|check)_[a-z0-9_]{1,40}$")
 # names code builds from checked names (rules, triggers, constraints) may run to PostgreSQL's 63 characters
@@ -220,17 +220,17 @@ class _Rules:
     def _no_overlap(self, r, p):
         name = rule_name(r.rule_id)
         ignore = p.get("ignore_statuses") or []
+        res = overlap_resources(p)                       # none, one, or a combination: the same ALL of them
         if self.gist:
-            cols = ([f"{ident(p['resource'])} WITH ="] if p.get("resource") else []) + [f"{self._range_expr(p)} WITH &&"]
+            cols = [f"{ident(x)} WITH =" for x in res] + [f"{self._range_expr(p)} WITH &&"]
             where = (f" WHERE ({ident('status')} NOT IN ({', '.join(literal(v) for v in ignore)}))" if ignore else "")
             self.sql.append(f"ALTER TABLE {self.t} ADD CONSTRAINT {ident(name)} EXCLUDE USING gist ({', '.join(cols)}){where};")
             return name
-        same = f"x.{ident(p['resource'])} IS NOT DISTINCT FROM NEW.{ident(p['resource'])} AND " if p.get("resource") else ""
+        same = "".join(f"x.{ident(x)} IS NOT DISTINCT FROM NEW.{ident(x)} AND " for x in res)
         skip = f" AND x.{ident('status')} NOT IN ({', '.join(literal(v) for v in ignore)})" if ignore else ""
         mine = f"NEW.{ident('status')} NOT IN ({', '.join(literal(v) for v in ignore)})" if ignore else "true"
-        lock = f"hashtext({literal(r.rule_id)} || coalesce(NEW.{ident(p['resource'])}::text, ''))" if p.get("resource") \
-            else f"hashtext({literal(r.rule_id)})"
-        body = (f"  IF {mine} THEN\n    PERFORM pg_advisory_xact_lock({lock});\n"
+        lock = " || ".join([literal(r.rule_id)] + [f"coalesce(NEW.{ident(x)}::text, '')" for x in res])
+        body = (f"  IF {mine} THEN\n    PERFORM pg_advisory_xact_lock(hashtext({lock}));\n"
                 f"    IF EXISTS (SELECT 1 FROM {self.t} x WHERE x.id <> NEW.id AND {same}"
                 f"{self._range_expr(p, 'x.')} && {self._range_expr(p, 'NEW.')}{skip}) THEN\n      {self.raise_(r)};\n"
                 f"    END IF;\n  END IF;")
@@ -251,6 +251,16 @@ class _Rules:
                 f"      WHERE d.id = NEW.{f} AND d.{ident(p['match'])} IS NOT DISTINCT FROM NEW.{by}) THEN\n"
                 f"    {self.raise_(r)};\n  END IF;")
         return self.trigger(r, "c", "INSERT OR UPDATE", body)
+
+    def _copy_from_reference(self, r, p):
+        """Values copied from the chosen linked row (a booking takes its slot's start and end)."""
+        parent = self.parent(p["via"])
+        pairs = p["pairs"]
+        into = ", ".join(f"NEW.{ident(x['own'])}" for x in pairs)
+        cols = ", ".join(f"d.{ident(x['parent'])}" for x in pairs)
+        body = (f"  IF NEW.{ident(p['via'])} IS NOT NULL THEN\n"
+                f"    SELECT {cols} INTO {into} FROM {self.table(parent)} d WHERE d.id = NEW.{ident(p['via'])};\n  END IF;")
+        return self.trigger(r, "a", "INSERT OR UPDATE", body)
 
     def _computed(self, r, p):
         from agents.planning.data_patterns import computed_term
@@ -378,7 +388,7 @@ def compile_schema(entities: list[DataEntity], schema: str, tz: str = "Asia/Kara
         raise UnsafeName(f"unsafe time zone {tz!r}")
     by_name = {e.name: e for e in entities}
     sch = ident(schema)
-    uses_gist = gist and any(r.kind == "no_overlap" and r.enabled and r.params.get("resource")
+    uses_gist = gist and any(r.kind == "no_overlap" and r.enabled and overlap_resources(r.params)
                              for e in entities for r in e.rules)
     out = [f"-- FORGE generated schema (D-242). Written by code from the plan; do not edit by hand.",
            *(["CREATE EXTENSION IF NOT EXISTS btree_gist;"] if uses_gist else []),

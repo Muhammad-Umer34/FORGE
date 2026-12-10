@@ -44,7 +44,7 @@ export interface DataFormSpec {
   items?: { table: string; label?: string; fields: DataFormField[] }
   /** An order with a menu (D-283): the items come from the visitor's cart, kept in the browser under `key`. */
   cart?: { key: string; menuHref?: string }
-  times?: { field: string; picks: string[] }
+  times?: { field: string; picks: string[]; slots?: boolean; also?: string[] }   // slots: pick a day, then one of its free slots (a list row)
   worked?: Worked[]
   texts?: Record<string, string>
 }
@@ -262,25 +262,34 @@ function VisitorPhoto({ common, value, onChange }: {
   )
 }
 
-function FreeTimes({ table, field, picks, values, id, invalid, onPick }: {
-  table: string; field: DataFormField; picks: string[]; values: Values; id: string; invalid: boolean
-  onPick: (iso: string) => void
+type Option = { id: string; label: string }
+
+function FreeTimes({ table, field, picks, also, slots, values, id, invalid, onPick }: {
+  table: string; field: DataFormField; picks: string[]; also: string[]; slots: boolean; values: Values; id: string; invalid: boolean
+  onPick: (value: string) => void
 }) {
   const [day, setDay] = useState("")
-  const [times, setTimes] = useState<string[] | null>(null)
+  const [times, setTimes] = useState<Option[] | null>(null)
   const chosen = String(values[field.name] ?? "")
   const ready = picks.every((p) => values[p])
+  // the choices that narrow the free times (instructor, car...) are sent once the visitor has made them
+  const narrowing = [...picks, ...also].map((p) => `${p}=${String(values[p] ?? "")}`).join("&")
   useEffect(() => {
     if (!day || !ready) return
     let live = true
     const query = new URLSearchParams({ date: day })
-    picks.forEach((p) => query.set(p, String(values[p])))
+    ;[...picks, ...also].forEach((p) => { if (values[p]) query.set(p, String(values[p])) })
     fetch(`/api/data/${table}/availability?${query.toString()}`)
       .then((r) => r.json())
-      .then((body) => { if (live) setTimes(Array.isArray(body?.times) ? body.times : []) })
+      .then((body) => {
+        if (!live) return
+        if (slots) setTimes(Array.isArray(body?.slots) ? body.slots : [])
+        else setTimes(Array.isArray(body?.times) ? body.times.map((t: string) => ({ id: `${day}T${t}`, label: t })) : [])
+      })
       .catch(() => { if (live) setTimes([]) })
     return () => { live = false }
-  }, [day, ready, table, picks, values])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [day, ready, table, narrowing])
   return (
     <div className="space-y-3">
       <Input id={id} type="date" value={day} aria-invalid={invalid} min={new Date().toISOString().slice(0, 10)}
@@ -290,16 +299,13 @@ function FreeTimes({ table, field, picks, values, id, invalid, onPick }: {
       {times && times.length === 0 && <p className="text-sm text-muted-foreground">No free times that day. Please try another day.</p>}
       {times && times.length > 0 && (
         <div role="group" aria-label={`Free times on ${day}`} className="flex flex-wrap gap-2">
-          {times.map((t) => {
-            const iso = `${day}T${t}`
-            return (
-              <button key={t} type="button" aria-pressed={chosen === iso} onClick={() => onPick(iso)}
-                      className={cn("rounded-md border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                                    chosen === iso ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted")}>
-                {t}
-              </button>
-            )
-          })}
+          {times.map((t) => (
+            <button key={t.id} type="button" aria-pressed={chosen === t.id} onClick={() => onPick(t.id)}
+                    className={cn("rounded-md border px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                                  chosen === t.id ? "border-primary bg-primary text-primary-foreground" : "border-border hover:bg-muted")}>
+              {t.label}
+            </button>
+          ))}
         </div>
       )}
     </div>
@@ -459,8 +465,9 @@ export function DataForm({ spec, className }: DataFormProps) {
               <Label htmlFor={`${formId}-when`}>
                 {timeField.label}{timeField.required && <span aria-hidden="true" className="text-destructive"> *</span>}
               </Label>
-              <FreeTimes table={spec.table} field={timeField} picks={spec.times.picks} values={values}
-                         id={`${formId}-when`} invalid={!!errors[timeField.name]} onPick={(iso) => set(timeField.name, iso)} />
+              <FreeTimes table={spec.table} field={timeField} picks={spec.times.picks} also={spec.times.also ?? []}
+                         slots={!!spec.times.slots} values={values}
+                         id={`${formId}-when`} invalid={!!errors[timeField.name]} onPick={(value) => set(timeField.name, value)} />
               {errors[timeField.name] && <p className="text-xs text-destructive">{errors[timeField.name]}</p>}
             </div>
           )}

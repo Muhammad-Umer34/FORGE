@@ -6,6 +6,7 @@ value against it, runs the query as the site's own database role, and turns the 
 messages. Values always go in as query parameters; names come only from the contract and are quoted.
 Synchronous on purpose (psycopg pool); the routes call it in a worker thread.
 """
+import itertools
 import re
 import uuid
 from contextlib import contextmanager
@@ -578,6 +579,80 @@ def availability(storage: Storage, table_name: str, day: str, choices: dict[str,
     return out
 
 
+def free_slots(storage: Storage, table_name: str, day: str, choices: dict[str, str], conn=None) -> list[dict]:
+    """The rows of a pick-list (time slots) on `day` that no "only one per ..." rule of the booking table has used up,
+    given the visitor's choices so far. Any number of fields: a slot is gone only when EVERY combination of the
+    still-open choices is taken. [{id, label}], earliest first. The database re-checks every booking."""
+    from agents.database_generator.slots import slot_pick_contract
+    table = storage.table(table_name)
+    pick = slot_pick_contract(storage.contract["tables"], table_name) if table else None
+    if not pick:
+        raise SiteDataError(404, "This form has no times to choose from.")
+    try:
+        when = date.fromisoformat(day)
+    except ValueError:
+        raise SiteDataError(422, "Please pick a date.") from None
+    rules = booking_rules(table)
+    tz, now = storage.tz, datetime.now(storage.tz)
+    via = lambda kind: next((r["params"] for r in table["rules"] if r["kind"] == kind
+                             and (r.get("params") or {}).get("via") == pick["field"]), {})
+    lead = timedelta(hours=float(via("lead_time").get("hours") or 0))
+    advance = via("max_advance").get("days")
+    if when < now.date() or (advance and when > now.date() + timedelta(days=int(advance))):
+        return []
+    schema, start, end, target = ident(storage.schema), ident(pick["start"]), pick["end"], ident(pick["target"])
+    kind = next(c["type"] for c in storage.table(pick["target"])["columns"] if c["name"] == pick["start"])
+    with _site_tx(storage, conn) as c:
+        span = [datetime.combine(when, time(0), tz), datetime.combine(when + timedelta(days=1), time(0), tz)]
+        rows = c.execute(f"SELECT id, {start}" + (f", {ident(end)}" if end else "") + f" FROM {schema}.{target} WHERE "
+                         + (f"{start} >= %s AND {start} < %s" if kind == "datetime" else f"{start} = %s")
+                         + f" ORDER BY {start}", span if kind == "datetime" else [when]).fetchall()
+        rows = [r for r in rows if not (kind == "datetime" and r[1] < now + lead)]
+        if not rows:
+            return []
+        ids = [r[0] for r in rows]
+        gone: set = set()
+        for rule in (x for x in table["rules"] if x["kind"] == "unique_together"
+                     and pick["field"] in (x.get("params") or {}).get("fields", [])):
+            gone |= _used_up(storage, c, table, rule["params"], pick["field"], ids, choices)
+    out = []
+    for r in rows:
+        if r[0] in gone:
+            continue
+        a = r[1].astimezone(tz).strftime("%H:%M") if kind == "datetime" else str(r[1])
+        b = r[2].astimezone(tz).strftime("%H:%M") if end and kind == "datetime" and r[2] else ""
+        out.append({"id": str(r[0]), "label": f"{a} – {b}" if b else a})
+    return out
+
+
+def _used_up(storage, c, table: dict, params: dict, slot: str, ids: list, choices: dict[str, str]) -> set:
+    """Slots a single "only one per ..." rule has used up: those where every still-open combination of the rule's
+    other fields is already booked (all combinations when the visitor has not chosen them yet)."""
+    others = [f for f in params["fields"] if f != slot]
+    schema, name = ident(storage.schema), ident(table["name"])
+    ignore = params.get("ignore_statuses") or []
+    skip = " AND status <> ALL(%s)" if ignore and _has(table, "status") else ""
+    cols = ", ".join(ident(f) for f in [slot, *others])
+    taken = {tuple(str(v) for v in r) for r in c.execute(
+        f"SELECT {cols} FROM {schema}.{name} WHERE {ident(slot)} = ANY(%s){skip}", [ids] + ([ignore] if skip else []))}
+    open_values: list[list[str]] = []
+    for f in others:
+        col = next(x for x in table["columns"] if x["name"] == f)
+        if choices.get(f):
+            open_values.append([str(_uuid(choices[f]) if col["type"] == "reference" else choices[f])])
+        elif col["type"] == "reference" and col.get("reference"):
+            rows = c.execute(f"SELECT id FROM {schema}.{ident(col['reference'])} LIMIT 500").fetchall()
+            open_values.append([str(r[0]) for r in rows])
+        else:
+            return set()                                   # free text: it can never run out
+    combos = 1
+    for v in open_values:
+        combos *= len(v)
+    if not 0 < combos <= 5000:                              # nothing to choose from yet, or too many to count
+        return set()
+    return {i for i in ids if all((str(i), *combo) in taken for combo in itertools.product(*open_values))}
+
+
 def _uuid(value) -> uuid.UUID | None:
     try:
         return uuid.UUID(str(value)) if value else None
@@ -644,6 +719,14 @@ def owner_rows(storage: Storage, table_name: str, page: int = 0, conn=None) -> d
             if label:
                 names[col] = {str(i): v for i, v in c.execute(
                     f"SELECT id, {ident(label)} FROM {ident(storage.schema)}.{ident(target)} LIMIT 500").fetchall()}
+                continue
+            when = next((x for x in (storage.table(target) or {}).get("columns", []) if x["type"] in ("datetime", "date")), None)
+            if when:                                      # a list of time slots has no name: its start is its name
+                shown = (f"to_char({ident(when['name'])} AT TIME ZONE %s, 'Dy DD Mon HH24:MI')" if when["type"] == "datetime"
+                         else f"to_char({ident(when['name'])}, 'Dy DD Mon')")
+                names[col] = {str(i): v for i, v in c.execute(
+                    f"SELECT id, {shown} FROM {ident(storage.schema)}.{ident(target)} ORDER BY {ident(when['name'])} LIMIT 500",
+                    [storage.tz.key] if when["type"] == "datetime" else []).fetchall()}
     return {"rows": [{k: _json(v) for k, v in zip(cols, r)} for r in rows[:PAGE_SIZE]], "more": len(rows) > PAGE_SIZE,
             "names": names}
 

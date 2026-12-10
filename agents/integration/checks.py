@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass
 
 from agents.build_worker import TEMPLATE
+from agents.database_generator.slots import slot_pick_contract
 from agents.state import BuildPlan
 
 FORBIDDEN_IN_MODEL_PARTS = re.compile(r"\bfetch\s*\(|['\"`]/api/|process\.env|@/lib/forge|XMLHttpRequest|axios")
@@ -149,7 +150,8 @@ def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = f
         # availability (I3)
         if spec.get("times"):
             kinds = {r["kind"] for r in t.get("rules", [])}
-            check("I3", kinds & {"within_hours", "no_overlap"} and spec["times"]["field"] in visitor,
+            slots = slot_pick_contract(list(tables.values()), table)
+            check("I3", (kinds & {"within_hours", "no_overlap"} or slots) and spec["times"]["field"] in visitor,
                   f"{name} shows free times, but '{table}' has no opening hours or no-overlap rule to work them out")
     # I3
     for rid, r in routes.items():
@@ -158,7 +160,8 @@ def run_checks(files: dict[str, str], plan: BuildPlan, model_paths: set[str] = f
         if r["method"] == "POST":
             ok = role == "submission"
         elif r["path"].endswith("/availability"):
-            ok = role == "submission" and {x["kind"] for x in t.get("rules", [])} & {"within_hours", "no_overlap"}
+            ok = role == "submission" and ({x["kind"] for x in t.get("rules", [])} & {"within_hours", "no_overlap"}
+                                           or slot_pick_contract(list(tables.values()), t["name"]))
         else:
             ok = role in ("catalogue", "setting") or bool(t and t.get("public_status"))   # shown reviews
         check("I3", ok, f"{rid} uses '{r.get('entity')}', which "

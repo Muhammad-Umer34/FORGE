@@ -17,7 +17,7 @@ import psycopg
 
 from agents.database_generator.compile import Compiled, compile_schema, ident, literal, rule_name
 from agents.database_generator.seed import _future_days, _sql_value, seed_rows, seed_sql
-from agents.state import DataEntity, DataRule
+from agents.state import DataEntity, DataRule, overlap_resources
 
 
 @dataclass
@@ -59,6 +59,28 @@ def _fresh(e: DataEntity, row: dict, keep: set[str] = frozenset(), move: bool = 
         elif f.unique and f.type in ("text", "long_text"):
             new[f.name] = f"test {tag}"
     return new
+
+
+def _apart(e: DataEntity, new: dict, rule: DataRule, rows: dict[str, list[dict]]) -> None:
+    """Make the test row differ from the sample row in one field of every OTHER "only one per ..." rule, so a test
+    of one rule is never refused by another that shares some of its fields (a slot + instructor rule and a slot +
+    car rule both hold the slot)."""
+    mine = set(rule.params.get("fields") or []) | set(overlap_resources(rule.params))
+    for other in e.rules:
+        if other is rule or not other.enabled or other.kind != "unique_together":
+            continue
+        free = [f for f in e.fields if f.name in other.params["fields"] and f.name not in mine]
+        if not free:
+            continue                                              # the other rule sits inside this one: unavoidable
+        f = free[0]
+        if f.type == "reference":
+            choices = [x["id"] for x in rows.get(f.reference, []) if x["id"] != new.get(f.name)]
+            if choices:
+                new[f.name] = choices[0]
+        elif f.type in ("number", "money", "duration"):
+            new[f.name] = (new.get(f.name) or 0) + 1
+        elif f.type in ("text", "long_text"):
+            new[f.name] = f"other {uuid.uuid4().hex[:6]}"
 
 
 def _refused(conn, sql: str, rule_id: str) -> tuple[bool, str]:
@@ -140,7 +162,9 @@ def _one(conn, schema, e, r, base, rows, by_name, tz) -> tuple[bool, str]:
             return False, f"test could not run: {why}"
         return _refused(conn, _insert(schema, e.name, clash), r.rule_id)
     if k == "no_overlap":
-        return _refused(conn, _insert(schema, e.name, _fresh(e, row, move=False)), r.rule_id)
+        clone = _fresh(e, row, move=False)
+        _apart(e, clone, r, rows)
+        return _refused(conn, _insert(schema, e.name, clone), r.rule_id)
     if k == "date_order":
         bad = _fresh(e, row)
         bad[p["end"]] = bad[p["start"]]
@@ -198,6 +222,15 @@ def _one(conn, schema, e, r, base, rows, by_name, tz) -> tuple[bool, str]:
             return False, f"could not read the sample row ({why})"
         took, mins = made[0]["took"], made[0]["mins"]
         return took == timedelta(minutes=int(mins)), f"end - start = {took}, length {mins} min"
+    if k == "copy_from_reference":
+        pairs = p["pairs"]
+        cols = ", ".join(f"x.{ident(x['own'])} AS o{i}, d.{ident(x['parent'])} AS p{i}" for i, x in enumerate(pairs))
+        made, why = _try(conn, f"SELECT {cols} FROM {t} x JOIN {ident(schema)}.{ident(_ref(e, p['via']))} d "
+                               f"ON d.id = x.{ident(p['via'])} WHERE x.id = {literal(row['id'])}")
+        if not made:
+            return False, f"could not read the sample row ({why})"
+        same = all(made[0][f"o{i}"] == made[0][f"p{i}"] for i in range(len(pairs)))
+        return same, "values copied from the linked row" if same else "a copied value differs from the linked row"
     if k == "capacity":
         return _capacity(conn, schema, e, r, row, rows, by_name)
     if k == "computed":

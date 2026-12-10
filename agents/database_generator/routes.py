@@ -13,6 +13,8 @@ code: a route list can choose a kind but can never carry logic.
 """
 import re
 
+from agents.database_generator.slots import slot_pick_contract
+
 KINDS = ("submit", "list", "times", "taken", "photo", "upload", "recipe")
 LIMITS = {"submit": "write", "list": "read", "times": "read", "taken": "read", "photo": "read", "upload": "upload",
           "recipe": "recipe"}
@@ -54,7 +56,7 @@ def build_routes(tables: list[dict], recipes: dict[str, dict] | None = None) -> 
         rules = {r["kind"] for r in t.get("rules", [])}
         if t["role"] == "submission" and not _is_child(tables, t):
             out.append(_entry("submit", t["name"]))
-            if rules & {"no_overlap", "within_hours"}:
+            if rules & {"no_overlap", "within_hours"} or slot_pick_contract(tables, t["name"]):
                 out.append(_entry("times", t["name"]))
             if free_fields(t):
                 out.append(_entry("taken", t["name"]))

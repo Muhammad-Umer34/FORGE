@@ -198,7 +198,7 @@ Each step ends with its tests passing and the full suite green.
 - Old plans keep working: recipes still expand the same way, and an old `end_from_duration` rule is read as
   `computed`.
 
-## 11. What was built (D-344)
+## 11. What was built (D-345, merged with D-344)
 
 Built as planned, with these differences:
 

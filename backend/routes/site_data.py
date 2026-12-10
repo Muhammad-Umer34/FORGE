@@ -22,7 +22,9 @@ from backend.core.config import settings
 from agents.database_generator.routes import allows, recipe_named
 from backend.db.session import get_session
 from backend.db.tables import SiteAsset, SiteStorage
-from backend.services.site_data import SiteDataError, Storage, availability, list_public, run_recipe, submit, taken
+from agents.database_generator.slots import slot_pick_contract
+from backend.services.site_data import (SiteDataError, Storage, availability, free_slots, list_public, run_recipe,
+                                        submit, taken)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/site-data", tags=["Site data"])
@@ -171,6 +173,9 @@ async def get_free_times(table: str, request: Request, x_forge_site_key: str | N
         return busy
     picks = {k: v for k, v in request.query_params.items() if k != "date"}
     try:
+        if slot_pick_contract(storage.contract["tables"], table):      # a day's free slots of a list, by id
+            slots = await asyncio.to_thread(free_slots, storage, table, request.query_params.get("date", ""), picks)
+            return _answer(200, ok=True, slots=slots)
         times = await asyncio.to_thread(availability, storage, table, request.query_params.get("date", ""), picks)
     except SiteDataError as error:
         return _refused(error)

@@ -136,19 +136,29 @@ class StatusMove(BaseModel):
     to: list[str] = Field(default_factory=list)
 
 
+class FieldPair(BaseModel):
+    """own = a field of this record type; parent = a field of the record it links to."""
+    own: str
+    parent: str
+
+
 class DataRuleOut(BaseModel):
     """A rule from the fixed menu, its settings flat (no free dictionaries). Only the settings its kind uses are set:
     unique_together: fields | no_overlap: start, end, resource?, ignore_statuses | capacity: parent +
     parent_capacity, or group_by + max_count; sum?, overflow, count_statuses | within_hours: start, end, hours,
     days_off, resource? | lead_time: start, hours, via? | max_advance: start, days, via? | status_flow: field, moves |
     range: field, min_value, max_value | required_if: field, when_field, when_value | end_from_duration: start, end,
-    via, duration | date_order: start, end, min_days? | computed: target, op, terms | narrows: field, by, match"""
+    via, duration | date_order: start, end, min_days? | computed: target, op, terms | narrows: field, by, match |
+    copy_from_reference: via (a link), pairs (own = field here, parent = field of the linked row). no_overlap may
+    name several `resources` (clash only when all are the same)."""
     kind: RuleKind
     fields: list[str] = Field(default_factory=list)
     field: Optional[str] = None
     start: Optional[str] = None
     end: Optional[str] = None
     resource: Optional[str] = None
+    resources: list[str] = Field(default_factory=list)
+    pairs: list[FieldPair] = Field(default_factory=list)
     via: Optional[str] = None
     duration: Optional[str] = None
     parent: Optional[str] = None
@@ -175,6 +185,8 @@ class DataRuleOut(BaseModel):
 
     def to_rule(self) -> DataRule:
         raw = self.model_dump(exclude={"kind", "moves", "max_count", "min_value", "max_value"}, exclude_none=True)
+        if self.resource and self.resources:          # one name for a combination: keep the list only
+            raw.pop("resource", None)
         params = {k: v for k, v in raw.items() if v != []}
         if self.max_count is not None:
             params["max"] = self.max_count

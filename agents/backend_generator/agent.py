@@ -13,9 +13,10 @@ The route handlers themselves are the same for every site (site_template/app/api
 import json
 from typing import Callable
 
+from agents.database_generator.slots import slot_pick_entities
 from agents.file_store import active_store
 from agents.planning.assemble import form_sections
-from agents.state import AgentArtifacts, BuildPlan, DataEntity, DataField, RunConfig
+from agents.state import AgentArtifacts, BuildPlan, DataEntity, DataField, RunConfig, overlap_resources
 
 FORM_TEXTS = ("badgeText", "title", "subtitle", "submitButtonText", "successMessage")
 
@@ -142,10 +143,16 @@ def form_specs(plan: BuildPlan) -> dict[str, dict]:
         timing = kinds.get("no_overlap") or kinds.get("within_hours")
         start = next((f for f in e.fields if timing and f.name == timing.get("start")), None)
         if start and start.type == "datetime":
-            resources = [r.params.get("resource") for r in e.rules if r.enabled and r.kind in ("no_overlap", "within_hours")]
+            resources = [x for r in e.rules if r.enabled and r.kind in ("no_overlap", "within_hours")
+                         for x in overlap_resources(r.params)]
             spec["times"] = {"field": start.name,
                              "picks": list(dict.fromkeys(p for p in (*resources, (kinds.get("end_from_duration") or {}).get("via"))
                                                          if p))}
+        if "times" not in spec and (pick := slot_pick_entities(plan.data_entities, e.name)):
+            # the visitor picks a day, then one of that day's free rows of the list (a slot); the other choices that
+            # share a one-per rule with it (the instructor, the car) narrow the slots when they are made
+            spec["times"] = {"field": pick["field"], "picks": [], "slots": True,
+                             "also": [x for x in pick["others"] if any(f["name"] == x for f in fields)]}
         out[sid] = spec
     return out
 

@@ -91,13 +91,17 @@ def _list_is_taken(storage, name) -> bool:
 
 
 def _times_is_taken(storage, name) -> bool:
-    try:
-        site_data.availability(storage, name, "2030-01-01", {}, conn=_NoDb())
-    except SiteDataError as error:
-        return error.message != "This form has no times to choose from."
-    except _Reached:
-        return True
-    return True
+    for ask in (site_data.availability, site_data.free_slots):       # free times of a day, or the day's free slots
+        try:
+            ask(storage, name, "2030-01-01", {}, conn=_NoDb())
+        except SiteDataError as error:
+            if error.message != "This form has no times to choose from.":
+                return True
+        except _Reached:
+            return True
+        else:
+            return True
+    return False
 
 
 class _Reached(Exception):
