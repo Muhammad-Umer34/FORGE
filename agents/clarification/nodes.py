@@ -18,9 +18,7 @@ from agents.clarification import acceptance, grounding, intent, policy, profile,
 from agents.clarification import brief as briefs
 from agents.clarification.schemas import ChatAnswer, ConfirmationDecision, GeneratedTests, PromiseFindings
 from agents import reference_style, theming
-from agents.fallback_log import differs, fallback_decided
 from agents.clarification.tools import ShowSummary, Toolbox
-from agents import gateway
 from agents.gateway import (
     AgentMessage, run_agent_turn,
     SPENDING_LIMIT, SPENDING_LIMIT_MESSAGE, CallUsage, InvalidOutputError, call_structured, usage_of,
@@ -210,12 +208,10 @@ def agent_turn(state: GraphState) -> dict:
         tb.promise_check = None
         c.assumptions.append(Assumption(text="The chat limit was reached, so FORGE filled any gaps with defaults",
                                         reason="Nothing was left to ask. Check the summary; it cannot be changed further."))
-        if (result := tb.show_summary(ShowSummary())).content.startswith("Not saved"):
-            missing = slots.apply_defaults(c, cat, limits)
-            result = tb.show_summary(ShowSummary())
-            if result.content.startswith("Not saved"):
-                return {"clarification": _fail(c, "agent_turn", "missing_info", result.content, missing=missing or None)}
-        text, stopped, ender = "", "tool", "show_summary"
+        if (result := tb.show_summary(ShowSummary())).content.startswith("Not saved"):     # D-459: only the purpose can be missing
+            return {"clarification": _fail(c, "agent_turn", "missing_info", result.content,
+                                           missing=["what the site is for"])}
+        text, stopped = "", "tool"
         usage = UsageSummary()
     else:
         system = prompts.chat_system(cat, profile.key_help(), tb.view_draft(None).content,
@@ -225,7 +221,7 @@ def agent_turn(state: GraphState) -> dict:
                               last_step_tools={"reply"},    # never end a turn with nothing said (D-335, D-342)
                               stream_to=("reply", "message", stream) if (stream := _stream_writer()) else None)   # D-336
         usage = _summary(turn.usage)
-        text, stopped, ender = turn.text, turn.stopped_by, turn.ender
+        text, stopped = turn.text, turn.stopped_by
     total = sum_usage(usage, None)
     for part in spent:
         total = sum_usage(total, part)
@@ -299,17 +295,6 @@ def areas(names: list[str]) -> list[str]:
     return list(out)[:20]
 
 
-def reference_url(model_link: str | None, text: str) -> str | None:
-    """The model's reference link when the user's words hold it (D-305); else the old address pattern decides, and the
-    log says so, so paid runs show whether the pattern is still needed."""
-    found, given = reference_style.find_url(text), reference_style.link_from_model(model_link, text)
-    if given is None and found:
-        fallback_decided("reference_link", found)
-    elif given and given.lower() != (found or "").lower():
-        differs("reference_link", f"model '{given}', pattern '{found}'")
-    return given or found
-
-
 def _read_reference(c: ClarificationState, url: str) -> None:
     """Read one page of the site (separate browser process). A failure is a notice, never a failed run."""
     c.theme_source_tries["website"] = c.theme_source_tries.get("website", 0) + 1
@@ -319,16 +304,6 @@ def _read_reference(c: ClarificationState, url: str) -> None:
         c.theme_notice = None
     except reference_style.ReferenceSiteError as error:
         c.theme_notice = f"{error} You can upload a screenshot of the site instead."
-
-
-def read_reference(state: GraphState) -> dict:
-    """N2b: when the request names a website to look like, read its style once (D-165)."""
-    c = state["clarification"]
-    if not c.reference_url or c.reference_style or c.theme_source_tries.get("website"):
-        return {}
-    c = c.model_copy(deep=True)
-    _read_reference(c, c.reference_url)
-    return {"clarification": c}
 
 
 # ---------------------------------------------------------------- N9 - N11

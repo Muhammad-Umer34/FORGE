@@ -14,89 +14,20 @@ from langgraph.types import Command
 
 from agents.catalogue import load_catalogue
 from agents.clarification import grounding, nodes, prompts, slots
-from agents.clarification.schemas import BriefReview, GeneratedTests, IntakeOutput
+from agents.clarification.schemas import GeneratedTests
 from agents.state import BusinessFact, ClarificationState, Limits, WishTalk, WishTurn, msgpack_allowlist
 from test_clarification_flow import (  # noqa: F401  (graph is a fixture)
-    BAKERY_INTAKE, bakery_tests, clarification_now, data_questions, fake_model, graph, pending, start,
+    bakery_tests, clarification_now, fake_model, graph, pending, start,
 )
 
 CAT = load_catalogue()
 
 
-def intake(**kwargs) -> IntakeOutput:
-    return IntakeOutput(message_kind="website_request", detected_language="en", romanized=False, purpose_known=True,
-                        is_business=True, **kwargs)
-
-
 # ---------------------------------------------------------------- 1.1 what the model is given
-def test_feature_lines_say_what_each_feature_does_and_carry_no_business_types():
-    details = CAT.feature_details()
-    booking = next(line for line in details.splitlines() if line.startswith("- booking:"))
-    assert CAT.components["booking-form"].description in booking
-    assert CAT.components["appointment-slot-picker"].description in booking
-    assert not any(line.startswith(f"- {f.feature_id}:") for f in CAT.features.values() if f.inclusion == "always"
-                   for line in details.splitlines())
-    business, features, unsupported = prompts.fit_blocks(ClarificationState(), CAT)
-    user = prompts.intake_user("a salon site", features, unsupported, business=business)
-    for word in ("businessTypes", "business_types", "usualFor", "Business types"):
-        assert word not in user
-
-
 def test_unsupported_lines_carry_the_reason():
     for cap in CAT.capabilities.values():
         line = next(l for l in CAT.unsupported_summary().splitlines() if l.startswith(f"- {cap.capability_id}:"))
         assert line.endswith(f"Why not: {cap.reason}")
-
-
-def test_business_block_is_empty_until_something_is_known_and_keeps_owner_words_as_data():
-    assert prompts.fit_blocks(ClarificationState(), CAT)[0] == ""
-    c = ClarificationState(business_type="hair salon", goal="Get bookings", business_words=["ladies salon in Johar Town"],
-                           profile=[BusinessFact(key="location", value="Johar Town", owner_words="in Johar Town", sure=True),
-                                    BusinessFact(key="fulfilment", value="delivery", owner_words="maybe deliver", sure=False)])
-    business = prompts.fit_blocks(c, CAT)[0]
-    assert '"ladies salon in Johar Town"' in business and "hair salon" in business and "Get bookings" in business
-    assert 'location: "in Johar Town"' in business and "maybe deliver" not in business      # only facts said for sure
-    assert business.count("<user_text>") == business.count("</user_text>") == 2
-    user = prompts.intake_user("x", "", "", business=business)
-    assert user.startswith("THE BUSINESS SO FAR:") and user.endswith("</user_text>")
-
-
-def test_intake_prompt_has_the_new_rules_and_a_new_version():
-    assert "business_words" in prompts.INTAKE_SYSTEM and "core_feature_id" in prompts.INTAKE_SYSTEM
-    assert prompts.PROMPT_VERSIONS["intake"] == "v6.17"
-
-
-# ---------------------------------------------------------------- 1.2 business words and core feature, checked
-def test_new_intake_fields_default_to_nothing():
-    out = intake()
-    assert out.business_words == [] and out.core_feature_id is None and out.core_evidence is None
-
-
-def test_only_quotes_found_in_the_message_are_kept():
-    text = "I run a ladies salon in Johar Town and I go to customers' houses"
-    out = intake(business_words=["ladies salon in Johar Town", "we sell cars", "I go to customers' houses"],
-                 core_feature_id="booking", core_evidence="go to customers' houses")
-    words, core = grounding.business_from_model(out, text, CAT)
-    assert words == ["ladies salon in Johar Town", "I go to customers' houses"] and core == "booking"
-
-
-def test_core_feature_needs_a_real_id_and_real_words():
-    text = "a spare parts shop in Lahore"
-    assert grounding.business_from_model(intake(core_feature_id="made-up", core_evidence="spare parts"), text, CAT)[1] is None
-    assert grounding.business_from_model(intake(core_feature_id="product-grid", core_evidence="we ship worldwide"),
-                                         text, CAT)[1] is None
-    assert grounding.business_from_model(intake(core_feature_id="product-grid"), text, CAT)[1] is None
-
-
-def capture(store: list):
-    def intake_reply(user):
-        store.append(user)
-        return INTAKE_WITH_BUSINESS
-    return intake_reply
-
-
-INTAKE_WITH_BUSINESS = BAKERY_INTAKE.model_copy(update={
-    "business_words": ["my bakery", "invented words"], "core_feature_id": "menu-catalog", "core_evidence": "our menu"})
 
 
 # ---------------------------------------------------------------- 1.3 core feature from the model (W-02b)
@@ -151,37 +82,11 @@ def test_wish_talk_survives_strict_checkpoint_serialisation():
 
 # ================================================================ Day 2 (D-307): the first message can open a talk
 from agents.clarification import brief as briefs, profile, wish  # noqa: E402
-from agents.clarification.schemas import (  # noqa: E402
-    AnswerInterpretation, EditInterpretation, IntakeFact, IntakeItem, RequestItem, WishTurnDecision,
-)
+from agents.clarification.schemas import IntakeFact
 from test_clarification_flow import generated_tests_for_every_feature  # noqa: E402
 
 SALON = "a website for my ladies salon in Johar Town with online booking. I also want a menu"
-BOOKING = IntakeItem(fit_decision="fits", text="online booking", kind="feature", evidence="online booking", candidate_feature_id="booking")
 MENU_QUESTION = "Do you mean a list of your services and prices, or something else, like drinks for waiting clients?"
-MENU_ASK = IntakeItem(text="a menu", kind="feature", evidence="I also want a menu", candidate_feature_id="menu-catalog",
-                      fit_decision="ask_what_you_mean", fit_feature_ids=["services-price-list", "menu-catalog"],
-                      fit_evidence=["I also want a menu"], fit_question=MENU_QUESTION,
-                      fit_reason="A menu is unusual for a salon; you may mean your price list.")
-
-
-def salon(*wishes, facts=(), business="ladies salon") -> IntakeOutput:
-    return intake(business_type=business, goal="Get bookings", business_words=["ladies salon in Johar Town"],
-                  items=[BOOKING, *wishes], facts=list(facts))
-
-
-def grounded(text: str, out: IntakeOutput, limits: Limits | None = None) -> ClarificationState:
-    """The intake and grounding steps without the graph: items, facts, then ground_items."""
-    c = ClarificationState(slots=slots.init_slots(), business_type=out.business_type, goal=out.goal)
-    c.profile, _ = profile.facts_from_model(out.facts, text)
-    grounding.items_from_model(c, out.items, text, CAT)
-    grounding.ground_items(c, CAT, limits)
-    slots.fill_slots_from_items(c)
-    purpose = slots.get_slot(c, "purpose")                       # the intake step does this when the purpose is known
-    purpose.status, purpose.values = "answered", [out.business_type]
-    return c
-
-
 def item(c: ClarificationState, text: str):
     return next(i for i in c.requested_items if i.text == text)
 
@@ -190,441 +95,17 @@ def never_called(_user):
     raise AssertionError("the model must not be called for a pressed button")
 
 
-def run(graph, monkeypatch, text: str, out: IntakeOutput, answer=None, turns=None):
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: out, GeneratedTests: generated_tests_for_every_feature, BriefReview: BriefReview(),
-        AnswerInterpretation: answer or never_called, WishTurnDecision: turns or never_called}))
-    return start(graph, text)
-
-
-def scripted(*outputs):
-    """The fake model's next output on each call (plan Day 3 harness); an exception in the list is raised."""
-    queue = list(outputs)
-
-    def next_output(_user):
-        value = queue.pop(0)
-        if isinstance(value, Exception):
-            raise value
-        return value
-    return next_output
-
-
-def reply(graph, config, q: dict, **answer):
-    return graph.invoke(Command(resume={"question_id": q["question_id"], **answer}), config)
-
-
-def to_summary(graph, result, config) -> dict:
-    result, _ = data_questions(graph, result, config)
-    screen = pending(result)
-    assert screen["type"] == "confirmation", screen
-    return screen
-
-
-# ---------------------------------------------------------------- 2.1 fields and prompt rule
-def test_fit_fields_default_to_nothing_and_library_and_stay_off_the_answer_schema():
-    it = IntakeItem(text="x", kind="feature", evidence="x")
-    # D-310: no default "fits" any more: a missing judgement stays None, so code can see it
-    assert it.fit_decision is None and it.build == "library" and it.fit_feature_ids == [] and it.fit_question is None
-    for schema in (AnswerInterpretation, RequestItem):
-        assert "fit_decision" not in str(schema.model_json_schema())         # strict path stays small (gateway)
-    assert gateway.fits_strict(EditInterpretation)                         # D-309: the edit has them and still fits
-
-
-def test_intake_rule_asks_the_model_to_judge_fit_in_its_own_words():
-    rule = prompts.INTAKE_SYSTEM
-    for words in ("fit_decision", "ask_what_you_mean", "map_to_feature", "in your own words", "fit_evidence",
-                  "is not a reason to ask", "build: how the wish is made", "not_possible"):
-        assert words in rule
-    assert prompts.PROMPT_VERSIONS["intake"] == "v6.17"
-
-
-def test_a_wish_without_fit_fields_takes_todays_path():
-    c = grounded(SALON, salon(IntakeItem(fit_decision="fits", text="a menu", kind="feature", evidence="I also want a menu",
-                                         candidate_feature_id="menu-catalog")))
-    assert item(c, "a menu").fit is None and item(c, "a menu").resolution == "feature"
-    assert "menu-catalog" in {m.feature_id for m in c.matches} and c.wish_talks == []
-
-
 # ---------------------------------------------------------------- 2.2 the checks in wish.py
-def test_salon_menu_opens_a_talk_and_adds_nothing_yet():
-    c = grounded(SALON, salon(MENU_ASK))
-    menu = item(c, "a menu")
-    assert menu.resolution == "talk" and "menu-catalog" not in {m.feature_id for m in c.matches}
-    talk = c.wish_talks[0]
-    assert talk.status == "open" and talk.item_id == menu.item_id and talk.owner_words == "I also want a menu"
-    assert [(t.who, t.text, t.decision) for t in talk.turns] == [("forge", MENU_QUESTION, "ask_what_you_mean")]
-    assert talk.feature_ids == ["services-price-list", "menu-catalog"]
-    assert briefs.code_checks(briefs.draft_brief(c, CAT), c, CAT, Limits())[0].startswith("unresolved requested items")
-
-
-def test_w06_first_message_already_explains_the_need_so_it_is_mapped_without_a_question():
-    text = "a website for my ladies salon in Johar Town with online booking. I also sell hair oil and deliver it"
-    oil = IntakeItem(text="delivery of hair oil", kind="feature", evidence="I also sell hair oil and deliver it",
-                     fit_decision="map_to_feature", fit_feature_ids=["product-grid", "order-request"],
-                     fit_evidence=["I also sell hair oil and deliver it"], fit_reason="You sell hair oil and deliver it.")
-    c = grounded(text, salon(oil, facts=[IntakeFact(key="fulfilment", value="delivery", evidence="deliver it")]))
-    assert {"product-grid", "order-request"} <= {m.feature_id for m in c.matches}
-    assert slots.open_gaps(c, CAT, Limits()) == [] and c.wish_talks[0].outcome == "mapped"
-    assert item(c, "delivery of hair oil").resolution == "feature"
-
-
-def test_w07_bakery_delivery_fits_as_today_and_an_ask_is_never_overridden_by_code():
-    text = "a website for my bakery, I deliver cakes"
-    cakes = IntakeItem(fit_decision="fits", text="delivery", kind="feature", evidence="I deliver cakes", candidate_feature_id="order-request")
-    c = grounded(text, intake(business_type="bakery", goal="Sell cakes", items=[cakes]))
-    assert item(c, "delivery").resolution == "feature" and c.wish_talks == []
-    asked = cakes.model_copy(update={"fit_decision": "ask_what_you_mean", "fit_question": "Do you deliver every cake?",
-                                     "fit_feature_ids": ["order-request"]})
-    c = grounded(text, intake(business_type="bakery", goal="Sell cakes", items=[asked]))
-    assert [g.kind for g in slots.open_gaps(c, CAT, Limits())][:1] == ["M"]     # the model asked, so we ask
-
-
-def test_w12_an_invented_quote_turns_the_decision_into_a_question(caplog):
-    invented = MENU_ASK.model_copy(update={"fit_decision": "map_to_feature", "fit_feature_ids": ["services-price-list"],
-                                           "fit_evidence": ["my services and prices"], "fit_question": None})
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        c = grounded(SALON, salon(invented))
-    assert item(c, "a menu").resolution == "talk" and "services-price-list" not in {m.feature_id for m in c.matches}
-    assert "[wish_check]" in caplog.text and "[wish_question]" in caplog.text
-    assert c.wish_talks[0].turns[0].text == 'You asked for "I also want a menu". What should it do on your site?'
-
-
-def test_w13_only_real_ids_survive_and_none_left_means_ask():
-    text = "a website for my ladies salon in Johar Town with online booking. I go to the customer's house"
-    home = IntakeItem(text="home visits", kind="feature", evidence="I go to the customer's house",
-                      fit_decision="map_to_feature", fit_feature_ids=["home-visits", "booking"],
-                      fit_evidence=["I go to the customer's house"])
-    c = grounded(text, salon(home))
-    assert item(c, "home visits").resolution == "feature" and item(c, "home visits").resolved_to == "booking"
-    assert c.wish_talks[0].feature_ids == ["booking"]
-    c = grounded(text, salon(home.model_copy(update={"fit_feature_ids": ["home-visits"]})))
-    assert item(c, "home visits").resolution == "talk"
-
-
-@pytest.mark.parametrize("question", ["", "   ", "x" * 600, "Do you mean <b>prices</b>?"])
-def test_w14_an_empty_long_or_tagged_question_gets_the_fallback(caplog, question):
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        c = grounded(SALON, salon(MENU_ASK.model_copy(update={"fit_question": question})))
-    assert c.wish_talks[0].turns[0].text.startswith('You asked for "I also want a menu".')
-    assert "[wish_question]" in caplog.text
-
-
-def test_w15_accept_at_the_first_message_becomes_a_question():
-    accept = MENU_ASK.model_copy(update={"fit_decision": "accept_with_reason", "fit_feature_ids": ["menu-catalog"]})
-    c = grounded(SALON, salon(accept))
-    assert item(c, "a menu").resolution == "talk" and c.wish_talks[0].turns[0].text == MENU_QUESTION
-    assert "menu-catalog" not in {m.feature_id for m in c.matches}
-
-
-def test_the_check_takes_accept_only_from_a_reply_after_the_first_question():
-    fit = wish.WishFit(decision="accept_with_reason", feature_ids=["menu-catalog"], evidence=["we serve tea"])
-    first = "I also want a menu"
-    later = "No, a real menu: we serve tea, coffee and snacks to waiting clients"
-    assert wish.check(fit, "a menu", [first], [], CAT).decision == "ask_what_you_mean"
-    assert wish.check(fit, "a menu", [first, later], [later], CAT).decision == "accept_with_reason"
-
-
-def test_w04_salon_delivery_holds_the_delivery_fact_so_no_order_form_appears_behind_the_talk():
-    text = "a website for my ladies salon in Johar Town with online booking. I also want delivery"
-    delivery = IntakeItem(text="delivery", kind="feature", evidence="I also want delivery",
-                          candidate_feature_id="order-request", fit_decision="ask_what_you_mean",
-                          fit_feature_ids=["booking", "order-request"], fit_evidence=["I also want delivery"],
-                          fit_question="Do you go to your clients' homes, or do you sell products you send out?")
-    out = salon(delivery, facts=[IntakeFact(key="fulfilment", value="delivery", evidence="I also want delivery")])
-    without_talk = grounded(text, out, Limits(wish_talk=False))
-    assert "order-request" in {m.feature_id for m in without_talk.matches}           # today: added by the fact
-    c = grounded(text, out)
-    assert "order-request" not in {m.feature_id for m in c.matches}
-    assert grounding.fact_value(c, "fulfilment") is None and c.wish_talks[0].held_facts == ["fulfilment"]
-    home = c.model_copy(deep=True)                                     # the owner presses "Book a time"
-    wish.answer_by_button(home, item(home, "delivery").item_id, "booking", "Book a time", CAT)
-    grounding.add_implied(home, CAT)
-    assert "order-request" not in {m.feature_id for m in home.matches} and grounding.fact_value(home, "fulfilment") is None
-    shop = c.model_copy(deep=True)                                     # the owner presses "Send an order request"
-    wish.answer_by_button(shop, item(shop, "delivery").item_id, "order-request", "Send an order request", CAT)
-    assert grounding.fact_value(shop, "fulfilment") == "delivery"     # the settled decision uses the fact
-
-
-def test_spare_parts_shop_gets_no_question_when_the_model_says_its_wishes_fit():
-    text = "a website for my spare parts shop with prices of parts and a way to send an order"
-    parts = IntakeItem(fit_decision="fits", text="prices of parts", kind="feature", evidence="prices of parts", candidate_feature_id="product-grid")
-    order = IntakeItem(fit_decision="fits", text="send an order", kind="feature", evidence="send an order", candidate_feature_id="order-request")
-    c = grounded(text, intake(business_type="spare parts shop", goal="Sell parts", items=[parts, order],
-                              core_feature_id="product-grid", core_evidence="prices of parts"))
-    assert c.wish_talks == [] and slots.open_gaps(c, CAT, Limits()) == []          # no word in "spare" asks anything
-    assert "services-price-list" not in {m.feature_id for m in c.matches}
-
-
-# ---------------------------------------------------------------- 2.4 how an agreed wish is built
-CAFE = "a website for my cafe. I want a loyalty card: customers get a stamp each visit and the 10th coffee is free"
-LOYALTY = IntakeItem(fit_decision="fits", text="loyalty card", kind="feature", evidence="I want a loyalty card", build="custom",
-                     fit_evidence=["customers get a stamp each visit"], agreed_name="Loyalty stamp card",
-                     agreed_description="Shows how many stamps a customer needs; the 10th coffee is free.",
-                     cannot_promise=["Stamps are counted by the staff, not online."])
-
-
-def cafe(*items) -> IntakeOutput:
-    return intake(business_type="cafe", goal="Bring customers back", items=list(items))
-
-
-def test_w23_a_clearly_described_custom_wish_uses_the_agreed_name_and_description():
-    c = grounded(CAFE, cafe(LOYALTY))
-    assert item(c, "loyalty card").resolution == "custom" and c.wish_talks[0].outcome == "fits"
-    custom = next(f for f in briefs.draft_brief(c, CAT).features if f.tier == "custom")
-    assert custom.name == "Loyalty stamp card" and custom.description.startswith("Shows how many stamps")
-    assert custom.limitation == "Stamps are counted by the staff, not online."
-
-
-@pytest.mark.parametrize("change", [{"agreed_description": " "}, {"fit_evidence": ["a free car"]}])
-def test_w24_custom_without_a_description_or_the_owners_words_is_asked_about(change):
-    c = grounded(CAFE, cafe(LOYALTY.model_copy(update=change)))
-    assert item(c, "loyalty card").resolution == "talk" and grounding.custom_items(c) == []
-
-
-def test_w25_adapt_adds_the_library_part_with_the_one_change():
-    text = "a website for my clothes shop, show a size next to each price"
-    sizes = IntakeItem(fit_decision="fits", text="size next to each price", kind="feature", evidence="show a size next to each price",
-                       candidate_feature_id="product-grid", build="adapt", adapt_change="Show a size next to each price.",
-                       fit_evidence=["show a size next to each price"])
-    c = grounded(text, intake(business_type="clothes shop", goal="Sell clothes", items=[sizes]))
-    grid = next(f for f in briefs.draft_brief(c, CAT).features if f.id == "product-grid")
-    assert grid.adapt_note == "Show a size next to each price."
-    c = grounded(text, intake(business_type="clothes shop", goal="Sell clothes",
-                              items=[sizes.model_copy(update={"adapt_change": None})]))
-    assert item(c, "size next to each price").resolution == "talk"         # adapt without the change: ask
-
-
-def test_not_possible_needs_a_real_capability():
-    text = "a website for my cafe where customers pay online"
-    pay = IntakeItem(fit_decision="fits", text="pay online", kind="feature", evidence="customers pay online", build="not_possible",
-                     candidate_capability_id="online-payments", fit_evidence=["customers pay online"])
-    c = grounded(text, cafe(pay))
-    assert item(c, "pay online").resolution == "unsupported" and item(c, "pay online").resolved_to == "online-payments"
-    c = grounded(text, cafe(pay.model_copy(update={"candidate_capability_id": "made-up"})))
-    assert item(c, "pay online").resolution == "talk"
-
-
 # ---------------------------------------------------------------- 2.3 kind M through the graph
-def test_w16_no_questions_left_means_the_wish_is_left_out_and_told():
-    c = grounded(SALON, salon(MENU_ASK))
-    limits = Limits()
-    c.questions_used = limits.max_questions
-    assert slots.select_next(c, CAT, limits) == ("defaults", None)
-    assert slots.apply_defaults(c, CAT, limits) == []
-    assert item(c, "a menu").resolution == "left_out"
-    assert any(a.text == '"I also want a menu" left out' and "no questions left" in a.reason for a in c.assumptions)
-
-
-def test_w22_with_wish_talk_off_the_old_path_gives_the_same_result():
-    old = grounded(SALON, salon(MENU_ASK.model_copy(update={k: IntakeItem.model_fields[k].default for k in (
-        "fit_decision", "fit_question", "fit_reason")} | {"fit_feature_ids": [], "fit_evidence": []})))
-    off = grounded(SALON, salon(MENU_ASK), Limits(wish_talk=False))
-    assert off.wish_talks == [] and [m.feature_id for m in off.matches] == [m.feature_id for m in old.matches]
-    assert [(i.resolution, i.resolved_to) for i in off.requested_items] == [
-        (i.resolution, i.resolved_to) for i in old.requested_items]
-    assert briefs.draft_brief(off, CAT).features == briefs.draft_brief(old, CAT).features
-
-
 # ================================================================ Day 3 (D-308): later turns, the real conversation
 from agents import gateway  # noqa: E402
 from agents.gateway import InvalidOutputError  # noqa: E402
 
-TEA = "No, a real menu: we serve tea, coffee and snacks to waiting clients and I want to show it"
-
-
-def m_questions(graph, result, config, *replies) -> tuple[list[dict], dict]:
-    """Answer each kind M question with the next typed reply; returns the M questions asked and the last result."""
-    asked, replies = [], list(replies)
-    while (q := pending(result)) and q.get("kind") == "M":
-        asked.append(q)
-        result = reply(graph, config, q, kind="other", text=replies.pop(0))
-    return asked, result
-
-
-def line_for(screen: dict, asked: str) -> dict:
-    return next(line for line in screen["heard"] if line["asked"] == asked)
-
-
-# ---------------------------------------------------------------- 3.1 the wish call
-def test_wish_prompt_has_the_rules_and_shows_the_whole_talk():
-    rule = prompts.WISH_SYSTEM
-    for words in ("in your own words", "ONE short", "Never ask the same question again", "Stay polite",
-                  "do not mention the tone", "The latest clear statement wins", "do not answer that other topic",
-                  "understood: false", "owner_explained", "changed_mind", "is not a reason to ask", "build:"):
-        assert words in rule, words
-    assert prompts.PROMPT_VERSIONS["wish"] == "v1.3" and prompts.PROMPT_VERSIONS["answer"] == "v6.3"
-    business, features, unsupported = prompts.fit_blocks(
-        ClarificationState(business_type="ladies salon", business_words=["ladies salon in Johar Town"]), CAT)
-    user = prompts.wish_user(SALON, "I also want a menu", [("forge", MENU_QUESTION), ("owner", TEA)], 1, 2,
-                             ["services-price-list"], business, features, unsupported)
-    assert "THE BUSINESS SO FAR" in user and CAT.components["menu-catalog-grid"].description in user
-    assert "Why not:" in user and "Follow-up questions used: 1 of 2" in user
-    assert f"1. FORGE: {MENU_QUESTION}" in user and f"2. OWNER:\n<user_text>\n{TEA}\n</user_text>" in user
-    for word in ("businessTypes", "usualFor"):
-        assert word not in user
-
-
-def test_the_wish_decision_stays_on_the_strict_path_and_defaults_to_understood():
-    from agents import gateway
-    assert gateway.fits_strict(WishTurnDecision) and gateway.fits_strict(AnswerInterpretation)
-    d = WishTurnDecision(fit_decision="fits")
-    assert d.understood and not d.owner_explained and d.build == "library" and d.feature_ids == []
-
-
 # ---------------------------------------------------------------- 3.2 the turns (W-01 .. W-11, W-20)
-def test_follow_ups_run_out_after_the_owner_explained_so_it_is_added_as_asked():
-    c = grounded(SALON, salon(MENU_ASK))
-    talk = c.wish_talks[0]
-    talk.follow_ups_used = 1
-    talk.turns.append(WishTurn(who="owner", text=TEA))
-    still = WishTurnDecision(fit_decision="ask_what_you_mean", owner_explained=True, question="Drinks only, or food too?",
-                             evidence=["we serve tea, coffee and snacks"], reason="You serve tea to waiting clients")
-    wish.apply_turn(c, talk.item_id, still, SALON, CAT)
-    assert talk.status == "open" and talk.explained
-    talk.follow_ups_used = 2
-    wish.close_spent(c, Limits().max_wish_followups, CAT)
-    assert talk.outcome == "accepted" and "menu-catalog" in {m.feature_id for m in c.matches}
-
-
-def test_explained_needs_the_quote_in_a_reply_not_the_first_message():
-    c = grounded(SALON, salon(MENU_ASK))
-    talk = c.wish_talks[0]
-    talk.turns.append(WishTurn(who="owner", text="menu"))
-    claim = WishTurnDecision(fit_decision="ask_what_you_mean", owner_explained=True, evidence=["I also want a menu"],
-                             question="What should the menu show?")
-    wish.apply_turn(c, talk.item_id, claim, SALON, CAT)
-    assert not talk.explained                                       # only the first words, repeated: not explained
-    wish.run_out(c, talk.item_id, CAT, "We could not work out what it should do.")
-    assert talk.outcome == "left_out"
-
-
-def test_no_question_left_takes_the_same_ran_out_rule():
-    c = grounded(SALON, salon(MENU_ASK))
-    c.wish_talks[0].explained = True                       # even an explained wish with no question left...
-    c.wish_talks[0].turns.append(WishTurn(who="owner", text=TEA))
-    limits = Limits()
-    c.questions_used = limits.max_questions
-    slots.apply_defaults(c, CAT, limits)
-    assert c.wish_talks[0].outcome == "accepted"           # ...takes the same "ran out" rule: added as asked
-
-
-def test_wish_talk_off_opens_no_talk_so_no_wish_call_is_made():
-    c = grounded(SALON, salon(MENU_ASK), Limits(wish_talk=False))
-    assert c.wish_talks == [] and all(g.kind != "M" for g in slots.open_gaps(c, CAT, Limits(wish_talk=False)))
-
-
-# ---------------------------------------------------------------- 3.3 answers to other questions carry details and areas
 # ---------------------------------------------------------------- 3.4 - 3.6 the summary
-def test_w27_a_custom_part_is_shown_as_built_specially_with_what_it_will_not_do():
-    c = grounded(CAFE, cafe(LOYALTY))
-    line = next(h for h in briefs.heard_lines(c, CAT, briefs.draft_brief(c, CAT)) if h.asked == "loyalty card")
-    assert line.status == "Built specially for you"
-    assert line.detail.startswith("Loyalty stamp card: Shows how many stamps")
-    assert briefs.MADE_NEW in line.detail and "It will not: Stamps are counted by the staff, not online." in line.detail
-
-
-def test_an_adapted_part_says_what_was_changed_for_you():
-    text = "a website for my clothes shop, show a size next to each price"
-    sizes = IntakeItem(fit_decision="fits", text="size next to each price", kind="feature", evidence="show a size next to each price",
-                       candidate_feature_id="product-grid", build="adapt", adapt_change="Show a size next to each price.",
-                       fit_evidence=["show a size next to each price"])
-    c = grounded(text, intake(business_type="clothes shop", goal="Sell clothes", items=[sizes]))
-    line = next(h for h in briefs.heard_lines(c, CAT, briefs.draft_brief(c, CAT)) if h.asked == "size next to each price")
-    assert line.status == "Included" and "(changed for you: Show a size next to each price)" in line.detail
-
-
-def test_an_open_talk_stops_the_summary():
-    c = grounded(SALON, salon(MENU_ASK))
-    assert any(i.startswith("open wish talks: I also want a menu")
-               for i in briefs.code_checks(briefs.draft_brief(c, CAT), c, CAT, Limits()))
-
-
-# ---------------------------------------------------------------- W-19 a wish added on the summary screen
-def test_w19_a_wish_added_later_opens_a_talk_through_the_same_flow():
-    """The edit call does not judge fit yet (Day 4.1); an item that carries a judgement takes the same path."""
-    c = grounded(SALON, salon())
-    c.questions_used = 2
-    grounding.items_from_model(c, [MENU_ASK.model_copy(update={"evidence": "add a food menu", "text": "a food menu",
-                                                               "fit_evidence": ["add a food menu"]})],
-                               "add a food menu", CAT)
-    grounding.ground_items(c, CAT, Limits())
-    action, q = slots.select_next(c, CAT, Limits())
-    assert action == "ask" and q.kind == "M" and q.text == MENU_QUESTION
-    c.questions_used = Limits().max_questions                           # none left: the "ran out" rule
-    slots.apply_defaults(c, CAT, Limits())
-    assert item(c, "a food menu").resolution == "left_out"
-
-
 # ================================================================ Day 4 (D-309): edits, plan stage, build result
-from agents.clarification.schemas import EditInterpretation as _Edit  # noqa: E402,F811
-from test_clarification_flow import OWNER_REQUESTS, recorded_intake  # noqa: E402
-
-FOOD_MENU = MENU_ASK.model_copy(update={"text": "a food menu", "evidence": "add a food menu",
-                                        "fit_evidence": ["add a food menu"]})
-
-
-def to_summary_then_edit(graph, monkeypatch, edit: _Edit, turns=None):
-    """A salon request to the summary, then "Change something" with the given edit reading."""
-    monkeypatch.setattr(nodes, "call_structured", fake_model({
-        IntakeOutput: salon(), GeneratedTests: generated_tests_for_every_feature, BriefReview: BriefReview(),
-        AnswerInterpretation: never_called, WishTurnDecision: turns or never_called, _Edit: edit}))
-    result, config = start(graph, SALON)
-    screen = to_summary(graph, result, config)
-    return graph.invoke(Command(resume={"decision": "edit", "edit_text": "add a food menu",
-                                        "theme_id": screen["theme_selected"]}), config), config
-
-
-# ---------------------------------------------------------------- 4.1 the edit call judges fit too
-def test_edit_prompt_has_the_same_fit_rule_and_the_fit_blocks():
-    assert prompts._FIT_RULE in prompts.EDIT_SYSTEM and prompts._FIT_RULE in prompts.INTAKE_SYSTEM
-    assert prompts.PROMPT_VERSIONS["edit"] == "v6.4"
-    user = prompts.edit_user([{"id": "booking", "name": "Booking"}], "add a food menu", "FEATURES", "CANNOT",
-                             "Business (your earlier label): salon")
-    assert user.index("THE BUSINESS SO FAR") < user.index("FEATURE LIST") < user.index("UNSUPPORTED LIST") \
-        < user.index("<user_text>\nadd a food menu")
-    old = prompts.edit_user([], "x", "FEATURES")                              # no blocks: as before
-    assert "THE BUSINESS SO FAR" not in old and "UNSUPPORTED LIST" not in old
-
-
-def test_w19_with_wish_talk_off_an_edit_wish_takes_todays_path():
-    c = grounded(SALON, salon(), Limits(wish_talk=False))
-    grounding.items_from_model(c, [FOOD_MENU], "add a food menu", CAT)
-    grounding.ground_items(c, CAT, Limits(wish_talk=False))
-    assert c.wish_talks == [] and item(c, "a food menu").resolution == "feature"
-    assert "menu-catalog" in {m.feature_id for m in c.matches}
-
-
-def test_an_edit_item_that_simply_fits_is_added_as_today():
-    c = grounded(SALON, salon())
-    plain = IntakeItem(fit_decision="fits", text="a gallery", kind="feature", evidence="add a gallery", candidate_feature_id="gallery")
-    grounding.items_from_model(c, [plain], "add a gallery", CAT)
-    grounding.ground_items(c, CAT, Limits())
-    assert item(c, "a gallery").fit is None and item(c, "a gallery").resolution == "feature"
-
 
 # ---------------------------------------------------------------- KI-67 rough edges
-# ---------------------------------------------------------------- W-26 custom parts that need payment or login
-@pytest.mark.parametrize("description,cap", [
-    ("A card that shows the stamps; customers pay online for the deposit.", "online-payments"),
-    ("Members log in to see how many stamps they have.", "user-accounts-login"),
-    ("Each customer opens their account page to see the stamps.", "user-accounts-login"),
-])
-def test_w26_a_custom_part_that_needs_payment_or_login_is_not_possible(description, cap, caplog):
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        c = grounded(CAFE, cafe(LOYALTY.model_copy(update={"agreed_description": description})))
-    card = item(c, "loyalty card")
-    assert card.resolution == "unsupported" and card.resolved_to == cap and grounding.custom_items(c) == []
-    assert "custom_capability" in caplog.text
-    brief = briefs.draft_brief(c, CAT)
-    line = next(h for h in brief.heard if h.asked == "loyalty card")
-    assert line.status == "Not possible" and not any(f.tier == "custom" for f in brief.features)
-
-
-def test_w26_what_a_custom_part_will_not_do_is_not_read_as_a_need():
-    c = grounded(CAFE, cafe(LOYALTY.model_copy(update={"cannot_promise": ["No online payments or log in."]})))
-    assert item(c, "loyalty card").resolution == "custom"
-
-
 # ---------------------------------------------------------------- 4.2 a plan change that does not fit the business
 def test_fix_prompt_refuses_a_change_that_does_not_fit_and_says_so_in_unsure():
     from agents.planning import prompts as plan_prompts
@@ -722,40 +203,6 @@ def test_part_outcomes_survive_strict_checkpoint_serialisation():
 
 
 # ---------------------------------------------------------------- 4.3 the owner set R1-R12 with the wish talk on
-def _two_ways(request: dict) -> list[dict]:
-    """The recorded items with two different features equally likely (not one kind of section, Day 4)."""
-    return [i for i in request["intake"]["items"]
-            if i.get("alternative") and not grounding.same_kind(i["feature"], i["alternative"], CAT)]
-
-
-def first_look(_user) -> WishTurnDecision:
-    """D-310: the wish call's first look at a wish read as "fits" with two features equally likely: it asks."""
-    return WishTurnDecision(fit_decision="ask_what_you_mean", reason="Two parts could show this.",
-                            question="Should this be a page about your team, or answers to the questions you get?")
-
-
-def _with_fit_fields(request: dict) -> IntakeOutput:
-    """The recorded reading with the new fields filled the way a model that judged every wish to fit would."""
-    out = recorded_intake(request)
-    for it in out.items:
-        it.fit_decision, it.fit_reason, it.fit_evidence = "fits", "It suits this business.", [it.evidence]
-    out.business_words = [out.items[0].evidence] if out.items else []
-    return out
-
-
-def _drive_with_replies(graph, config, result, replies: list[str]) -> tuple[list[dict], dict | None]:
-    """Like the metrics driver, but a wish question (kind M) gets the next typed reply."""
-    asked = []
-    for _ in range(12):
-        q = pending(result)
-        if not q or q.get("type") != "question":
-            return asked, q if q and q.get("type") == "confirmation" else None
-        asked.append(q)
-        result = (reply(graph, config, q, kind="other", text=replies.pop(0)) if q.get("kind") == "M"
-                  else graph.invoke(Command(resume=metrics.pick(q)), config))
-    return asked, None
-
-
 from test_clarification_flow import metrics  # noqa: E402
 
 
@@ -768,75 +215,9 @@ UNCLEAR = " I also want something special for my regular customers."
 # talk (P4). These tests replay those model outputs offline.
 
 P1_TEXT = "Ladies hair salon in Johar Town. Clients book haircuts and facials. I want a menu on the site."
-P1_BOOK = IntakeItem(fit_decision="fits", text="book haircuts and facials", kind="feature",
-                     evidence="Clients book haircuts and facials", candidate_feature_id="booking")
 OWN_QUESTION = "When you say menu, do you mean a list of your services and their prices, or something else?"
-FIRST_LOOK_ASK = WishTurnDecision(fit_decision="ask_what_you_mean", feature_ids=["services-price-list", "menu-catalog"],
-                                  question=OWN_QUESTION, reason="A menu is unusual for a salon.")
-
-
-def p1(menu: IntakeItem) -> IntakeOutput:
-    return intake(business_type="ladies hair salon", goal="Let clients view the salon menu and book",
-                  business_words=["Ladies hair salon in Johar Town"], items=[P1_BOOK, menu],
-                  facts=[IntakeFact(key="location", value="Johar Town", evidence="in Johar Town")])
-
-
-def menu_item(**kw) -> IntakeItem:
-    return IntakeItem(text="a menu on the site", kind="feature", evidence="I want a menu on the site", **kw)
-
-
-TWO_WAYS = menu_item(fit_decision="fits", candidate_feature_id="services-price-list",
-                     alternative_feature_id="menu-catalog")                  # what P1 and P2 got
-NO_JUDGEMENT = menu_item(candidate_feature_id="menu-catalog")                 # what P3 got when the model left it out
-
-
 def logged(caplog, tag: str) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.name == "forge.fallback" and f"[{tag}]" in r.getMessage()]
-
-
-def test_d310_fit_decision_is_required_in_the_schema_the_model_gets():
-    from openai.lib._parsing._completions import type_to_response_format_param
-    item_schema = IntakeOutput.model_json_schema()["$defs"]["IntakeItem"]
-    assert "fit_decision" in item_schema["required"] and "default" not in item_schema["properties"]["fit_decision"]
-    strict = type_to_response_format_param(IntakeOutput)["json_schema"]["schema"]["$defs"]["IntakeItem"]
-    assert "fit_decision" in strict["required"] and "default" not in strict["properties"]["fit_decision"]
-    assert "fits" not in str(item_schema["properties"]["fit_decision"].get("default", ""))
-    assert gateway.fits_strict(EditInterpretation)                      # the edit stays on the strict path
-
-
-def test_d310_prompts_ask_for_a_judgement_on_every_item_and_tie_two_features_to_a_question():
-    rule = prompts.INTAKE_SYSTEM
-    assert "required for EVERY item" in rule and "the usual case" not in rule
-    assert "when you set alternative_feature_id, the meaning is unclear: ask" in rule
-    assert "nor an item you ask about" in rule                            # the goal leaves an asked wish out
-    assert "required for EVERY item" in prompts.EDIT_SYSTEM
-    assert "LEFT OUT" in prompts.REVIEW_SYSTEM and "goal:" in prompts.REVIEW_SYSTEM
-    assert "visitors must say where" in prompts.WISH_SYSTEM
-    first = prompts.wish_user("req", "a menu", [], 0, 2, [], "", "", "")
-    assert "nothing yet" in first and "first look" in first
-    assert "nothing yet" not in prompts.wish_user("req", "a menu", [("forge", "Q?")], 1, 2, [], "", "", "")
-    assert (prompts.PROMPT_VERSIONS["review"], prompts.PROMPT_VERSIONS["wish"]) == ("v6.3", "v1.3")
-
-
-def test_d310_grounding_alone_never_leaves_a_two_way_wish_for_the_old_question(caplog):
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        c = grounded(P1_TEXT, p1(TWO_WAYS))                                 # no node, so no first look: the safety net
-    menu = item(c, "a menu on the site")
-    assert menu.resolution == "talk" and all(g.kind != "C" for g in slots.open_gaps(c, CAT, Limits()))
-    assert c.wish_talks[0].feature_ids == ["services-price-list", "menu-catalog"]
-    assert logged(caplog, "wish_fit") and logged(caplog, "wish_question")
-    assert "wish_talk" in c.risk_flags
-
-
-def test_d310_the_models_own_judgement_is_logged_too(caplog):
-    with caplog.at_level(logging.WARNING, logger="forge.fallback"):
-        grounded(SALON, salon(MENU_ASK))
-    assert any(m.startswith("model decided [wish_fit]") and "ask_what_you_mean" in m
-               for m in logged(caplog, "wish_fit"))
-
-
-LEFT_OUT_REVIEW = BriefReview(missed_requests=["a menu", "ladies salon in Johar Town", "a gallery of my work"],
-                              goal="Let clients see the salon and book a time online.")
 
 
 def test_d310_with_the_talk_off_the_review_filter_is_as_before():
@@ -844,9 +225,3 @@ def test_d310_with_the_talk_off_the_review_filter_is_as_before():
     assert not profile.covered(c, "ladies salon in Johar Town")
     assert profile.covered(c, "ladies salon in Johar Town", told=True)
 
-
-def test_d310_the_review_sees_what_was_left_out():
-    c = grounded(SALON, salon(MENU_ASK))
-    wish.leave_out(c, item(c, "a menu").item_id, "You chose to leave it out.")
-    view = briefs.brief_view_for_model(briefs.draft_brief(c, CAT))
-    assert view["LEFT OUT"] == ["a menu"]

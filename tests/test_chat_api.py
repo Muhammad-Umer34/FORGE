@@ -153,7 +153,7 @@ def test_the_run_config_carries_the_switch_and_the_chat_model(monkeypatch):
     monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", True)
     config = routes._run_config()
     assert config.limits.chat_agent is True and "clarification_chat" in config.model_per_task
-    assert config.prompt_versions["clarification.chat"] == "v1.4"
+    assert config.prompt_versions["clarification.chat"] == "v2.0"
     monkeypatch.setattr(settings, "FORGE_CHAT_AGENT", False)
     assert routes._run_config().limits.chat_agent is False
 

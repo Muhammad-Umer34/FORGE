@@ -40,10 +40,10 @@ REPLIES = {
         "need: what it's for and what visitors should be able to do."
     ),
     "about_forge": (
-        "FORGE turns a plain description into a website. You describe it, answer a few quick questions, "
+        "FORGE turns a plain description into a website. You describe it, chat about anything unclear, "
         "confirm a summary, and FORGE plans and builds it. It makes small-to-medium sites, for example to "
-        "show products or a menu, take bookings, show your work, or tell people about your business. "
-        "It can't take online payments, user logins or online-store checkouts yet."
+        "show products or a menu, take orders or bookings, show your work, or tell people about what you do. "
+        "It does not take online payments, user logins or online-store checkouts."
     ),
     "off_topic": (
         "I can only help with building websites, so I can't answer that. If you have a website in mind, "

@@ -209,7 +209,6 @@ from types import SimpleNamespace  # noqa: E402
 
 from pydantic import BaseModel  # noqa: E402
 
-from agents.clarification.schemas import AnswerInterpretation, IntakeOutput  # noqa: E402
 from agents.planning.schemas import DataDesign  # noqa: E402
 
 
@@ -289,18 +288,6 @@ def test_a_small_schema_gets_strict_output_with_the_tasks_settings(claude):
     assert request["max_tokens"] == 8_000 and request["extra_body"]["cache_control"] == {"type": "ephemeral"}
     assert request["system"] == "system" and request["messages"] == [{"role": "user", "content": "user"}]
     assert usage.cost_usd == pytest.approx((1_000 * 2.0 + 500 * 10.0) / 1e6)
-
-
-def test_a_large_schema_is_answered_through_the_checked_tool(claude):
-    assert not gateway.fits_strict(DataDesign) and gateway.fits_strict(AnswerInterpretation)
-    assert not gateway.fits_strict(IntakeOutput)          # within the counts, but the API cannot compile it
-    fake = claude(("tool", {"recipes": "not a list"}), ("tool", DataDesign().model_dump(mode="json")))
-    result, usage = gateway.call_structured("planning", DataDesign, "s", "u")
-    first, retry = fake.requests
-    assert isinstance(result, DataDesign) and usage.calls == 2               # one corrective retry
-    assert first["tools"][0]["name"] == "answer" and first["tool_choice"] == {"type": "auto"}
-    assert "thinking" not in first and first["output_config"] == {"effort": "medium"}
-    assert "did not match the required JSON schema" in retry["messages"][-1]["content"]
 
 
 def test_a_cut_off_answer_gets_the_corrective_retry(claude):

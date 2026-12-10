@@ -277,7 +277,8 @@ def test_the_summary_shows_the_reason_and_offer_the_agent_gave_not_the_nearest_e
     assert unsupported.alternative_text == "Customers send the photo to you on WhatsApp."
     brief = briefs.draft_brief(b.c, CAT)
     line = next(h for h in briefs.heard_lines(b.c, CAT, brief) if h.asked == "Prescription photo upload")
-    assert line.status == "Not possible" and line.detail == "Customers send the photo to you on WhatsApp."
+    assert line.status == "Not possible" and line.detail == ("The site cannot take file uploads in a form. Instead: Customers send the photo to you on "
+                                                        "WhatsApp. The rest of your site is built as planned.")   # D-461
     # without its own words the entry's wording is still used
     b2 = box("I want online card payments for the cake orders")
     call(b2, "note_not_included", capability_id="online-payments", asked="card payments", owner_words="online card payments")

@@ -22,6 +22,13 @@ Dates are the commit dates in git.
 - Left: custom parts still have no data (Phase 3 adds `@/lib/site-data` to the allow-list); no paid run.
 
 ---
+## 2026-12-11 · Plan B phase 3, finished: dead code out, defaults as suggestions (D-463, D-464)
+
+- Removed the fixed-question code that D-458 had only unhooked (prompts, slot questions, apply_defaults, wish talks, reference guesser, intake schemas) and the tests that drove it.
+- Baseline defaults are now tick-box suggestions once the owner asked for parts; refusal lines say why, the nearest thing and that the rest is built; custom parts can be removed; draft notes stripped from reasons.
+- Closed KI-08, KI-10, KI-13, SL-12, SL-14.
+- Offline suite: 1202 passed, 23 failed (the same 23 build-side failures as forge-next), 184 skipped. tests/test_chat_phase3.py: 51 tests.
+
 ## 2026-12-11 · Plan B phase 3: one chat path, driven by context (D-458–462)
 
 - Removed the fixed-question path from the clarification graph and nodes; the chat agent is the only way in. Deleted the 61 tests that drove that path (test_clarification_flow, test_wish_conversations, and one each in the profile, chat graph and chat API tests).

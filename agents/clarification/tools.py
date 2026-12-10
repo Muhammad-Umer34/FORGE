@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 
 from agents import theming
 from agents.catalogue import Catalogue
+from agents.clarification.policy import owner_reason
 from agents.clarification import brief as briefs
 from agents.clarification import grounding, profile, slots, wish
 from agents.clarification.grounding import evidence_found
@@ -119,7 +120,7 @@ class RecordFact(BaseModel):
     owner_words: str = Field(description="Exact words from the owner that show it.")
     certain: bool = Field(default=True, description="False if the owner only hinted at it.")
     name: Optional[str] = Field(default=None, description="item_price and item_minutes: the item's name as written.")
-    number: Optional[float] = Field(default=None, description="item_price: rupees; item_minutes: minutes.")
+    number: Optional[float] = Field(default=None, description="item_price: the price as a plain number; item_minutes: minutes.")
     day: Optional[str] = Field(default=None, description="open_hours: the day.")
     opens: Optional[str] = Field(default=None, description="open_hours: HH:MM in 24 hours.")
     closes: Optional[str] = Field(default=None, description="open_hours: HH:MM in 24 hours.")
@@ -314,7 +315,7 @@ class AddPart(BaseModel):
 
 
 class RemovePart(BaseModel):
-    id: str = Field(description="A ready part's id, or the title of a visitor page.")
+    id: str = Field(description="A ready part's id, a custom part's name, or the title of a visitor page.")
     owner_words: str = Field(description="Exact words from the owner asking to take it off.")
 
 
@@ -332,7 +333,7 @@ class Record(BaseModel):
     sizes: str = Field(default="", description="fact count: the id of the ready part on the site whose list it sizes, or empty.")
     certain: bool = Field(default=True, description="fact: False if the owner only hinted at it.")
     name: Optional[str] = Field(default=None, description="item_price, item_minutes: the item's name.")
-    number: Optional[float] = Field(default=None, description="item_price: rupees; item_minutes: minutes.")
+    number: Optional[float] = Field(default=None, description="item_price: the price as a plain number; item_minutes: minutes.")
     day: Optional[str] = Field(default=None, description="open_hours: the day.")
     opens: Optional[str] = Field(default=None, description="open_hours: HH:MM.")
     closes: Optional[str] = Field(default=None, description="open_hours: HH:MM.")
@@ -467,6 +468,14 @@ class _SevenTools:
     def remove_part(self, a: RemovePart) -> ToolResult:
         if a.id in self.cat.features:
             return self.remove_feature(RemoveFeature(feature_id=a.id, owner_words=a.owner_words))
+        wanted = a.id.strip().lower()
+        custom = next((i for i in grounding.custom_items(self.c)
+                       if wanted in {(i.fit.agreed_name or "").lower() if i.fit else "", i.text.lower()}), None)
+        if custom is not None:                                         # KI-13: a custom part can be taken off too
+            if not self._said(a.owner_words):
+                return self._not_said()
+            custom.resolution = "dropped_by_user"
+            return ToolResult(f"Saved: the custom part '{custom.fit.agreed_name if custom.fit else custom.text}' is off the site.")
         return self.remove_visitor_call(RemoveVisitorCall(title=a.id, owner_words=a.owner_words))
 
     def record(self, a: Record) -> ToolResult:
@@ -667,7 +676,7 @@ class Toolbox(_SevenTools):
     def _cannot_text(self, cap) -> str:
         features = [self.cat.features[f].name + f" ({f})" for f in cap.alternative_feature_ids if f in self.cat.features]
         offer = f" What FORGE can do instead: {cap.alternative_text}" if cap.alternative_text else ""
-        return (f"{cap.capability_id} is on the cannot list. {cap.reason}{offer}"
+        return (f"{cap.capability_id} is on the cannot list. {owner_reason(cap.reason)}{offer}"
                 + (f" Closest features: {', '.join(features)}." if features else ""))
 
     def _on_site(self) -> set[str]:

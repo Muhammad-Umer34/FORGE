@@ -94,3 +94,47 @@ def test_readiness_needs_only_a_purpose():
 def test_the_graph_has_only_the_chat_path():
     nodes = set(build_clarification_graph().get_graph().nodes) if callable(build_clarification_graph) else set()
     assert "agent_turn" in nodes and not {"intake", "select_question", "ask_user", "interpret_answer"} & nodes
+
+
+def test_draft_notes_never_reach_the_owner():                                   # SL-14
+    from agents.clarification.policy import owner_reason
+    assert owner_reason("Forms store submissions. Confirm whether email notifications exist.") == "Forms store submissions."
+    b = box("Send every form to my Google Sheet automatically.")
+    cap = CAT.capabilities["automation-webhooks-spreadsheet-sync"]
+    assert "Confirm" not in b._cannot_text(cap)
+
+
+def test_a_refusal_says_why_the_nearest_thing_and_that_the_rest_is_built():
+    b = box("I run a bakery. Customers should pay by card online.")
+    call(b, "save_business", owner_words="I run a bakery", what="bakery", goal="Show cakes")
+    call(b, "flag", kind="not_included", text="card payments", reason="", owner_words="pay by card online",
+         capability_id="online-payments")
+    line = next(h for h in briefs.draft_brief(b.c, CAT).heard if h.asked == "card payments")
+    assert line.status == "Not possible" and "rest of your site is built" in line.detail
+
+
+def test_a_custom_part_can_be_removed():                                        # KI-13
+    b = box("I want a fee calculator. Actually remove the fee calculator.")
+    call(b, "add_part", kind="custom", owner_words="I want a fee calculator", name="Fee calculator", shows="fees",
+         visitor_action="Visitors pick subjects", page="Fees")
+    assert not refused(call(b, "remove_part", id="Fee calculator", owner_words="remove the fee calculator"))
+    call(b, "save_business", owner_words="I want a fee calculator", what="tuition", goal="Show fees")
+    assert not [f for f in briefs.draft_brief(b.c, CAT).features if f.tier == "custom"]
+
+
+def test_baseline_defaults_are_suggested_not_added_once_the_owner_asked_for_parts():   # D-463
+    from agents.clarification import grounding
+    from agents.state import Limits
+    b = box("A bakery. Customers order cakes on the site.")
+    call(b, "save_business", owner_words="A bakery", what="bakery", goal="Take cake orders")
+    call(b, "add_part", kind="library", feature_id="order-request", owner_words="Customers order cakes on the site")
+    on_site = dict(grounding.site_feature_ids(b.c, CAT))
+    grounding.propose_extras(b.c, CAT, Limits())
+    suggested = {e.feature_id for e in b.c.proposed_extras}
+    assert "about-story" not in on_site and "about-story" in suggested
+
+
+def test_an_email_or_shop_name_in_the_chat_is_never_a_style_reference():      # KI-10
+    b = box("Email me at info@cakes.pk, we also sell on Daraz.pk store.")
+    call(b, "save_business", owner_words="we also sell on Daraz.pk store", what="bakery", goal="Show cakes")
+    assert b.c.reference_url is None and briefs.draft_brief(b.c, CAT).style_reference is None
