@@ -1534,3 +1534,13 @@ notes in `FORGE-DOCUMENTS/Implementation details - 01/02`.
 **What** One `.env`, package imports, own venv with pinned requirements, CORS from settings, no human
 escalation, research kept outside the codebase → **D-001 – D-008**. Clarification Agent v6 designed
 (16 flaws of v5 fixed).
+
+## 2026-12-11 — acceptance: 12/12 with every switch on (D-471 to D-476)
+
+Ran the 12 unusual requests end to end (chat, plan, build, integration, live form check) on a local Postgres with all
+five switches on, including `FORGE_ASYNC_STEPS`. Three full runs and two reruns; each failure was fixed in code with a
+test: code-decided refusals (D-471), the Windows date format (D-472), the runner (D-473), the availability route check,
+gate reasons and duplicate custom parts (D-474), one-page sites and de-duplicated form schemas (D-475), optional fields,
+links to missing pages, real row ids in the backend gate and an order's own `items` field (D-476). Report:
+`docs/eval-runs/acceptance-2026-12-11-final.md`. Average cost per site $0.013. Open: planning time (median 33.5 s),
+model requests per owner message (3.7), and the cost of the Sonnet fallback.

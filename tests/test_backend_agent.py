@@ -170,3 +170,20 @@ def test_a_field_named_like_the_consent_box_is_written_once():
         {"name": "consent", "kind": "boolean", "label": "I agree", "required": True}]}
     out = schemas_ts({"s1": spec})
     assert out.count("email:") == 1 and out.count("consent:") == 1
+
+
+def test_the_gate_chooses_rows_the_database_really_holds():
+    """Acceptance run U12 (D-476): the order's cake was a sample id the cakes table did not have."""
+    from agents.backend_generator.gate import _real_refs
+
+    class Site:
+        @staticmethod
+        def list_public(storage, table, conn):
+            return [{"id": "11111111-1111-1111-1111-111111111111", "name": "Chocolate"}] if table == "cakes" else []
+
+    spec = {"table": "orders", "fields": [{"name": "customer_name", "kind": "text"}],
+            "items": {"table": "order_items", "fields": [
+                {"name": "cake", "kind": "reference", "list": {"table": "cakes", "label": "name"}},
+                {"name": "quantity", "kind": "number"}]}}
+    out = _real_refs({"customer_name": "Ali", "items": [{"cake": "sample-id", "quantity": 2}]}, spec, Site, None, None)
+    assert out == {"customer_name": "Ali", "items": [{"cake": "11111111-1111-1111-1111-111111111111", "quantity": 2}]}

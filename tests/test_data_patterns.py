@@ -163,3 +163,20 @@ def test_the_contract_carries_the_public_allow_list_and_status_is_not_a_visitor_
     assert table["public_status"] == "Shown" and table["public_columns"] == ["name", "rating", "comment"]
     assert not next(c for c in table["columns"] if c["name"] == "status")["visitor"]
     assert not any(c["name"] == "visible" for c in table["columns"])      # nothing a visitor could use to publish
+
+
+def test_an_order_with_item_lines_has_no_items_field_of_its_own():
+    """Acceptance run U03 (D-476): orders had an 'items' field and item lines, and both arrived as `items`."""
+    from types import SimpleNamespace
+    from agents.planning.data_patterns import reshape
+    from agents.state import DataEntity, DataField
+    orders = DataEntity(name="orders", label="Orders", fields=[
+        DataField(name="customer_name", label="Name", type="text"),
+        DataField(name="items", label="Items", type="reference", reference="products", multiple=True)])
+    lines = DataEntity(name="order_items", label="Order items", fields=[
+        DataField(name="order", label="Order", type="reference", reference="orders"),
+        DataField(name="quantity", label="Quantity", type="number")])
+    products = DataEntity(name="products", label="Products", role="catalogue",
+                          fields=[DataField(name="name", label="Name", type="text")])
+    kept, problems = reshape([orders, lines, products], SimpleNamespace())
+    assert [f.name for f in next(e for e in kept if e.name == "orders").fields] == ["customer_name"] and not problems

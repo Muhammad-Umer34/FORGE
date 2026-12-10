@@ -92,6 +92,21 @@ live = the real model (proves the whole), run with `scripts/run_clarification_ev
 | C2 | 2026-12-06 | Live (OpenRouter, as set in .env) | 12 | 1 (R11, an item question the recorded reading did not need) | 48 / 53 (91%; lines worded and marked as the model chose, 5 differ) | 0 |
 | C3 | 2026-12-06 | Live, R1 only, after fix round 1 (D-293) | 1 | 0 (0 questions asked) | 9 / 9 lines, "Please check" empty | 0 |
 
+### End-to-end acceptance (chat to a working site)
+
+The 12 unusual requests of `scripts/unusual_requests.json`, built end to end by `scripts/run_acceptance.py` with every
+switch on (chat agent, preview, build gate, database, background steps) on local PostgreSQL. A request passes when
+nothing it asked for was wrongly refused, no part is doubled, the plan is approved, the site builds, every integration
+check passes and, for a site with forms, a test submission is saved through the site. Report:
+`eval-runs/acceptance-2026-12-11-final.md`.
+
+| Date | Run | Pass | Cost per site (avg / max) | Planning (median) | Build (median) | What changed the numbers |
+|---|---|---|---|---|---|---|
+| 2026-12-11 | chat and plan only | 9/12 | – | 54 s | – | Baseline: 3 wrongful refusals (U01, U03, U04) |
+| 2026-12-11 | full 1 | 9/12 | $0.013 / – | 38 s | 40 s | D-471 (code decides refusals) fixed the 3; new: an availability check, a backend gate save, a repeated question |
+| 2026-12-11 | full 2 | 11/12 | – | – | – | D-474 fixed those; U08 failed on a doubled form field |
+| 2026-12-11 | full 3 + reruns | **12/12** | $0.013 / $0.048 | 33.5 s | 46 s | D-475 and D-476 (one-page sites, links to missing pages, real row ids in the gate, an order's own `items` field). The two costly runs are the Sonnet fallback (KI-80) |
+
 ## 2. Issues met and how they were fixed
 
 Newest first. **Found by**: how the issue showed up. Each fix links to its decision. The step-by-step path behind

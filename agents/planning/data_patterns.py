@@ -7,6 +7,7 @@ model, writes each rule's plain-English sentence, and checks that a data model o
 """
 import json
 import re
+import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,8 @@ _PERSONAL = re.compile(r"(^|_)(name|email|phone|address)($|_)")
 # Recipes mark the yes/no field that hides a row ("hides_row", D-304). A field the model or the owner adds has no
 # mark, so these names still mark it, as before; stored tables from before D-304 are read with the same names.
 HIDES_ROW_NAMES = ("visible", "available", "open")
+
+logger = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -264,6 +267,7 @@ def build(design, locked: dict[str, str], status_steps: dict[str, list[str]] | N
             problems.append(f"a {x.rule.kind} rule is for '{x.entity}', which the plan does not have")
         else:
             e.rules.append(x.rule.to_rule())
+    drop_items_field(entities)
     problems += apply_status_steps(entities, status_steps or {}, {k: v for inst in instances for k, v in (inst.get("names") or {}).items() if v})
     finish(entities)
     problems += owner_rules_kept(entities, getattr(design, "owner_rules", []) or [], owner_rules or [])
@@ -345,13 +349,25 @@ def reshape(entities: list[DataEntity], design) -> tuple[list[DataEntity], list[
     for x in getattr(design, "optional_fields", []) or []:   # a standard field this business does not insist on (D-403)
         e = next((k for k in kept if k.name == x.entity), None)
         f = next((g for g in e.fields if g.name == x.field), None) if e else None
-        if not f:
-            problems.append(f"optional_fields names '{x.entity}.{x.field}', which the plan does not have")
+        if not f:                       # nothing to make optional: no reason to stop the plan (D-476, acceptance U03)
+            logger.info("optional_fields names %s.%s, which the plan does not have; skipped", x.entity, x.field)
         elif f.locked:
             problems.append(f"'{x.entity}.{x.field}' was set by the owner's answers and can't be made optional")
         else:
             f.required = False
+    drop_items_field(kept)
     return kept, problems
+
+
+def drop_items_field(entities: list[DataEntity]) -> None:
+    """D-476 (acceptance U03): a record's item lines (order_items of orders) are sent as `items`, so a record that has
+    them keeps no field of its own named items; both would arrive under the same name."""
+    for e in entities:
+        has_lines = any(c.role == "submission" and c.name != e.name and
+                        any(f.type == "reference" and f.reference == e.name for f in c.fields) for c in entities)
+        if has_lines and any(f.name == "items" for f in e.fields):
+            e.fields = [f for f in e.fields if f.name != "items"]
+            logger.info("%s has item lines, so its own 'items' field was dropped", e.name)
 
 
 def apply_status_steps(entities: list[DataEntity], steps_by_table: dict[str, list[str]], renames: dict[str, str]) -> list[str]:

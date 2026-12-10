@@ -22,6 +22,7 @@ import asyncio
 import json
 import sys
 import time
+import traceback
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -269,7 +270,8 @@ async def main() -> None:
                 user, project = rie.throwaway_project(url, case["id"])
             row = await run_one(graph, case, project or "acceptance", build)
         except Exception as error:                             # a crash is a result too
-            row = {"id": case["id"], "fatal": f"{type(error).__name__}: {error}"[:300]}
+            row = {"id": case["id"], "fatal": f"{type(error).__name__}: {error}"[:300],
+                   "traceback": traceback.format_exc()[-4000:]}
         finally:
             preview.stop_all()
             if user:
