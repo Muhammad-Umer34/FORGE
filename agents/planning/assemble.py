@@ -179,8 +179,9 @@ def _components(site: SiteDesign, brief: ClarifiedBrief, cat: Catalogue,
            for sid, cid, fid in fixed.site_wide(brief, cat)]
     limitations = {f.id: f.limitation for f in brief.features}
     calls = {c.call_id: c for c in brief.visitor_calls} if planner_owns_visitor_pages() else {}
+    no_hero = bool(site.no_hero_reason.strip())        # D-402: the brief asked for no banner; Home gets a plain title
     for page in site.pages:
-        first = (fixed.HERO if page.page_id == "home"
+        first = (fixed.HERO if page.page_id == "home" and not no_hero
                  else (section_id(page.page_id, "header"), *fixed.PAGE_HEADER))
         out.append(PlannedComponent(section_id=first[0], page=page.page_id, role="layout",
                                     component_id=first[1], feature_id=first[2]))
@@ -591,6 +592,8 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
         direction=site.direction or DesignDirection(),
         assumptions=list(brief.assumptions)            # what was decided for the user before planning (D-219)
         + [Assumption(text=u, reason="Chosen while planning the site") for u in site.unsure]
+        + ([Assumption(text="Home starts with a plain title instead of a big banner", reason=site.no_hero_reason.strip())]
+           if site.no_hero_reason.strip() else [])
         + unplanned_changes(brief, comps),
         accessibility=list(fixed.ACCESSIBILITY_RULES),
     )

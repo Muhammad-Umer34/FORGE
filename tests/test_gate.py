@@ -34,10 +34,27 @@ def _builder():
     return build, calls
 
 
+def patch_reply(user_prompt: str, new: str) -> str:
+    """What a model answers in a fix round (D-402): patch blocks that turn the file it was shown into `new`."""
+    import re
+    path, old = re.search(r"FILE: (\S+)\n```tsx\n(.*?)\n```", user_prompt, re.S).groups()
+    return f"FILE: {path}\n<<<<<<< SEARCH\n{old.rstrip(chr(10))}\n=======\n{new.rstrip(chr(10))}\n>>>>>>> REPLACE\n"
+
+
+def fake_fixes(monkeypatch, replies, calls=None):
+    """gate.call_text answers each fix round with the next whole file in `replies`, sent as patch blocks."""
+    sent = iter(replies)
+
+    def call(task, system, user, budget=None):
+        if calls is not None:
+            calls.append(user)
+        return patch_reply(user, next(sent)), CallUsage()
+    monkeypatch.setattr(gate, "call_text", call)
+
+
 def _run(monkeypatch, part_code, replies, page="export default function P() { return <Card /> }"):
     build, calls = _builder()
-    sent = iter(replies)
-    monkeypatch.setattr(gate, "call_files", lambda *a, **k: ({PART.file: next(sent)}, CallUsage()))
+    fake_fixes(monkeypatch, replies)
     compile_site = lambda written: {"app/page.tsx": page if written else "export default function P() {}"}
     lines = []
     res = gate.run_gate(compile_site, {PART.section_id: PART}, {PART.section_id: {PART.file: part_code}}, 1.0,

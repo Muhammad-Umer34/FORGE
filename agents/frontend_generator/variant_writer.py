@@ -11,7 +11,8 @@ from typing import Callable
 
 from agents.build_worker import Issue
 from agents.frontend_generator import patcher
-from agents.frontend_generator.custom_writer import Part, _ui_exports, variant_job, variant_part
+from agents.frontend_generator.custom_writer import (Part, _ui_exports, cache_key, cached, variant_job, variant_part,
+                                                     variant_shell)
 from agents.gateway import BudgetExceededError, CallUsage, call_text, usage_of
 from agents.state import BuildPlan, PlannedComponent
 
@@ -93,6 +94,13 @@ def write_variant(section: PlannedComponent, plan: BuildPlan, sample: dict, budg
     if job is None:
         return None, None, "a customised section needs a library component", []
     prepared, _, export = job
+    key = cache_key("variant", section.customise.model_dump_json(), prepared, export, _style(plan),
+                    json.dumps(sample, sort_keys=True), system_prompt())
+    shell = variant_shell(section, job)
+    shell.cache_key = key
+    if (files := cached(shell)) is not None:            # D-402: the same change was made and built before
+        say(f"Took {shell.name} from the part cache, no model call")
+        return shell, files, "", []
     user, usages, why = brief(section, prepared, export, _style(plan), sample), [], ""
     for attempt in range(1, MAX_TRIES + 1):
         ask = user if not why else f"{user}\n\nYour last patch was refused: {why}\nThe file is unchanged. Send a corrected patch."
@@ -108,6 +116,7 @@ def write_variant(section: PlannedComponent, plan: BuildPlan, sample: dict, budg
             return None, None, reply.strip()[:200], usages
         part, files, why = variant_part(section, reply)
         if part:
+            part.cache_key = key
             return part, files, "", usages
         say(f"The patch for {section.section_id} was refused (try {attempt} of {MAX_TRIES}): {why[:120]}")
     return None, None, why, usages

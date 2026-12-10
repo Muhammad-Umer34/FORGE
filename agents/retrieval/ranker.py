@@ -5,9 +5,11 @@ Code only, no model and no embeddings: with a few dozen components the catalogue
 
 - A catalogued feature gets every component of that feature (score 1.0). Booking and gallery have two to
   choose from; blog has two parts that are used together.
-- A custom feature gets the components whose words match at least half of the feature's own words, best
-  first, at most MAX_CUSTOM_MATCHES. A weak match returns nothing, so the part stays custom instead of being
-  forced into a component that does not fit.
+- A custom feature gets the components whose words match at least half of the feature's own words (and at least
+  two of them when it has two or more), best first, at most MAX_CUSTOM_MATCHES. The agreed description and what a
+  visitor does with it break ties (D-402). Only page sections are offered: never layouts, site-wide parts or
+  overlays (KI-15). A weak match returns nothing, so the part stays custom instead of being forced into a component
+  that does not fit.
 - Unsupported items and ids the catalogue does not know never get candidates.
 """
 import re
@@ -45,18 +47,24 @@ def _component_words(c: Component) -> set[str]:
     return words(" ".join((c.name, c.description, *c.keywords, *c.user_phrases)))
 
 
-def keyword_matches(text: str, cat: Catalogue) -> list[tuple[str, float]]:
-    """(component_id, score) for components matching at least MIN_MATCH of the text's words, best first."""
+def keyword_matches(text: str, cat: Catalogue, description: str = "") -> list[tuple[str, float]]:
+    """(component_id, score) for page sections matching at least MIN_MATCH of the text's words (two or more of them
+    when the text has two or more), best first. `description` words only break ties (D-402)."""
     wanted = words(text)
     if not wanted:
         return []
+    more = words(description) - wanted
     scored = []
     for c in cat.components.values():
-        if c.site_role == "global" and c.feature_id in ("navigation", "footer"):
-            continue                                  # layout parts are placed by Planning, never matched
-        share = len(wanted & _component_words(c)) / len(wanted)
-        if share >= MIN_MATCH:   # words in the component's own name break ties ("price list" -> Services Price List)
-            scored.append((c.component_id, round(share + 0.1 * len(wanted & words(c.name)) / len(wanted), 3)))
+        if c.site_role != "section":
+            continue                                  # layouts, site-wide parts and overlays are never sections (KI-15)
+        own = _component_words(c)
+        hit = wanted & own
+        share = len(hit) / len(wanted)
+        if share >= MIN_MATCH and len(hit) >= min(2, len(wanted)):   # one generic word is not a match (KI-15)
+            # words in the component's own name and the description break ties ("price list" -> Services Price List)
+            bonus = 0.1 * len(wanted & words(c.name)) / len(wanted) + (0.05 * len(more & own) / len(more) if more else 0)
+            scored.append((c.component_id, round(share + bonus, 3)))
     scored.sort(key=lambda s: (-s[1], s[0]))
     return scored[:MAX_CUSTOM_MATCHES]
 
@@ -69,7 +77,8 @@ def rank_and_retrieve_components(brief: ClarifiedBrief) -> RetrievalResult:
             candidates += [ComponentCandidate(component_id=cid, score=1.0, feature_id=f.id)
                            for cid in cat.features[f.id].component_ids]
         elif f.tier == "custom":
-            # The custom feature's name is the user's own words; its description is a fixed label.
+            # The custom feature's name is the owner's own words; the agreed description and the visitor's action
+            # (D-400) help choose between close matches.
             candidates += [ComponentCandidate(component_id=cid, score=score, feature_id=f.id)
-                           for cid, score in keyword_matches(f.name, cat)]
+                           for cid, score in keyword_matches(f.name, cat, f"{f.description} {f.visitor_action}")]
     return RetrievalResult(candidates=candidates)

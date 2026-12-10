@@ -23,12 +23,20 @@ How to design:
   one page with route "/" and page_id "home". Routes are lower-case, e.g. "/booking".
 - Header, footer, the hero banner on Home, page headers on inner pages and site-wide parts are placed by code.
   Do not return them. Return only the feature sections, top to bottom on each page.
+- Pages may have any name the business needs (Admissions, Courses, Fees, Launch), and a page may hold just one
+  custom part. Home must have at least one feature section besides the hero.
+- no_hero_reason: only when the brief asks for no big banner (its style or content notes say so, or a one-page
+  launch page wants to open with its own part), give the reason in one line; Home then starts with a plain title.
+  Otherwise leave it empty.
 - Every "must" feature gets exactly one section. "should" features get a section where they help the visitor.
   A feature never appears twice on one page.
 - component_id must be one of the components found for that feature. Where two are found, choose the one that
   fits this business and say why in "rationale".
 - A custom feature becomes a custom part: give it a custom_spec_id, and a spec with its page, purpose, behaviour
   and needs. A custom part may use a found component instead, if that component really does the job.
+- A library feature may also become a custom part when what the owner asked for (its description or adapt_note)
+  does not fit any found component and customise is too small for it: give custom_spec_id and no component_id, and
+  say in "rationale" why the library part does not fit. Otherwise use a found component.
 - A custom part that sends something to the business (a quote request, a sign-up) lists the fields it sends in
   "sends" (snake_case); it then gets a stored type and a route like any form. Otherwise leave "sends" empty.
 - Needs of a custom part use these kinds: copy (text the AI writes), fact (one owner detail), list (owner items,

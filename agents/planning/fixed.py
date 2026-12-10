@@ -103,7 +103,7 @@ def fixed_view(brief: ClarifiedBrief, retrieval: RetrievalResult, cat: Catalogue
     opts = options(brief, retrieval, cat)
     return {
         "site_wide": [sid for sid, _, _ in site_wide(brief, cat)],
-        "home": "the hero banner is the first section of Home",
+        "home": "the hero banner is the first section of Home, unless you set no_hero_reason",
         "inner_pages": "every other page starts with a page header",
         "decided": {fid: ids[0] for fid, ids in opts.items() if len(ids) == 1 and fid in cat.features},
         "together": {fid: f"{extra} is placed by code on {route}" for fid, (_, extra, route) in TOGETHER.items()

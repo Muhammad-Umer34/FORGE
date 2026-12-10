@@ -1,6 +1,7 @@
 # D:\FYP\FORGE-1\backend\services\generated_files.py
 """The PostgreSQL file store for generated sites (D-234), the one the API sets for runs (agents/file_store.py).
 Synchronous on purpose: builder steps are plain graph steps, which the server runs in worker threads."""
+from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from agents.file_store import WrittenBy, sha256
@@ -35,6 +36,24 @@ class PostgresFileStore:
         with self.pool.connection() as conn:
             rows = conn.execute("SELECT path, content FROM generated_files WHERE request_id = %s", (request_id,))
             return dict(rows.fetchall())
+
+    def cache_get(self, key: str) -> dict[str, str] | None:
+        """A part kept by its cache key (D-402). A missing table (migration 0014 not run) or a lost connection is a
+        miss, never an error: the part is then written by the model as before."""
+        try:
+            with self.pool.connection() as conn:
+                row = conn.execute("SELECT files FROM part_cache WHERE key = %s", (key,)).fetchone()
+        except Exception:
+            return None
+        return dict(row[0]) if row else None
+
+    def cache_put(self, key: str, files: dict[str, str]) -> None:
+        try:
+            with self.pool.connection() as conn:
+                conn.execute("INSERT INTO part_cache (key, files) VALUES (%s, %s) ON CONFLICT (key) DO UPDATE "
+                             "SET files = EXCLUDED.files, created_at = now()", (key, Jsonb(files)))
+        except Exception:
+            pass                                       # a cache that cannot be written only costs a later model call
 
     def logo_url(self, project_id: str) -> str | None:
         """The logo the owner gave for this project (kept when they used it for the theme colours), if any."""

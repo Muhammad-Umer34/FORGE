@@ -270,7 +270,7 @@ def test_one_line_switches_the_provider_and_its_own_models(env):
     env.setenv("PLANNING_MODEL", "gemini-2.5-pro")
     env.setenv("LLM_PROVIDER", "claude")
     assert gateway.api_key() == "sk-ant-test" and gateway.model_for("planning") == "claude-sonnet-5-5"
-    assert gateway.effort_for("clarification") == "low" and gateway.effort_for("frontend_custom") == "high"
+    assert gateway.effort_for("clarification") == "low" and gateway.effort_for("frontend_custom") == "medium"   # D-402
     env.setenv("CLAUDE_PLANNING_MODEL", "claude-opus-5-5")
     env.setenv("CLAUDE_PLANNING_EFFORT", "high")
     assert gateway.model_for("planning") == "claude-opus-5-5" and gateway.effort_for("planning") == "high"
@@ -424,11 +424,14 @@ def openrouter(env):
 
 def test_openrouter_uses_luna_everywhere(openrouter):
     assert gateway.api_key() == "sk-or-test"
-    for task in ("clarification", "clarification_chat", "planning", "planning_fix", "frontend_custom", "frontend_fix",
+    for task in ("clarification", "clarification_chat", "planning", "planning_fix", "frontend_fix",
                  "frontend_variant"):
         assert gateway.model_for(task) == "openai/gpt-6-luna"
         assert gateway._fallback_model(task) == "anthropic/claude-sonnet-5.5"
-    assert gateway.effort_for("frontend_custom") == "high"
+    # D-402: custom parts are written by the cheap model first; the fix rounds use the strong one
+    assert gateway.model_for("frontend_custom") == "anthropic/claude-haiku-5.5"
+    assert gateway._fallback_model("frontend_custom") == "openai/gpt-6-luna"
+    assert gateway.effort_for("frontend_custom") == "medium"
     assert not hasattr(gateway, "front_enabled")              # no greeting model: every message goes to Luna (D-341)
     client = gateway._new_llm("openai/gpt-6-luna", "planning")
     assert client.extra_body == {"reasoning": {"effort": "medium"}} and client.stream_usage
@@ -443,10 +446,10 @@ def test_a_streamed_replys_joined_model_name_is_one_name():
 def test_openrouter_settings_can_be_changed_in_env(openrouter):
     openrouter.setenv("OPENROUTER_PLANNING_MODEL", "openai/gpt-6-luna")
     openrouter.setenv("OPENROUTER_CLARIFICATION_FALLBACK", "anthropic/claude-haiku-5.5")
-    openrouter.setenv("OPENROUTER_FRONTEND_CUSTOM_EFFORT", "medium")
+    openrouter.setenv("OPENROUTER_FRONTEND_CUSTOM_EFFORT", "high")
     assert gateway.model_for("planning") == "openai/gpt-6-luna"
     assert gateway._fallback_model("clarification") == "anthropic/claude-haiku-5.5"
-    assert gateway.effort_for("frontend_custom") == "medium"
+    assert gateway.effort_for("frontend_custom") == "high"
 
 
 def test_openrouter_key_may_be_spelled_with_an_underscore(openrouter):
@@ -462,7 +465,7 @@ def test_openrouter_client_uses_its_key_address_cap_and_effort(openrouter):
     assert client.openai_api_key.get_secret_value() == "sk-or-test"
     assert client.max_tokens == gateway.MAX_OUTPUT_TOKENS
     assert client.temperature is None
-    assert client.extra_body == {"reasoning": {"effort": "high"}}
+    assert client.extra_body == {"reasoning": {"effort": "medium"}}   # frontend_custom is medium since D-402
 
 
 def _openrouter_reply(cost=0.0123, cached=0, written=0):

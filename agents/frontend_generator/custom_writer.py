@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from agents.build_worker import CATALOGUE, TEMPLATE
+from agents.file_store import active_store
 from agents.frontend_generator import patcher
 from agents.frontend_generator.compiler import LEFT_OUT, Site, _name
 from agents.frontend_generator.postprocess import postprocess
@@ -27,6 +28,7 @@ from agents.planning.content_schema import load_needs, needs_of
 from agents.state import BuildPlan, PlannedComponent
 
 TASK = "frontend_custom"
+MAX_PART_FILES = 3                           # the main file and up to 2 helpers, all in the part's folder (D-402)
 REFERENCE_LIMIT = 6000                       # characters of library source shown as a style reference
 _TS_TYPE = {"number": "number", "boolean": "boolean"}   # every other field type is a string (text, money, url, image…)
 
@@ -45,6 +47,7 @@ class Part:
     max_rounds: int = 4                      # model fix rounds before the gate drops the part (2 for a variant, D-284)
     allowed_imports: frozenset = frozenset() # a variant may keep the imports its library file already had
     base: str = ""                            # a variant: the prepared library copy that patches are measured against
+    cache_key: str = ""                       # the part cache (D-402): same spec, props, direction and prompt = same part
 
     @property
     def folder(self) -> str:
@@ -98,6 +101,37 @@ def _reference(plan: BuildPlan, section: PlannedComponent) -> str:
     return ""
 
 
+def cache_key(*pieces: str) -> str:
+    """The part cache key (D-402): spec purpose and behaviour, the props contract, the design direction and the
+    writer's prompt (so a prompt change never serves an old part)."""
+    import hashlib
+    return hashlib.sha256("\x1f".join(pieces).encode("utf-8")).hexdigest()
+
+
+def cached(part: Part) -> dict[str, str] | None:
+    """The part's files from the part cache (D-402), moved into this part's folder, or None. A cached part whose main
+    file has another name, or a store that fails, is a miss."""
+    if not part.cache_key:
+        return None
+    try:
+        found = active_store().cache_get(part.cache_key)
+    except Exception:
+        return None
+    if not found or part.file[len(part.folder):] not in found:
+        return None
+    return {part.folder + name: text for name, text in found.items()}
+
+
+def keep_in_cache(part: Part, files: dict[str, str]) -> None:
+    """Keep a part the gate passed (D-402): its files by name inside its folder. Never fails a build."""
+    mine = {p[len(part.folder):]: t for p, t in files.items() if p.startswith(part.folder)}
+    if part.cache_key and mine:
+        try:
+            active_store().cache_put(part.cache_key, mine)
+        except Exception:
+            pass
+
+
 def parts_to_write(plan: BuildPlan, site: Site) -> list[Part]:
     """Every custom part and showcase section of the plan, with its contract and prompt."""
     d, out = plan.direction, []
@@ -126,6 +160,7 @@ def parts_to_write(plan: BuildPlan, site: Site) -> list[Part]:
                     f"this business. Why: {c.showcase}\nTake the same props: {entry['props']}.\n")
         else:
             continue
+        part.cache_key = cache_key(part.kind, task, part.export_name, part.props_code, style, system_prompt())
         part.brief = (f"{task}\nFile to write: {part.file}\nExport: export function {part.export_name}\n"
                       f"Props (use exactly this):\n```ts\n{part.props_code}\n```\n"
                       f"Props the page will pass:\n```json\n{json.dumps(part.sample_props, indent=2)[:3000]}\n```\n"
@@ -138,7 +173,9 @@ def parts_to_write(plan: BuildPlan, site: Site) -> list[Part]:
 
 SYSTEM = """You write one React component for a small-business website: Next.js 16 (App Router), React 19, TypeScript,
 Tailwind CSS 4. Rules:
-- Write exactly one file, at the path given, with a named export `export function <Export>(props)` (no default export).
+- Write the main file at the path given, with a named export `export function <Export>(props)` (no default export).
+  You may add up to 2 helper files (.ts or .tsx) in the same folder, imported with "./name"; only the main file
+  exports the component the page uses.
 - Use the props given exactly: copy the interface into the file unchanged, or keep the import type line as given.
   Every prop may be missing: give sensible defaults so the part renders with no props.
 - Put "use client" on the first line: the part runs only in the visitor's browser.
@@ -159,7 +196,7 @@ Tailwind CSS 4. Rules:
   cannot reach a div.
 - Lay it out like the site's other sections: <section className="py-16"><div className="mx-auto max-w-6xl px-6">;
   one h2 heading, never an h1.
-- Keep it under about 250 lines."""
+- Keep it under about 400 lines in all files together."""
 
 
 def system_prompt() -> str:
@@ -172,6 +209,8 @@ def accept(part: Part, files: dict[str, str]) -> tuple[dict[str, str] | None, st
     outside = [p for p in files if not p.startswith(part.folder)]
     if outside:
         return None, f"wrote outside its folder: {', '.join(outside)}"
+    if len(files) > MAX_PART_FILES:
+        return None, f"wrote {len(files)} files; at most {MAX_PART_FILES} (the main file and 2 helpers)"
     main = files.get(part.file)
     if main is None:
         return None, f"did not write {part.file}"
@@ -195,6 +234,15 @@ def variant_job(section: PlannedComponent) -> tuple[str, str, str] | None:
     return patcher.prepare(base, entry["props"].removesuffix("Props"), export, extra), file, export
 
 
+def variant_shell(section: PlannedComponent, job: tuple[str, str, str]) -> Part:
+    """The Part of a customised section, without its files (a patch or the part cache gives those)."""
+    prepared, file, export = job
+    entry = load_needs()[section.component_id]
+    return Part(section.section_id, "variant", f"{_name(section.component_id)} (customised)", file, export,
+                "\n".join(patcher._props_lines(prepared)), brief=section.customise.change, max_rounds=2,
+                allowed_imports=patcher.imports_of((CATALOGUE / entry["file"]).read_text(encoding="utf-8")), base=prepared)
+
+
 def variant_part(section: PlannedComponent, reply: str) -> tuple[Part | None, dict[str, str] | None, str]:
     """A customised section (D-284): the library file copied for this site, the agent's patch `reply` applied and
     checked. (the Part, its files, "") or (None, None, why). No model call here: the reply comes from the caller."""
@@ -205,10 +253,7 @@ def variant_part(section: PlannedComponent, reply: str) -> tuple[Part | None, di
     result = patcher.patch(prepared, reply, export)
     if result.text is None:
         return None, None, result.why
-    entry = load_needs()[section.component_id]
-    part = Part(section.section_id, "variant", f"{_name(section.component_id)} (customised)", file, export,
-                "\n".join(patcher._props_lines(prepared)), brief=section.customise.change, max_rounds=2,
-                allowed_imports=patcher.imports_of((CATALOGUE / entry["file"]).read_text(encoding="utf-8")), base=prepared)
+    part = variant_shell(section, job)
     files, _, issues = postprocess({file: result.text}, part.folder, part.allowed_imports)
     if issues:
         return None, None, "; ".join(m for ms in issues.values() for m in ms)[:300]

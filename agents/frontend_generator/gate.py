@@ -12,6 +12,7 @@ Before all of this, the safety scan (code_scan.py, D-401) is a hard gate: a part
 and if the fix is still unsafe the part is dropped to its fallback. Every later fix is scanned too; an unsafe fix is
 thrown away. Code-check issues (colours, keyboard) stay quality hints: they get fix rounds but never drop a part.
 """
+import inspect
 import re
 from dataclasses import dataclass, field
 from typing import Callable
@@ -37,6 +38,8 @@ class GateResult:
     rounds: int = 0                                # model fix rounds used (build errors and code checks)
     check_rounds: int = 0                          # of which for code-check issues
     safety_rounds: int = 0                         # of which for the safety scan (D-401)
+    tiers: dict[str, str] = field(default_factory=dict)   # part name -> "cheap" (passed as first written) or "strong"
+    # (needed a fix round, which runs on the strong model, D-402)
     code_fixes: int = 0
     builds: int = 0
     usage: list[CallUsage] = field(default_factory=list)
@@ -76,12 +79,59 @@ def _code_fix(files: dict[str, str], issues: list[build_worker.Issue]) -> int:
     return done
 
 
+FIX_FORMAT = """
+
+FIX ROUNDS: when you are asked to fix errors, answer with PATCH BLOCKS ONLY, never whole files, no other text and no
+Markdown fences. Start the blocks of each file with a line `FILE: <path>` (a path you were shown). Two kinds of block:
+
+<<<<<<< SEARCH
+exact text copied from the file (one or more whole lines)
+=======
+the text that replaces it
+>>>>>>> REPLACE
+
+<<<<<<< INSERT_AFTER
+exact text copied from the file (the anchor stays as it is)
+=======
+the new lines, put right after the anchor
+>>>>>>> END
+
+SEARCH and the anchor are copied character for character and must appear exactly once in that file; never use a
+lone `}`, `)` or `</div>` as the anchor. Blocks must not overlap. Change only what the errors need."""
+_FILE_LINE = re.compile(r"^FILE:\s*(\S+)\s*$", re.M)
+
+
+def fix_system_prompt() -> str:
+    return system_prompt() + FIX_FORMAT
+
+
 def _fix_prompt(part: Part, files: dict[str, str], layer: str, issues: list[build_worker.Issue]) -> str:
+    """Only this part's errors, and only the files they are in (D-402): the answer is patch blocks, not whole files."""
     errors = "\n".join(f"- {i.file}:{i.line} {i.code} {i.message}".rstrip() for i in issues[:20])
-    current = "\n".join(f'<file path="{p}">\n{c}\n</file>' for p, c in files.items() if p.startswith(part.folder))
-    return (f"The part below failed the {layer}. Errors:\n{errors}\n\nFix only these errors. Keep its file path, "
-            f"export name and props. Return every file of the part, whole.\n\nProps (unchanged):\n```ts\n"
-            f"{part.props_code}\n```\n\nCurrent files:\n{current}")
+    named = [p for p in files if p.startswith(part.folder) and any(i.file == p for i in issues)] or [part.file]
+    others = [p for p in files if p.startswith(part.folder) and p not in named]
+    shown = "\n".join(f"FILE: {p}\n```tsx\n{files[p]}\n```" for p in named if p in files)
+    return (f"The part '{part.name}' failed the {layer}. Errors:\n{errors}\n\nFix only these errors with patch blocks. "
+            f"Keep `export function {part.export_name}` and its props.\n\n{shown}"
+            + (f"\n\nIts other files (unchanged, not shown): {', '.join(others)}" if others else ""))
+
+
+def apply_fix(part: Part, files: dict[str, str], reply: str) -> tuple[dict[str, str] | None, str]:
+    """The part's files with the reply's patch blocks applied (all or nothing), or (None, why)."""
+    if reply.strip().upper().startswith("CANNOT"):
+        return None, reply.strip()[:200]
+    marks = list(_FILE_LINE.finditer(reply))
+    chunks = ([(m.group(1), reply[m.end():marks[n + 1].start() if n + 1 < len(marks) else len(reply)])
+               for n, m in enumerate(marks)] if marks else [(part.file, reply)])
+    out = dict(files)
+    for path, blocks in chunks:
+        if path not in out:
+            return None, f"the fix names {path}, which is not a file of this part"
+        done = patcher.apply_blocks(out[path], blocks)
+        if done.text is None:
+            return None, f"{path}: {done.why}"
+        out[path] = done.text
+    return out, ""
 
 
 def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: dict[str, Part],
@@ -91,6 +141,7 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
     `compile_site(written)` = the code-made files for the parts still in; `part_files` = each part's files."""
     written, files_of = dict(parts), {sid: dict(f) for sid, f in part_files.items()}
     rounds_of = {sid: 0 for sid in parts}
+    fixed_by_model: set[str] = set()               # parts whose kept files came from a fix round (the strong tier)
     res = GateResult(False, {}, written)
 
     def site() -> dict[str, str]:
@@ -109,9 +160,10 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
         part = written[sid]
         if part.kind == "variant":
             return ask_patch_fix(sid, layer, issues)
+        mine = [i for i in issues if not i.file or i.file.startswith(part.folder)] or issues   # only its own errors
         try:
-            reply, usage = call_files(TASK, system_prompt(), _fix_prompt(part, files_of[sid], layer, issues),
-                                      budget_usd - sum(u.cost_usd for u in res.usage))
+            reply, usage = call_text(TASK, fix_system_prompt(), _fix_prompt(part, files_of[sid], layer, mine),
+                                     budget_usd - sum(u.cost_usd for u in res.usage))
         except BudgetExceededError:
             drop(sid, "the spending limit was reached")
             return None
@@ -120,7 +172,11 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
             progress(f"The fix for {part.name} could not be used ({type(error).__name__})")
             return None
         res.usage.append(usage)
-        accepted, why = accept(part, reply)
+        patched, why = apply_fix(part, files_of[sid], reply)
+        if patched is None:
+            progress(f"The fix for {part.name} could not be applied ({why[:100]}); kept the previous version")
+            return None
+        accepted, why = accept(part, patched)
         if not accepted:
             progress(f"The fix for {part.name} broke its contract ({why}); kept the previous version")
             return None
@@ -163,6 +219,25 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
             return None
         return files
 
+    def _bisect(typecheck: bool) -> str | None:
+        """The one part whose removal makes the failing layer pass, tried one at a time (the type checker alone when
+        the type check failed); None when no single part explains it. Only for errors that name no file."""
+        if len(written) < 2:
+            return next(iter(written), None)
+        quick = typecheck and "typecheck_only" in inspect.signature(build).parameters
+        for sid in list(written):
+            keep = {k: p for k, p in written.items() if k != sid}
+            trial = compile_site(keep)
+            for k in keep:
+                trial.update(files_of[k])
+            check = build(trial, build_id=build_id, **({"typecheck_only": True} if quick else {}))
+            res.builds += 1
+            failing = _first_failure(check)
+            if failing is None or (typecheck and failing.name != "typecheck"):
+                progress(f"The unnamed error comes from {written[sid].name}")
+                return sid
+        return None
+
     def check_issues(sid: str, files: dict[str, str]) -> list[build_worker.Issue]:
         found = postprocess(files, written[sid].folder, written[sid].allowed_imports)[2]
         return [build_worker.Issue(path, int((re.match(r"line (\d+)", m) or [0, 1])[1]), 1, m, "CHECK")
@@ -188,6 +263,7 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
             drop(sid, f"{code_scan.describe(found)} that a fix did not remove")
         else:
             files_of[sid] = fixed
+            fixed_by_model.add(sid)
 
     for _ in range(MAX_CHECK_ROUNDS):                  # 0. code checks the build cannot see (keyboard, colours)
         failing = {sid: check_issues(sid, files_of[sid]) for sid in list(written)}
@@ -202,6 +278,7 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
             fixed = ask_fix(sid, "code checks", issues)
             if fixed is not None and len(check_issues(sid, fixed)) < len(issues):
                 files_of[sid] = fixed
+                fixed_by_model.add(sid)
             elif sid in written:
                 progress(f"The fix for {written[sid].name} did not help; kept the previous version")
 
@@ -217,6 +294,8 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
         failed = _first_failure(result)
         if failed is None:
             res.ok = True
+            res.tiers = {p.name: "cheap" if rounds_of.get(sid, 0) == 0 and sid not in fixed_by_model else "strong"
+                         for sid, p in written.items() if p.kind != "variant"}
             return res
         layer = "type check" if failed.name == "typecheck" else "production build"
         by_part: dict[str, list[build_worker.Issue]] = {}
@@ -225,9 +304,11 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
             sid = _owner(issue, written, res.files)
             (by_part.setdefault(sid, []) if sid else orphans).append(issue)
         if not by_part:
-            if written:                                # unattributed, with model code in: drop it all and retry
-                for sid in list(written):
-                    drop(sid, f"the {layer} failed without naming a file")
+            if written:                                # unattributed, with model code in: find the part (D-402)
+                culprit = _bisect(failed.name == "typecheck")
+                for sid in ([culprit] if culprit else list(written)):
+                    drop(sid, f"the {layer} failed without naming a file"
+                         + ("; it passes without this part" if culprit else ""))
                 continue
             first = failed.issues[0] if failed.issues else None
             res.message = (f"The {layer} failed in FORGE's own code"
@@ -269,6 +350,7 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
             before = len(by_part[sid])
             if after_fail is None or after < before or (failed.name == "typecheck" and after_fail.name == "build"):
                 files_of[sid] = candidates[sid]
+                fixed_by_model.add(sid)
             else:
                 progress(f"The fix for {written[sid].name} did not help; kept the previous version")
         cached = (site(), check)

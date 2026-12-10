@@ -379,7 +379,8 @@ def bakery_plan():
                         ["menu-catalog", "order-request", "location-map", "order-request", "about-story", "contact-info"])
     site = SiteDesign(direction=CHOSEN, pages=[page("home", "/", "Home"), page("menu", "/menu", "Menu"), page("order", "/order", "Order"),
                              page("about", "/about", "About"), page("contact", "/contact", "Contact")],
-                      sections=_sections(("menu", "menu-catalog", "menu-catalog-grid"),
+                      sections=_sections(("home", "about-story", "about-us"),      # Home needs a section (KI-33, D-402)
+                                         ("menu", "menu-catalog", "menu-catalog-grid"),
                                          ("order", "order-request", "order-request-form"), ("about", "about-story", "about-us"),
                                          ("contact", "location-map", "location-map"),
                                          ("contact", "contact-info", "contact-info-block")))
@@ -835,7 +836,8 @@ def test_a_salon_planned_from_the_appointments_recipe():
     brief.data_choices = {"appointments.choose_staff": "yes", "appointments.lead_time": "24h"}
     site = SiteDesign(direction=CHOSEN, pages=[page("home", "/", "Home"), page("services", "/services", "Services"),
                                                page("booking", "/booking", "Book"), page("contact", "/contact", "Contact")],
-                      sections=_sections(("services", "services-price-list", "services-price-list"),
+                      sections=_sections(("home", "contact-info", "contact-info-block"),   # KI-33, D-402
+                                         ("services", "services-price-list", "services-price-list"),
                                          ("booking", "booking", "booking-form"), ("contact", "contact-info", "contact-info-block")))
     data = DataDesign(
         recipes=[RecipeChoice(pattern="appointments", feature_ids=["booking"],
@@ -939,10 +941,11 @@ def test_the_plan_screen_never_shows_raw_placeholders():                  # D-26
 
 def test_delivery_areas_become_a_required_choice():                       # H6, D-269 (Round 4)
     """'I only deliver in DHA and Gulberg' stayed text on the page and an order to Bahria Town was saved."""
-    brief = _live_brief("home bakery", [("order-request", "must")], ["home", "order"], ["order-request"])
+    brief = _live_brief("home bakery", [("order-request", "must"), ("about-story", "should")], ["home", "order"],
+                        ["order-request"])
     brief.data_choices, brief.service_areas = {"orders.fulfilment": "delivery"}, ["DHA", "Gulberg"]
     site = SiteDesign(direction=CHOSEN, pages=[page("home", "/", "Home"), page("order", "/order", "Order")],
-                      sections=_sections(("order", "order-request", "order-request-form")))
+                      sections=_sections(("home", "about-story", "about-us"), ("order", "order-request", "order-request-form")))
     data = DataDesign(recipes=[RecipeChoice(pattern="orders", feature_ids=["order-request"])], routes=[])
     _, plan = built_plan(brief, site, data)
     orders = next(e for e in plan.data_entities if any(f.name == "address" for f in e.fields))

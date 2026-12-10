@@ -27,7 +27,7 @@ Retr = Context Retrieval.
 | KI-12 | A user's plan change rewrites all copy without the change text, and a text-stage failure after a change ends the run | Plan | Medium | Fixed, see below |
 | KI-13 | Custom features cannot be removed with Edit (`clarification/nodes.py:393-399`, `brief.py:48-52`) | Clar | Medium | Open |
 | KI-14 | Code-fixable plan faults waste fix rounds: section/footer/spec page ids not lower-cased; code-added `/blog/[slug]` counts toward the page cap; data prompt never asks for `feature_ids` | Plan | Medium | Fixed, see below |
-| KI-15 | Retrieval offers page layouts and site-wide parts as sections ("Live chat" → WhatsApp button); weak plural handling; one generic word is enough to match (`ranker.py:25-32, 46-50`) | Retr | Medium | Open |
+| KI-15 | Retrieval offers page layouts and site-wide parts as sections ("Live chat" → WhatsApp button); weak plural handling; one generic word is enough to match (`ranker.py:25-32, 46-50`) | Retr | Medium | Fixed (D-402: only page sections are offered, two words or more must match, the description breaks ties) |
 | KI-16 | Copy rules misfire on buttons: "Let's talk", cookie "Accept"/"Decline", "Donate", "Enroll" fail the verb check (`texts.py`) | Plan | Medium-Low | Fixed, see below |
 | KI-17 | `LocationMap` and `VideoSection` embed any host (no allowlist, no sandbox) | Components | Low-Medium (security) | Fixed, see below |
 | KI-18 | Small tidy-ups: `ConfirmationState.decision` lacks `theme_source`; `repairs_used` not reset after edit; unused custom specs count toward the limit; routes keep spaces; `SettingOut.value` only accepts strings; dead `VectorSearcher` | Several | Low | Open |
@@ -48,7 +48,7 @@ Retr = Context Retrieval.
 | KI-30 | Generated sites store nothing yet: forms show their success message but submissions go nowhere, and live data (time slots, posts, events) is sample data | Site | High (until the backend agent) | Open: backend and database agents (Group 3, items 3.2–3.3) |
 | KI-31 | Generated sites use theme-tinted placeholders instead of photos | Site | Medium (demo look) | Open: needs an Unsplash API key from the owner (D-240) |
 | KI-32 | The live preview lives in the server's memory; after a restart it is started again from the saved files (`POST .../preview`) | Preview | Medium | Fixed (2026-11-15): reopen checks the right status (`planned`), always asks for a live preview; checked end to end |
-| KI-33 | A plan can give the home page only a hero section (seen in the restaurant demo run) | Plan | Medium (quality) | Open |
+| KI-33 | A plan can give the home page only a hero section (seen in the restaurant demo run) | Plan | Medium (quality) | Fixed (D-402: plan check 2b, Home needs a feature or custom section besides its first one) |
 | KI-34 | The builder evaluation has only 3 custom parts so far, all passing first time: the gate's fix rounds and fallbacks are verified by tests with a fake model, not yet by a live failure | Builder | Medium (evidence) | Open: add harder custom requests to the builder set |
 | KI-35 | The Database Agent is tested on local PostgreSQL 18 only. On Supabase, `CREATE EXTENSION btree_gist` and `CREATE ROLE` / `GRANT role TO current_user` are not yet tried (the code falls back to a trigger when the extension is missing) | Database | Medium | Open: one live build with `FORGE_DATABASE=on` |
 | KI-36 | Site storage has no migrations: a changed plan recreates the schema (real rows are kept in a renamed copy, not moved) | Database | Low (no published sites yet) | Open: migrations in FYP-2 |
@@ -69,13 +69,13 @@ Retr = Context Retrieval.
 |---|---|---|---|
 | SL-01 | Links to outside services (payment link, Calendly, Foodpanda, tickets, Daraz/Shopify, Google review link) are refused as integrations; existing components already accept links | Partly D-136; unlisted-integration rule accidental | Open (needs a D-decision) |
 | SL-02 | One failed required text ends planning; all digits banned ("24/7", "3D"); single-word claim lists; relevance rule without stemming | D-205; word lists accidental | Open |
-| SL-03 | Pages come from a closed list of 16 kinds (no Admissions, Courses, Careers); custom features have no page and only a short label | Accidental | Open |
+| SL-03 | Pages come from a closed list of 16 kinds (no Admissions, Courses, Careers); custom features have no page and only a short label | Accidental | Partly fixed (D-402: the planner may name pages freely and put one custom part on a page; the studio side is Plan B) |
 | SL-04 | Recoverable situations end as FAILED (ambiguity after 4 questions, ambiguous edits) | Partly D-104 | Fixed, see below |
-| SL-05 | Front-end-only features refused: countdown, analytics, several branches, 360 tour, live-stream embed | Accidental | Open (needs a D-decision) |
+| SL-05 | Front-end-only features refused: countdown, analytics, several branches, 360 tour, live-stream embed | Accidental | Fixed on the build side (D-402: only impossible capabilities refuse; the chat side, wish.custom_capability, is Plan B) |
 | SL-06 | Language, content wishes and style notes never reach Planning; no language or RTL field in brief or plan | Accidental | Fixed, see below |
 | SL-07 | Build Plan has no SEO head, 404 page, menu labels, missing-photo rule or accessibility requirement | Accidental | Fixed, see below |
-| SL-08 | Per-item pages exist only for the blog (no product, portfolio or event detail pages) | Accidental | Open |
-| SL-09 | Catalogued features are locked to their own components (cannot go custom) | Plan v2 checks | Open |
+| SL-08 | Per-item pages exist only for the blog (no product, portfolio or event detail pages) | Accidental | Fixed (D-402: every owner list with a name or title gets /<list>/<slug> pages; the blog takes its sample links) |
+| SL-09 | Catalogued features are locked to their own components (cannot go custom) | Plan v2 checks | Fixed (D-402: a library feature may become a custom part with a rationale, plan check 4) |
 | SL-10 | Check 13 forces "should" features with tests into the plan, against the prompt | Accidental | Open |
 | SL-11 | Tight limits: 10 API routes, 1 plan change (page limit removed by D-212); prompts over 2,000 characters cut silently | Placeholders (D-135, D-196) | Open |
 | SL-12 | The off-topic rule can refuse websites about academic subjects (maths tuition) | Accidental wording | Open |

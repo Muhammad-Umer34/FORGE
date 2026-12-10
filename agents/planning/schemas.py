@@ -89,6 +89,8 @@ class SiteDesign(BaseModel):
     direction: Optional[DesignDirection] = None              # the site's shape (D-224); set chosen=true
     direction_changes: list[DirectionChangeOut] = Field(default_factory=list)   # changes to the start (D-239)
     unsure: list[str] = Field(default_factory=list)         # choices made without enough information
+    no_hero_reason: str = ""                   # D-402: set only when the brief asks for no big banner on Home; Home
+    # then starts with a plain page title (it keeps its one H1). Empty = the hero banner, as before.
 
 
 # ---------------------------------------------------------------- call 2: data, from recipes (D-242)
