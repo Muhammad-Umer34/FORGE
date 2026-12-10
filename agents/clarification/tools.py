@@ -210,6 +210,14 @@ class EndNotAWebsite(BaseModel):
 
 
 # ---------------------------------------------------------------- small helpers
+_NEGATIONS = re.compile(r"\b(no|not|don'?t|do not|without|never|instead of)\b", re.IGNORECASE)
+
+
+def _declined(words: str) -> bool:
+    """The owner says they do not want the thing ("No online payment, pay at the door") (D-471)."""
+    return bool(_NEGATIONS.search(words or ""))
+
+
 def _line(text: str | None, limit: int) -> str:
     """One plain line, cut at `limit`; text that holds tags is not plain and is dropped."""
     clean = " ".join((text or "").split())[:limit]
@@ -1107,6 +1115,18 @@ class Toolbox(_SevenTools):
             return self._no(f"{cap.capability_id} is not refused: FORGE builds it as a custom part. Use add_part(kind=custom).")
         if not self._said(a.owner_words):
             return self._not_said()
+        # D-471: code decides what is refused. The owner's own words must ask for something on the cannot list, and
+        # not as something they do not want ("no online payment, people pay at the door" is a choice, not a wish).
+        said = self._cannot(a.owner_words)
+        if said is None:
+            return self._no("the owner's words ask for nothing on the cannot list, so nothing is refused. If they asked "
+                            "for it, build it: add_part(kind=custom). Do not tell the owner it is not included.")
+        if cap is not None and said.capability_id != cap.capability_id:
+            cap = said                                   # the list entry the owner's words match, not the guessed id
+        cap = cap or said
+        parts = [x for x in re.split(r"[.;,!?]+", a.owner_words) if x.strip() and self._cannot(x)]
+        if parts and all(_declined(x) for x in parts):
+            return self._no("the owner said they do not want it, so there is nothing to refuse. Respect their choice.")
         asked = _line(a.asked, 120) or _line(a.owner_words, 120)
         evidence = _line(a.owner_words, 200)
         if any(i.resolution == "unsupported" and i.resolved_to == (cap.capability_id if cap else None)

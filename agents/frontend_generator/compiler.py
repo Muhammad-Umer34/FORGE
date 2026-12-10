@@ -56,6 +56,11 @@ FIELD_SAMPLES = {
 }
 
 
+def _long_date(day) -> str:
+    """"March 5, 2026" on every system: strftime's "%-d" (no leading zero) does not exist on Windows."""
+    return f"{day:%B} {day.day}, {day:%Y}"
+
+
 def _name(component_id: str) -> str:
     """The component's export name: its file name without .tsx."""
     return load_needs()[component_id]["file"].removesuffix(".tsx")
@@ -295,7 +300,7 @@ class Site:
                      "imageUrl": self.photos.photo(1200), "href": f"/blog/sample-post-{n}", "readTime": "3 min read",
                      "author": {"name": "Sample Author", "avatarUrl": self.photos.person()}} for n in range(1, 4)]
         if ntype == "EventItem[]":
-            return [{"id": f"event-{n}", "title": f"Sample event {n}", "date": self.day(n * 7).strftime("%B %-d, %Y"),
+            return [{"id": f"event-{n}", "title": f"Sample event {n}", "date": _long_date(self.day(n * 7)),
                      "month": self.day(n * 7).strftime("%b").upper(), "day": str(self.day(n * 7).day),
                      "time": "6:00 PM - 8:00 PM", "location": "Sample venue",
                      "description": "A short sample description of this event.", "category": "Event",
@@ -348,7 +353,7 @@ class Site:
             return self.photos.photo()
         if ntype == "string[]":
             return ["Sample", "Tag"]
-        return {"date": self.day(-1).strftime("%B %-d, %Y"), "readTime": "3 min read", "category": "News",
+        return {"date": _long_date(self.day(-1)), "readTime": "3 min read", "category": "News",
                 "content": "This is sample text for the post. The owner's own words replace it later.",
                 }.get(name, f"Sample {name}")
 
