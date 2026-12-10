@@ -1062,6 +1062,8 @@ def _agent_step_uncached(primary: str, system: str, messages: list[AgentMessage]
     raise ModelCallError(f"{type(last_error).__name__}: {last_error}") from last_error
 
 
+ALONE_NOTE = ("Not run: this tool must be alone in its step, so it waited for the other tools. Read their answers, "
+              "then call it again by itself.")
 TOO_LONG_NOTE = "Your last message was cut off because it was too long. Say it again more briefly."
 
 
@@ -1131,7 +1133,18 @@ def _run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools:
             stopped, text = "text", reply.text
             break
         ended = False
-        for call in reply.tool_calls:
+        calls = reply.tool_calls
+        if last_step_tools and len(calls) > 1 and any(c.name in last_step_tools for c in calls):
+            # an ending tool goes alone in its step (D-343): the others run first and the ending tool waits, because
+            # what the owner reads may depend on what those answered ("Not saved ...")
+            calls = [c for c in calls if c.name not in last_step_tools] + [c for c in calls if c.name in last_step_tools]
+            held = {c.id for c in calls if c.name in last_step_tools}
+        else:
+            held = set()
+        for call in calls:
+            if call.id in held and len(calls) > len(held):
+                added.append(AgentMessage(role="tool", tool_call_id=call.id, name=call.name, content=ALONE_NOTE))
+                continue
             if ended:                                    # the turn is over: later calls of the same batch are not run
                 added.append(AgentMessage(role="tool", content="Not run: the turn had already ended.",
                                           tool_call_id=call.id, name=call.name))

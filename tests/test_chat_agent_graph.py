@@ -11,7 +11,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.types import Command
 
-from agent_fakes import ScriptedModel, say
+from agent_fakes import ScriptedModel, say, steps
 from agents import gateway
 from agents.clarification import nodes
 from agents.clarification.schemas import GeneratedTests, PromiseFindings
@@ -63,8 +63,8 @@ def ask(message: str, *buttons: str):
 
 def test_the_chat_asks_waits_resumes_and_opens_the_summary(graph, monkeypatch):
     script = ScriptedModel(
-        say("", SAVE_BAKERY, SAVE_ORDERS, ask("Do customers pick up, or do you deliver?", "Pick up", "Deliver", "Both")),
-        say("", ("record", {"kind": "fact", "key": "fulfilment", "value": "both", "owner_words": "pick up or we deliver"}), SUMMARY))
+        *steps(SAVE_BAKERY, SAVE_ORDERS, ask("Do customers pick up, or do you deliver?", "Pick up", "Deliver", "Both")),
+        *steps(("record", {"kind": "fact", "key": "fulfilment", "value": "both", "owner_words": "pick up or we deliver"}), SUMMARY))
     result, config = begin(graph, monkeypatch, script)
     chat = pending(result)
     assert chat["type"] == "chat" and chat["quick_replies"] == ["Pick up", "Deliver", "Both"]
@@ -83,7 +83,7 @@ def test_the_chat_asks_waits_resumes_and_opens_the_summary(graph, monkeypatch):
     # the model saw the owner's words inside tags, and the draft in its instructions
     first_turn = script.seen[0][0]
     assert first_turn[0] == "user" and first_turn[1].startswith("<user_text>")
-    second = script.seen[1]                                   # turn 2: the request, FORGE's question, the owner's answer
+    second = script.seen[2]                                   # turn 2: the request, FORGE's question, the owner's answer
     assert [m[0] for m in second] == ["user", "assistant", "user"] and second[2][1].startswith("<user_text>")
 
     monkeypatch.setattr(planning_nodes, "call_structured", any_brief_planner(("Fresh cakes",)))
@@ -105,17 +105,17 @@ def test_a_refused_tool_changes_nothing_and_the_agent_can_fix_it(graph, monkeypa
 
 def test_the_summary_waits_for_the_promise_check_and_findings_go_back_to_the_agent(graph, monkeypatch):
     script = ScriptedModel(
-        say("", SAVE_BAKERY, SAVE_ORDERS, SUMMARY),                  # the check finds a promise that is not saved
+        *steps(SAVE_BAKERY, SAVE_ORDERS, SUMMARY),                  # the check finds a promise that is not saved
         say("", ask("I told you about a rewards card, but I cannot build one. Is that all right?", "Yes")))
     found = PromiseFindings(said_yes_not_saved=["a rewards card"])
     result, config = begin(graph, monkeypatch, script, checks=found)
     assert pending(result)["type"] == "chat" and inner(graph, config).get("brief") is None
-    assert "rewards card" in script.seen[1][-1][1] and "Fix these" in script.seen[1][-1][1]
+    assert "rewards card" in script.seen[2][-1][1] and "Fix these" in script.seen[2][-1][1]
     assert inner(graph, config)["clarification"].promise_checks == 1
 
 
 def test_after_the_last_promise_check_findings_become_please_check_notes(graph, monkeypatch):
-    script = ScriptedModel(say("", SAVE_BAKERY, SAVE_ORDERS, SUMMARY), say("", SUMMARY), say("", SUMMARY))
+    script = ScriptedModel(*steps(SAVE_BAKERY, SAVE_ORDERS, SUMMARY), say("", SUMMARY), say("", SUMMARY))
     found = PromiseFindings(asked_not_covered=["a delivery tracker"])
     result, config = begin(graph, monkeypatch, script, checks=found)
     screen = pending(result)
@@ -125,8 +125,8 @@ def test_after_the_last_promise_check_findings_become_please_check_notes(graph, 
 
 def test_a_change_on_the_summary_is_another_chat_message(graph, monkeypatch):
     script = ScriptedModel(
-        say("", SAVE_BAKERY, SAVE_ORDERS, SUMMARY),
-        say("", ("add_part", {"kind": "library", "feature_id": "gallery", "owner_words": "add a photo gallery", "reason": "photos"}), SUMMARY))
+        *steps(SAVE_BAKERY, SAVE_ORDERS, SUMMARY),
+        *steps(("add_part", {"kind": "library", "feature_id": "gallery", "owner_words": "add a photo gallery", "reason": "photos"}), SUMMARY))
     result, config = begin(graph, monkeypatch, script)
     assert pending(result)["type"] == "confirmation"
     result = graph.invoke(Command(resume={"decision": "edit", "edit_text": "Please add a photo gallery"}), config)
@@ -138,24 +138,24 @@ def test_a_change_on_the_summary_is_another_chat_message(graph, monkeypatch):
 
 
 def test_an_empty_change_shows_the_summary_again(graph, monkeypatch):
-    script = ScriptedModel(say("", SAVE_BAKERY, SAVE_ORDERS, SUMMARY))
+    script = ScriptedModel(*steps(SAVE_BAKERY, SAVE_ORDERS, SUMMARY))
     result, config = begin(graph, monkeypatch, script)
     result = graph.invoke(Command(resume={"decision": "edit", "edit_text": "   "}), config)
-    assert pending(result)["type"] == "confirmation" and len(script.attempts) == 1
+    assert pending(result)["type"] == "confirmation" and len(script.attempts) == 2
 
 
 def test_the_message_limit_opens_the_summary_with_stated_defaults(graph, monkeypatch):
-    script = ScriptedModel(say("", SAVE_BAKERY, SAVE_ORDERS, ask("Anything else?", "No")))
+    script = ScriptedModel(*steps(SAVE_BAKERY, SAVE_ORDERS, ask("Anything else?", "No")))
     result, config = begin(graph, monkeypatch, script, limits=Limits(chat_agent=True, max_chat_messages=2))
     assert pending(result)["owner_messages_left"] == 1
     result = reply(graph, config, "No")                               # the last message: no model call, summary opens
     screen = pending(result)
-    assert screen["type"] == "confirmation" and len(script.attempts) == 1 and screen["edits_left"] == 0
+    assert screen["type"] == "confirmation" and len(script.attempts) == 2 and screen["edits_left"] == 0
     assert any("chat limit" in a for a in screen["assumptions"]) and screen["actions"][:1] == ["confirm"] and "edit" not in screen["actions"]
 
 
 def test_the_message_limit_fills_a_gap_with_a_default_or_fails_plainly(graph, monkeypatch):
-    script = ScriptedModel(say("", SAVE_BAKERY, ask("What should visitors do?", "Order")))
+    script = ScriptedModel(*steps(SAVE_BAKERY, ask("What should visitors do?", "Order")))
     result, config = begin(graph, monkeypatch, script, limits=Limits(chat_agent=True, max_chat_messages=2))
     screen = pending(reply(graph, config, "Order"))
     assert screen["type"] == "confirmation"                           # apply_defaults gave visitors a way to act
@@ -224,7 +224,7 @@ def test_a_model_failure_pauses_the_chat_and_drops_the_turn(graph, monkeypatch):
 
 
 def test_the_budget_ends_the_chat_plainly(graph, monkeypatch):
-    script = ScriptedModel(say("", SAVE_BAKERY, ask("x")), cost=2.0)
+    script = ScriptedModel(*steps(SAVE_BAKERY, ask("x")), cost=2.0)
     result, _ = begin(graph, monkeypatch, script)
     c = result["clarification"]
     assert c.status == "failed" or pending(result)["type"] == "chat"             # one step may pass the cap; the next turn stops

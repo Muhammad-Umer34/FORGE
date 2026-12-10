@@ -130,6 +130,14 @@ def test_the_last_step_offers_only_the_tools_that_end_the_turn(monkeypatch):
     assert turn.stopped_by == "tool" and turn.ender == "ask_owner"
 
 
+def test_an_ending_tool_waits_when_other_tools_are_in_the_same_step(monkeypatch):
+    """The reply goes alone in its step (D-343): the other tools run first, the ending tool is told to wait."""
+    turn, calls, model = play(monkeypatch, say("", ("ask_owner", {"message": "Done?"}), ("note", {"owner_words": "a"})),
+                              say("", ("ask_owner", {"message": "Anything else?"})), last_step_tools={"ask_owner"})
+    assert [c[0] for c in calls] == ["note", "ask_owner"] and turn.ender == "ask_owner" and turn.steps == 2
+    assert "must be alone" in turn.messages[2].content and calls[1][1].message == "Anything else?"
+
+
 def test_a_cut_off_reply_is_asked_again_briefly(monkeypatch):
     turn, _, model = play(monkeypatch, say("A very long answer that was", truncated=True), say("Short."))
     assert turn.stopped_by == "text" and turn.text == "Short." and turn.steps == 2

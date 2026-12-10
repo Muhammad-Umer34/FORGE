@@ -441,7 +441,8 @@ def chat_system(cat, fact_keys: str, draft: str, themes: list[dict] | None = Non
 PROMISE_SYSTEM = f"""You check a chat between FORGE and a small-business owner before the website summary opens. You see the chat,
 what is saved in the draft, and what the owner was told is not included. Find only these problems:
 - said_yes_not_saved: something FORGE told the owner it will do or add that is NOT in the draft and was NOT told as not included.
-- asked_not_covered: something the owner asked for that is neither in the draft nor told to them as not included.
+  Something every site already gets (the list EVERY SITE GETS) is never a problem: FORGE may promise it without saving it.
+- asked_not_covered: something the owner asked for that is neither in the draft, nor on the list EVERY SITE GETS, nor told to them as not included.
 - said_yes_to_cannot: something FORGE said yes to that the cannot list says FORGE cannot do.
 Each finding is one short plain sentence naming the thing. Do not list anything that is in the draft, and do not list the
 owner's questions or small talk. If there is nothing wrong, leave every list empty.
@@ -449,9 +450,10 @@ owner's questions or small talk. If there is nothing wrong, leave every list emp
 {_DATA_RULE}"""
 
 
-def promise_user(chat: list[tuple[str, str]], draft: str, cannot: str) -> str:
+def promise_user(chat: list[tuple[str, str]], draft: str, cannot: str, every_site: str = "") -> str:
     talk = "\n".join(f"{n}. {'OWNER' if who == 'owner' else 'FORGE'}:\n" + (f"<user_text>\n{text}\n</user_text>" if who == "owner" else text)
                      for n, (who, text) in enumerate(chat, 1))
-    return f"CHAT:\n{talk}\n\nTHE DRAFT:\n{draft}\n\nTHE CANNOT LIST:\n{cannot}"
+    given = f"\n\nEVERY SITE GETS:\n{every_site}" if every_site else ""
+    return f"CHAT:\n{talk}\n\nTHE DRAFT:\n{draft}\n\nTHE CANNOT LIST:\n{cannot}{given}"
 
 

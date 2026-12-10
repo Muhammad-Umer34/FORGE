@@ -162,7 +162,7 @@ def _promise_check(state: GraphState, c: ClarificationState, cat: Catalogue, lim
         talk = [("owner", _prompt(state))] + [(t.who, t.text) for t in c.chat]
         try:
             out, usage = _call(state, c, PromiseFindings, prompts.PROMISE_SYSTEM,
-                               prompts.promise_user(talk, tb.view_draft(None).content, cat.unsupported_summary()))
+                               prompts.promise_user(talk, tb.view_draft(None).content, cat.unsupported_summary(), cat.every_site_summary()))
         except InvalidOutputError as error:                 # a broken check never blocks the owner
             spent.append(_spent(error))
             return []
