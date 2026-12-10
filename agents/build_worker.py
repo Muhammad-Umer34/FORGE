@@ -242,13 +242,15 @@ def run_step(folder: Path, name: str, command: list[str], parser, timeout: float
     return Step(name, ok, seconds, issues, output[-4000:], timed_out)
 
 
-def build(files: dict[str, str], build_id: str | None = None, keep: bool = False) -> BuildResult:
-    """Build one site: type check, then `next build`. The folder is deleted afterwards unless `keep`."""
+def build(files: dict[str, str], build_id: str | None = None, keep: bool = False,
+          typecheck_only: bool = False) -> BuildResult:
+    """Build one site: type check, then `next build` (not with `typecheck_only`). The folder is deleted afterwards
+    unless `keep`."""
     started = time.perf_counter()
     folder = prepare(files, build_id)
     try:
         steps = [run_step(folder, "typecheck", [_tool(folder, "tsc"), "--noEmit", "--pretty", "false"], parse_tsc)]
-        if steps[0].ok:
+        if steps[0].ok and not typecheck_only:
             steps.append(run_step(folder, "build", [_tool(folder, "next"), "build"], parse_next))
     finally:
         if not keep:

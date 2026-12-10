@@ -17,7 +17,7 @@ from agents import preview
 from agents.file_store import active_store
 from agents.frontend_generator import code_scan
 from agents.frontend_generator.compiler import Site, _name, compile_site, input_summary
-from agents.frontend_generator.custom_writer import Part, parts_to_write, write_parts
+from agents.frontend_generator.custom_writer import Part, cached, keep_in_cache, parts_to_write, write_parts
 from agents.frontend_generator.gate import GateResult, run_gate
 from agents.frontend_generator.variant_writer import write_variant
 from agents.frontend_generator.postprocess import postprocess
@@ -57,9 +57,18 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
     usages: list[CallUsage] = []
     part_files: dict[str, dict[str, str]] = {}
     not_written: set[str] = set()                   # section ids of model parts that could not be written (D-309)
-    if parts:
-        say(f"Writing {len(parts)} custom part{'s' if len(parts) > 1 else ''} with AI, up to 3 at a time")
-        for part, accepted, why, usage in write_parts(parts, budget_usd):
+    to_write, cache_hits = [], 0
+    for part in parts:                              # D-402: a part written and built before needs no model call
+        hit = cached(part)
+        if hit is None:
+            to_write.append(part)
+        else:
+            part_files[part.section_id], _, _ = postprocess(hit, part.folder)
+            cache_hits += 1
+            say(f"Took {part.name} from the part cache, no model call")
+    if to_write:
+        say(f"Writing {len(to_write)} custom part{'s' if len(to_write) > 1 else ''} with AI, up to 3 at a time")
+        for part, accepted, why, usage in write_parts(to_write, budget_usd):
             usages.append(usage)
             if accepted:
                 part_files[part.section_id], fixes, issues = postprocess(accepted, part.folder)
@@ -86,7 +95,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
                 say(f"Could not customise {c.section_id} ({why[:120]}); the standard part is used")
     written = {p.section_id: p for p in parts if p.section_id in part_files}
     stats = report if report is not None else {}
-    stats.update(parts=len(parts), written=len(written), write_failures=len(parts) - len(written), variant_failures=failed_variants, rounds=0, check_rounds=0,
+    stats.update(parts=len(parts), cache_hits=cache_hits, written=len(written), write_failures=len(parts) - len(written), variant_failures=failed_variants, rounds=0, check_rounds=0,
                  safety_rounds=0, code_fixes=0, fallbacks=[], builds=0, gate_message="")
 
     def compile_with(keep: dict[str, Part]) -> dict[str, str]:
@@ -114,12 +123,14 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
                      build_id=f"gate-{request_id[-12:]}")
         usages += g.usage
         files = g.files
-        stats.update(rounds=g.rounds, check_rounds=g.check_rounds, safety_rounds=g.safety_rounds, code_fixes=g.code_fixes, builds=g.builds, gate_message=g.message,
+        stats.update(rounds=g.rounds, check_rounds=g.check_rounds, safety_rounds=g.safety_rounds, tiers=g.tiers, code_fixes=g.code_fixes, builds=g.builds, gate_message=g.message,
                      fallbacks=[f"{name}: {why}" for name, why in g.fallbacks])
         model_paths = {p for sid in g.written for p in files if p.startswith(g.written[sid].folder)}
         model_parts = {p.section_id for p in parts} | {c.section_id for c in customised}
         outcomes = part_outcomes(plan, model_parts, not_written, g)              # D-309: told to the owner
         if g.ok:
+            for part in g.written.values():
+                keep_in_cache(part, files)
             say(f"Type check and production build passed ({g.builds} build{'s' if g.builds > 1 else ''}"
                 + (f", {g.rounds} fix round{'s' if g.rounds > 1 else ''}" if g.rounds else "")
                 + (f", {g.code_fixes} fixed by code" if g.code_fixes else "") + ")")

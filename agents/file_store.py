@@ -30,6 +30,13 @@ class FileStore(Protocol):
         """Every file of the request, path -> content."""
         ...
 
+    def cache_get(self, key: str) -> dict[str, str] | None:
+        """A model-written part kept by its cache key (D-402): its files by path inside its folder, or None."""
+        ...
+
+    def cache_put(self, key: str, files: dict[str, str]) -> None:
+        ...
+
 
 class MemoryFileStore:
     """For tests and scripts. Same rules as the PostgreSQL store."""
@@ -37,6 +44,7 @@ class MemoryFileStore:
     def __init__(self) -> None:
         self.files: dict[tuple[str, str], tuple[str, str, str]] = {}    # (request, path) -> (hash, content, by)
         self.writes = 0                                                 # rows actually written (for tests)
+        self.cache: dict[str, dict[str, str]] = {}                      # the part cache (D-402)
 
     def put(self, request_id: str, files: dict[str, str], written_by: WrittenBy,
                   kind: str = "frontend") -> list[FileRef]:
@@ -51,6 +59,13 @@ class MemoryFileStore:
 
     def read(self, request_id: str) -> dict[str, str]:
         return {path: v[1] for (rid, path), v in self.files.items() if rid == request_id}
+
+    def cache_get(self, key: str) -> dict[str, str] | None:
+        found = self.cache.get(key)
+        return dict(found) if found else None
+
+    def cache_put(self, key: str, files: dict[str, str]) -> None:
+        self.cache[key] = dict(files)
 
 
 # The store builder steps use. The API sets the PostgreSQL store at start-up; tests and scripts keep the memory one.

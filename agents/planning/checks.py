@@ -7,7 +7,7 @@ import re
 
 from agents.catalogue import Catalogue, load_catalogue
 from agents.planning import data_patterns, fixed, texts
-from agents.planning.assemble import form_sections, live_sections
+from agents.planning.assemble import form_sections, live_sections, section_id as section_id_of
 from agents.planning.content_schema import load_needs, needs_of, section_keys
 from agents.state import BuildPlan, ClarifiedBrief, Limits, RetrievalResult
 
@@ -33,8 +33,16 @@ def _structure(plan: BuildPlan, brief: ClarifiedBrief, retrieval: RetrievalResul
         if sum(c.component_id == cid for c in plan.components) != 1:
             out.append(f"2: there must be exactly one {cid}")
     home = pages.get("home")
-    if home and (not home.section_ids or home.section_ids[0] != fixed.HERO[0]):
-        out.append("2: the hero banner must be the first section of Home")
+    plain_title = section_id_of("home", "header")
+    if home and (not home.section_ids or home.section_ids[0] not in (fixed.HERO[0], plain_title)):
+        out.append("2: the hero banner (or, when the brief asks for no banner, a plain title) must be the first section of Home")
+    if home and home.section_ids and home.section_ids[0] == plain_title and not any(
+            a.text.startswith("Home starts with a plain title") for a in plan.assumptions):
+        out.append("2: Home has no hero banner but no_hero_reason is empty")
+    # 2b. Home has more than its first section (KI-33, D-402)
+    by_id = {c.section_id: c for c in plan.components}
+    if home and not any(by_id.get(s) and by_id[s].role in ("feature", "custom") for s in home.section_ids):
+        out.append("2: Home has no section besides its first one; give it at least one feature section")
     # 3. every must feature has a section, no feature twice on a page
     placed = {c.feature_id for c in plan.components}
     out += [f"3: must feature '{f.id}' has no section" for f in fixed.planned_features(brief)
@@ -53,6 +61,9 @@ def _structure(plan: BuildPlan, brief: ClarifiedBrief, retrieval: RetrievalResul
         if c.custom:
             if c.custom_spec_id not in specs:
                 out.append(f"4: custom section '{c.section_id}' has no spec")
+            elif c.feature_id in cat.features and not c.rationale.strip():   # a library feature gone custom (D-402)
+                out.append(f"4: '{c.section_id}' makes the library feature '{c.feature_id}' a custom part; say in "
+                           f"rationale why no found component fits")
         elif c.role == "feature" and (c.feature_id, c.component_id) not in found \
                 and c.component_id not in [extra for _, extra, _ in fixed.TOGETHER.values()]:
             out.append(f"4: '{c.component_id}' was not found for feature '{c.feature_id}'")
@@ -67,12 +78,13 @@ def _structure(plan: BuildPlan, brief: ClarifiedBrief, retrieval: RetrievalResul
            and not s.spec_id.startswith("custom-call-")]                            # both are drawn by code
     if len(own) > limits.max_custom_features:
         out.append(f"4: {len(own)} custom parts, at most {limits.max_custom_features}")
-    # 5. nothing from the "not included" list
+    # 5. nothing FORGE can never build (D-402: only "impossible" capabilities; a countdown or a 360 tour is a custom
+    # part now, not a refusal)
     for s in plan.custom_specs:
         if s.spec_id.startswith("custom-call-"):
             continue                    # a visitor page was checked as a recipe, and its words are the owner's
         text = " ".join((s.name, s.purpose, *s.behaviour)).lower()
-        for cap in cat.capabilities.values():
+        for cap in cat.impossible_capabilities().values():
             hit = next((p for p in cap.phrases if re.search(rf"(?<!\w){re.escape(p.lower())}(?!\w)", text)), None)
             if hit:
                 out.append(f"5: custom part '{s.spec_id}' plans '{hit}', which FORGE cannot build")
@@ -174,7 +186,7 @@ def forbidden_capability(name: str, cat: Catalogue | None = None) -> str | None:
     """The capability whose `nameParts` the name holds as a whole part, or None (the same rule as _forbidden; D-309
     uses it on the agreed name and description of a custom part)."""
     parts = "_" + "_".join(re.findall(r"[a-z0-9]+", name.lower())) + "_"
-    for cap in (cat or load_catalogue()).capabilities.values():
+    for cap in (cat or load_catalogue()).impossible_capabilities().values():     # only these may refuse (D-402)
         if any(f"_{w}_" in parts or f"_{w}s_" in parts for w in cap.name_parts):
             return cap.capability_id
     return None

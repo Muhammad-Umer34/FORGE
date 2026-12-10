@@ -437,6 +437,36 @@ class Site:
             return name, self._listed(section, name, props)
         return name, f"<{name} {{...{_js(props)}}} />"
 
+    def sample_slugs(self, prefix: str) -> list[str]:
+        """The last part of every sample link under `prefix` ("/blog/") in the site's props, in order."""
+        found: list[str] = []
+        for c in self.plan.components:
+            if c.component_id and not c.custom:
+                for href in re.findall(r'"href":\s*"(' + re.escape(prefix) + r'[^"/]+)"', json.dumps(self.props(c))):
+                    slug = href[len(prefix):]
+                    if slug not in found:
+                        found.append(slug)
+        return found
+
+    def item_pages(self) -> dict[str, dict]:
+        """Per-item pages (SL-08, D-402): Site data table -> {"route", "column", "fields"} for every table a section
+        lists whose rows have a name or title. One page per row at /<table>/<slug of the name>, read on every visit."""
+        taken = {p.route for p in self.plan.pages}
+        out = {}
+        for table in dict.fromkeys(self.lists.values()):
+            entity = next((e for e in self.plan.data_entities if e.name == table and e.role == "catalogue"), None)
+            names = {f.name for f in entity.fields} if entity else set()
+            column = next((n for n in ("name", "title") if n in names), None)
+            base = "/" + re.sub(r"[^a-z0-9]+", "-", table.lower()).strip("-")
+            if not column or any(r.startswith(base + "/") for r in taken):
+                continue                         # a page of the same name is fine: its rows sit under it
+            back = next((p.route for p in self.plan.pages if "[" not in p.route and any(
+                self.lists.get(sid) == table for sid in p.section_ids)), "/")
+            fields = [(f.name, f.label or f.name.replace("_", " ").capitalize(), f.type) for f in entity.fields
+                      if f.name != column and not f.personal and not f.hides_row and f.type != "reference"]
+            out[table] = {"route": base, "column": column, "fields": fields, "back": back}
+        return out
+
     def _listed(self, section: PlannedComponent, name: str, props: dict) -> str:
         """A section whose list is the owner's Site data table, read when the page opens; its samples stay for
         when FORGE cannot be reached (D-268). `rows_<table>` is read once at the top of the page."""
@@ -445,7 +475,10 @@ class Site:
         rows, listed = f"rows_{table}", list_input(self.plan, section.section_id)
         if self.cart and section.section_id == self.cart["menu_section"]:
             props["cartKey"] = self.cart["key"]
-        extra = f" {listed}={{asItems({rows}, {_js(columns)}, {_js(props.pop(listed, []))})}}"
+        samples = props.pop(listed, [])
+        page = self.item_pages().get(table) if any(isinstance(i, dict) and "href" in i for i in samples) else None
+        link = f", {_js({'base': page['route'] + '/', 'column': page['column']})}" if page else ""
+        extra = f" {listed}={{asItems({rows}, {_js(columns)}, {_js(samples)}{link})}}"
         if "category" in columns and "categories" in props:
             extra += f" categories={{asCategories({rows}, {_js(columns['category'][0])}, {_js(props.pop('categories'))})}}"
         return f"<{name} {{...{_js(props)}}}{extra} />"
@@ -501,12 +534,50 @@ def _page(site: Site, page) -> str:
         loads = "".join(f'  const rows_{t} = await siteRows("{t}")\n' for t in reads)
         return (f"{head}\n\n{meta}\n\nexport default async function Page() {{\n{loads}  return (\n    <>\n{body}\n"
                 f"    </>\n  )\n}}\n")
-    if dynamic:
+    if dynamic:                                   # a library detail page (a blog post): one per sample link (D-402)
         param = re.search(r"\[(\w+)\]", page.route).group(1)
-        return (f"{head}\n\n{meta}\n\nexport function generateStaticParams() {{\n  return [1, 2, 3].map((n) => "
-                f"({{ {param}: `sample-post-${{n}}` }}))\n}}\n\nexport default function Page() {{\n  return (\n"
+        slugs = site.sample_slugs(page.route.split("[", 1)[0]) or ["sample"]
+        return (f"{head}\n\n{meta}\n\nexport function generateStaticParams() {{\n  return {_js(slugs)}.map((s) => "
+                f"({{ {param}: s }}))\n}}\n\nexport default function Page() {{\n  return (\n"
                 f"    <>\n{body}\n    </>\n  )\n}}\n")
     return f"{head}\n\n{meta}\n\nexport default function Page() {{\n  return (\n    <>\n{body}\n    </>\n  )\n}}\n"
+
+
+def _item_page(table: str, page: dict) -> str:
+    """One row of an owner's list on its own page (SL-08, D-402): found by the slug of its name, read on every visit;
+    a name that matches no row is the site's 404 page."""
+    fields = _js(page["fields"])
+    return ('import type { Metadata } from "next"\nimport Link from "next/link"\nimport { notFound } from "next/navigation"\n'
+            'import { findRow, shownValue, siteRows } from "@/lib/site-lists"\n\nexport const dynamic = "force-dynamic"\n\n'
+            f'const FIELDS: [string, string, string][] = {fields}\n\n'
+            'type Props = { params: Promise<{ slug: string }> }\n\n'
+            'export async function generateMetadata({ params }: Props): Promise<Metadata> {\n'
+            '  const { slug } = await params\n'
+            f'  const row = findRow(await siteRows("{table}"), "{page["column"]}", slug)\n'
+            f'  return {{ title: row ? String(row["{page["column"]}"]) : "Not found" }}\n}}\n\n'
+            'export default async function Page({ params }: Props) {\n'
+            '  const { slug } = await params\n'
+            f'  const row = findRow(await siteRows("{table}"), "{page["column"]}", slug)\n'
+            '  if (!row) notFound()\n'
+            '  const photo = FIELDS.find(([name, , type]) => type === "image" && row[name])\n'
+            '  return (\n'
+            '    <main className="mx-auto max-w-3xl px-6 py-16">\n'
+            f'      <Link href="{page["back"]}" className="text-sm text-muted-foreground hover:text-foreground">Back</Link>\n'
+            f'      <h1 className="mt-4 text-3xl font-semibold text-foreground">{{String(row["{page["column"]}"])}}</h1>\n'
+            '      {photo ? (\n'
+            '        // eslint-disable-next-line @next/next/no-img-element\n'
+            '        <img src={String(row[photo[0]])} alt="" className="mt-6 w-full rounded-lg object-cover" />\n'
+            '      ) : null}\n'
+            '      <dl className="mt-8 grid gap-4">\n'
+            '        {FIELDS.filter(([name, , type]) => type !== "image" && shownValue(row[name], type)).map(([name, label, type]) => (\n'
+            '          <div key={name} className="border-b border-border pb-3">\n'
+            '            <dt className="text-sm text-muted-foreground">{label}</dt>\n'
+            '            <dd className="mt-1 text-foreground">{shownValue(row[name], type)}</dd>\n'
+            '          </div>\n'
+            '        ))}\n'
+            '      </dl>\n'
+            '    </main>\n'
+            '  )\n}\n')
 
 
 def _page_path(route: str) -> str:
@@ -632,6 +703,8 @@ def compile_site(plan: BuildPlan, business_type: str | None = None, seed: str = 
     files["app/not-found.tsx"] = _not_found(site)
     files["app/sitemap.ts"] = _sitemap(site)
     files["app/robots.ts"] = ROBOTS
+    for table, page in site.item_pages().items():        # one page per row of an owner's list (SL-08, D-402)
+        files[f"app{page['route']}/[slug]/page.tsx"] = _item_page(table, page)
     if site.forms:                                       # what each form may send, checked by the site's routes (D-248)
         from agents.backend_generator.agent import schemas_ts
         files["lib/schemas.ts"] = schemas_ts(site.forms)

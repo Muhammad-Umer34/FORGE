@@ -54,3 +54,20 @@ def test_the_catalogue_describes_every_component():
     booking = cat.components["booking-form"]
     assert booking.feature_id == "booking" and "availability" in booking.data_needs
     assert ("appointment-slot-picker", "Only the date and time slot chooser, without the full form.") in booking.not_for
+
+
+def test_only_page_sections_are_offered_and_one_generic_word_is_not_a_match():          # KI-15, D-402
+    cat = load_catalogue()
+    sections = {c.component_id for c in cat.components.values() if c.site_role == "section"}
+    for text in ("live chat with visitors", "cookie banner", "back to top button", "page title header", "popup offer"):
+        assert {c for c, _ in keyword_matches(text, cat)} <= sections, text
+    assert keyword_matches("live chat", cat) == [] or all(c in sections for c, _ in keyword_matches("live chat", cat))
+    assert all(c != "whatsapp-button" for c, _ in keyword_matches("chat", cat))
+
+
+def test_the_description_breaks_ties_between_close_matches():
+    cat = load_catalogue()
+    plain = keyword_matches("photo gallery", cat)
+    with_words = keyword_matches("photo gallery", cat, "a sliding carousel of photos")
+    assert plain and with_words and {c for c, _ in plain} == {c for c, _ in with_words}
+    assert with_words[0][0] == "gallery-carousel"

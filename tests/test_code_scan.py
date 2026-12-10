@@ -14,6 +14,7 @@ from agents.frontend_generator.custom_writer import Part
 from agents.frontend_generator.postprocess import postprocess
 from agents.gateway import CallUsage
 from agents.build_worker import BuildResult, Issue, Step
+from tests.test_gate import fake_fixes
 
 pytestmark = pytest.mark.skipif(not shutil.which("node") or not (TEMPLATE / "node_modules" / "typescript").exists(),
                                 reason="needs Node and site_template/node_modules")
@@ -210,13 +211,8 @@ SAFE = 'export function Bmi() { return <section className="py-16"><h2>BMI</h2></
 
 
 def _gate(monkeypatch, code, replies):
-    sent = iter(replies)
     calls = []
-
-    def fake_call(*a, **k):
-        calls.append(a)
-        return {PART.file: next(sent)}, CallUsage()
-    monkeypatch.setattr(gate, "call_files", fake_call)
+    fake_fixes(monkeypatch, replies, calls)
 
     def build(files, build_id=None):                  # fails while the part holds the typo 'stmps'
         ok = "stmps" not in files.get(PART.file, "")

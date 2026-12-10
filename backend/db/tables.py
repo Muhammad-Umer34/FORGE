@@ -110,6 +110,16 @@ class GeneratedFile(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class PartCache(Base):
+    """A model-written part that passed the gate, kept by its cache key (D-402): the same spec, props, design direction
+    and writer prompt get it back with no model call. Files are by path inside the part's folder."""
+    __tablename__ = "part_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    files: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class RateLimit(Base):
     """A counter per key per fixed time window (D-189). Written with SQL in backend/services/limits.py."""
     __tablename__ = "rate_limits"

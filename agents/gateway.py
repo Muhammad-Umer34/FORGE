@@ -259,7 +259,9 @@ CLAUDE_TASKS = {
     "clarification_chat": ("claude-sonnet-5-5", "low", 8_000, True),  # the chat agent: one message plus its tool calls
     "planning": ("claude-sonnet-5-5", "medium", 16_000, False),
     "planning_fix": ("claude-sonnet-5-5", "medium", 16_000, False),
-    "frontend_custom": ("claude-sonnet-5-5", "high", 16_000, False),  # the only model-written code
+    # D-402, small model first: a custom part is first written by the cheap model; only a gate failure sends its fix
+    # round to the strong model (frontend_fix). The gate records which tier the part passed on.
+    "frontend_custom": ("claude-haiku-5-5", "medium", 16_000, False),
     "frontend_fix": ("claude-sonnet-5-5", "medium", 16_000, False),
     "frontend_variant": ("claude-sonnet-5-5", "medium", 8_000, False),   # patch blocks only, thinking counts (D-285)
 }
@@ -269,14 +271,14 @@ CLAUDE_TIMEOUT_SECONDS = 120          # a high-effort code call can pass Gemini'
 
 # OpenRouter per task (D-272, D-333, D-341; Muhammad 2026-12-10): GPT-6 Luna for everything, the chat included (no
 # separate greeting model). (model, fallback model, reasoning effort). A failing Luna falls back to Sonnet 5.5. Overridable in .env: OPENROUTER_<TASK>_MODEL, OPENROUTER_<TASK>_FALLBACK, OPENROUTER_<TASK>_EFFORT.
-_LUNA, _SONNET = "openai/gpt-6-luna", "anthropic/claude-sonnet-5.5"
+_LUNA, _SONNET, _HAIKU = "openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"
 OPENROUTER_TASKS = {
     "clarification": (_LUNA, _SONNET, "low"),                # short extraction (D-218)
     "clarification_chat": (_LUNA, _SONNET, "low"),            # the chat agent: judgement and tools
     "planning": (_LUNA, _SONNET, "medium"),
     "planning_fix": (_LUNA, _SONNET, "medium"),
-    "frontend_custom": (_LUNA, _SONNET, "high"),
-    "frontend_fix": (_LUNA, _SONNET, "medium"),
+    "frontend_custom": (_HAIKU, _LUNA, "medium"),            # cheap tier first (D-402)
+    "frontend_fix": (_LUNA, _SONNET, "medium"),              # strong tier, only after a gate failure
     "frontend_variant": (_LUNA, _SONNET, "medium"),
 }
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
