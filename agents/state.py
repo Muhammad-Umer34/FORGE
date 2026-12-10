@@ -925,7 +925,8 @@ class ErrorRecord(BaseModel):
 # Raise when a change to the state or the graph means runs saved by older code can no longer be continued.
 # 2: typed BuildPlan and the planning slice (D-202).
 # 3: brief locale, feature page/data fields, fact labels, larger limits (D-400).
-STATE_VERSION = 3
+# 4: the clarification is chat only; a run paused at an old fixed question cannot continue (D-458, Plan B).
+STATE_VERSION = 4
 
 
 class RunConfig(BaseModel):

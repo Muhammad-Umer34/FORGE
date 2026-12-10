@@ -97,6 +97,10 @@ fine). Tests that need a database are skipped unless `TEST_DATABASE_URL` is set;
 The studio is checked with:
 
 ```powershell
+npm test --prefix frontend
+```
+
+```powershell
 npm run lint --prefix frontend
 ```
 

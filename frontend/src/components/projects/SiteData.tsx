@@ -13,7 +13,7 @@ import { ApiError } from "@/services/client";
 import { imageBlob } from "@/services/businessDetails";
 import { listProjects } from "@/services/projects";
 import {
-  addRow, clearSamples, DataColumn, DataPage, DataTableSummary, deleteRow, listRows, listTables, updateRow, uploadPhoto, visitorFileLink,
+  addRow, clearSamples, DataColumn, DataPage, DataTableSummary, deleteRow, listRows, listTables, readPages, updateRow, uploadPhoto, visitorFileLink,
 } from "@/services/siteData";
 
 const GROUPS: { role: DataTableSummary["role"]; title: string }[] = [
@@ -173,16 +173,8 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
   const [pages, setPages] = useState(1);   // how many pages of rows are shown (D-455)
 
   // Rows for the first `count` pages, merged into one list; `more` comes from the last page read.
-  const readRows = useCallback(async (name: string, count: number): Promise<DataPage> => {
-    const first = await listRows(projectId, name, 0);
-    const rows = [...first.rows];
-    let last = first;
-    for (let p = 1; p < count && last.more; p += 1) {
-      last = await listRows(projectId, name, p);
-      rows.push(...last.rows);
-    }
-    return { rows, more: last.more, names: { ...first.names, ...last.names } };
-  }, [projectId]);
+  const readRows = useCallback((name: string, count: number): Promise<DataPage> =>
+    readPages((p) => listRows(projectId, name, p), count), [projectId]);
 
   const table = tables?.find((t) => t.name === active) ?? null;
 

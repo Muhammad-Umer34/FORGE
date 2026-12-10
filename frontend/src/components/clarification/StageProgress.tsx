@@ -5,12 +5,12 @@
 
 import { useEffect, useState } from "react";
 
-export type StageKind = "start" | "answer" | "message" | "confirm" | "restore" | "theme" | "plan" | "approve";
+export type StageKind = "start" | "cancel" | "message" | "confirm" | "restore" | "theme" | "plan" | "approve";
 
 // One honest sentence per kind of wait; no rotating guesses about which internal step is running.
 const WAITING: Record<StageKind, string> = {
   start: "Reading your request",
-  answer: "Saving your answer",
+  cancel: "Stopping this request",
   message: "FORGE is reading your message",
   confirm: "Planning your site",
   plan: "Updating your plan",

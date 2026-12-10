@@ -27,30 +27,6 @@ export interface ProgressEvent {
   total: number;
 }
 
-export interface QuestionOption {
-  option_id: string;
-  label: string;
-  recommended: boolean;
-}
-
-export interface QuestionData {
-  type: "question";
-  question_id: string;
-  number: number;
-  max_questions: number;
-  reask: boolean; // the last answer did not answer this question
-  kind: "A" | "B" | "C" | "D" | "E" | "F" | "G" | "R" | "M"; // M: a wish to talk about, in the model's words (D-307)
-  slot: string;
-  text: string;
-  options: QuestionOption[];
-  multi_select: boolean;
-  max_selections: number | null;
-  allow_you_decide: boolean;
-  allow_other_text: boolean;
-  context?: { asked: string }; // kind M re-ask: FORGE's last question (D-308); the reply is not echoed (D-309)
-  note?: string; // kind M re-ask: why the last answer was not enough (D-308)
-}
-
 // The last three come from a talk about a wish (D-308).
 export type HeardStatus =
   | "Included"
@@ -260,7 +236,7 @@ export interface ChatMessage {
   quick_replies?: string[];
 }
 
-/** The chat while FORGE waits for the owner (forge-chatbot plan 5.9). Used instead of QuestionData when the chat is on. */
+/** The chat while FORGE waits for the owner (forge-chatbot plan 5.9); the only clarification screen since D-458. */
 export interface ChatData {
   type: "chat";
   messages: ChatMessage[];
@@ -270,7 +246,7 @@ export interface ChatData {
 }
 
 export type RequestEnvelope =
-  | { request_id: string; status: "needs_clarification"; data: QuestionData | ChatData }
+  | { request_id: string; status: "needs_clarification"; data: ChatData }
   | { request_id: string; status: "awaiting_confirmation"; data: ConfirmationData }
   | { request_id: string; status: "complete"; data: CompleteData }
   | { request_id: string; status: "out_of_scope"; data: OutOfScopeData }
@@ -279,13 +255,6 @@ export type RequestEnvelope =
   | { request_id: string; status: "reply"; data: ReplyData }
   | { request_id: string; status: "awaiting_plan_approval" | "planned" | "built"; data: PlanData }
   | { request_id: string; status: "paused" | "processing" | "planning"; data: { message: string } };
-
-export interface UserAnswer {
-  question_id: string;
-  kind: "option" | "you_decide" | "other";
-  option_ids?: string[];
-  text?: string;
-}
 
 export type ThemeSourceKind = "logo" | "screenshot" | "website";
 

@@ -10,6 +10,13 @@ Dates are the commit dates in git.
 - Branch `feat/build-flex` from `forge-next` after PR 30. New `site_template/lib/site-data.ts`, `site_template/lib/locale.ts`, `agents/site_locale.py`, `components/list_columns.json`. Changed: shared `agents/state.py` (CustomComponentSpec reads/sends_to/calls/own_form, BuildPlan left_out_details and locale), planning (schemas, prompts, assemble.custom_data, checks 6 and 9b, data_patterns optional_fields and one_line, nodes), frontend (custom_writer data brief, code_scan + scan_code.mjs data rule, compiler own forms, left-out details, locale, no_sample items), integration I9, site_lists, database compile (overnight hours) and agent (time zone), site_data free times, DataForm, CartPanel, cart.ts, MenuCatalogGrid (sizes), data_patterns.json (working_hours rule removed), component_needs builder.
 - Checked: `tests/test_custom_data.py` (20), overnight hours on a real PostgreSQL, type check and `next build` of a data part, a menu with sizes and a UK site. Full suite with a local PostgreSQL: 1632 passed; the 28 failures are the same as on forge-next (container only).
 - Left: step 8 (compiler special cases into component_needs.json) not started; paid runs of requests 1, 2, 3, 4, 9, 11; Plan B to fill `brief.locale` and send the new spec fields' words from the chat.
+## 2026-12-11 · Plan B phase 5, part one: frontend tests, question card gone (D-468, D-469)
+
+- Removed the question card and its types/API call; STATE_VERSION 4. Fixed the last lint error (replay effect).
+- Vitest + Testing Library set up; 10 tests in 4 files pass. `npm run build`, lint (0 errors, 1 old warning) and tsc pass.
+- Offline pytest: 1221 passed, 28 failed (the same 28 as forge-next 5a526bb), 247 skipped.
+- Waiting on Plan A Phase 4 for the rest of phase 5: async confirm/approve with reload-safe streams, evicted-preview wake, change-by-chat box.
+
 ## 2026-12-11 · Plan B phase 4: fewer and smaller requests (D-465–467)
 
 - Rebased feat/chat-studio onto forge-next 5a526bb (Plan A phases 1 and 2); no conflicts.

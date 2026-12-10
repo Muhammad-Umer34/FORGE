@@ -9,7 +9,7 @@ import { RequestSummary } from "@/types/auth";
 const STATUS_LABEL: Record<RequestSummary["status"], { text: string; tone: string }> = {
   processing: { text: "Working on it", tone: "bg-surface-sunk text-ink-muted" },
   paused: { text: "Paused – continue", tone: "bg-ember-soft text-ember-strong" },
-  needs_clarification: { text: "Waiting for your answer", tone: "bg-ember-soft text-ember-strong" },
+  needs_clarification: { text: "Waiting for your reply", tone: "bg-ember-soft text-ember-strong" },
   awaiting_confirmation: { text: "Ready to confirm", tone: "bg-ember-soft text-ember-strong" },
   complete: { text: "Brief ready", tone: "bg-positive-soft text-positive" },
   awaiting_plan_approval: { text: "Plan ready to review", tone: "bg-ember-soft text-ember-strong" },
@@ -23,6 +23,10 @@ const STATUS_LABEL: Record<RequestSummary["status"], { text: string; tone: strin
 
 // A status this screen does not know yet (a newer backend) still gets a neutral badge instead of a crash.
 const UNKNOWN = { text: "Open it to see", tone: "bg-surface-sunk text-ink-muted" };
+
+export function statusBadge(status: string): { text: string; tone: string } {
+  return STATUS_LABEL[status as RequestSummary["status"]] ?? UNKNOWN;
+}
 
 const when = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -41,7 +45,7 @@ export function RequestHistory({ requests, onOpen, busy }: RequestHistoryProps) 
       </h2>
       <ul className="mt-3 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
         {requests.map((request) => {
-          const label = STATUS_LABEL[request.status] ?? UNKNOWN;
+          const label = statusBadge(request.status);
           return (
             <li key={request.id}>
               <button

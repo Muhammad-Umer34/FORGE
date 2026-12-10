@@ -47,3 +47,12 @@ npm run dev
 
 The backend must run on `http://localhost:8000` (or set `BACKEND_URL` for the dev server). Open http://localhost:3000.
 The full setup is in the root [README](../README.md). Add `?debug=1` to a project's address to see the build's developer log.
+
+## Tests
+
+```bash
+npm test
+```
+
+Vitest with Testing Library in a simulated browser (`vitest.config.mts`, tests in `src/__tests__/`): the step model,
+the history badges, `StageProgress` and Site data paging.

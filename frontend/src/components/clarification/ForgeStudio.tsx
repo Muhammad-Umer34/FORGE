@@ -6,16 +6,15 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError } from "@/services/client";
 import { listRequests } from "@/services/projects";
 import {
-  answerQuestion, cancelRequest, confirmBrief, createRequest, decidePlan, getRequest, readImageColours, resumeRequest, retryBuild, retryPlan,
+  cancelRequest, confirmBrief, createRequest, decidePlan, getRequest, readImageColours, resumeRequest, retryBuild, retryPlan,
   followRun, BuildEvent, progressOf, sendMessage, startPreview,
 } from "@/services/requests";
 import { RequestSummary } from "@/types/auth";
-import { ConfirmationDecision, PlanDecision, ReplyData, RequestEnvelope, UserAnswer } from "@/types/request";
+import { ConfirmationDecision, PlanDecision, ReplyData, RequestEnvelope } from "@/types/request";
 import { ConfirmationPanel } from "./ConfirmationPanel";
 import { OutcomeView, StoppedView } from "./OutcomeView";
 import { PlanReview } from "./PlanReview";
 import { ChatThread } from "./ChatThread";
-import { QuestionCard } from "./QuestionCard";
 import { ComposerReply, RequestComposer } from "./RequestComposer";
 import { RequestHistory } from "./RequestHistory";
 import { StartOverDialog } from "./StartOverDialog";
@@ -136,10 +135,8 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
   const openRequest = (requestId: string) =>
     run("restore", () => getRequest(projectId, requestId));
 
-  // Each new screen (question, confirmation, outcome) starts at the top of the page.
-  const screenKey = envelope
-    ? `${envelope.status}-${envelope.status === "needs_clarification" && envelope.data.type === "question" ? envelope.data.question_id : ""}`
-    : "composer";
+  // Each new screen (chat, confirmation, outcome) starts at the top of the page.
+  const screenKey = envelope ? `${envelope.status}-${envelope.request_id}` : "composer";
   useEffect(() => {
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     window.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
@@ -171,10 +168,6 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
     run("start", () => createRequest(projectId, prompt), prompt);
   };
 
-  const answer = (a: UserAnswer) => {
-    if (envelope) run("answer", () => answerQuestion(projectId, envelope.request_id, a));
-  };
-
   // The chat (D-316): the reply comes back on the same call; the live "Checking / Saved" lines are read from the
   // events stream meanwhile. A short wait first, so the stream is opened after the run has started.
   const chatTurn = async (call: () => Promise<RequestEnvelope>, id: string): Promise<boolean> => {
@@ -204,7 +197,7 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
       chatTurn(() => confirmBrief(projectId, envelope.request_id, d), envelope.request_id);
       return;
     }
-    const kind: Busy = d.decision === "confirm" ? "confirm" : d.decision === "theme_source" ? "theme" : "answer";
+    const kind: Busy = d.decision === "confirm" ? "confirm" : d.decision === "theme_source" ? "theme" : "cancel";
     if (envelope) run(kind, () => confirmBrief(projectId, envelope.request_id, d));
   };
 
@@ -215,12 +208,15 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
     if ("changes_left" in envelope.data && envelope.data.build?.status === "failed") return;   // no preview of a site that was not finished (D-298)
     const id = envelope.request_id;
     replayed.current = id;
-    setBuildEvents([]);
     const add = (event: BuildEvent) => setBuildEvents((events) => [...events, event]);
     // The build log and the preview live in the server's memory, so neither survives a restart. Ask the backend for
-    // the live preview: it returns the running one or starts it again from the site's saved files (D-240).
-    add({ message: "Opening the live preview of your site" });
-    startPreview(projectId, id)
+    // the live preview: it returns the running one or starts it again from the site's saved files (D-240). The first
+    // line is set after the effect, not during it, so the screen renders once (react-hooks/set-state-in-effect).
+    Promise.resolve()
+      .then(() => {
+        setBuildEvents([{ message: "Opening the live preview of your site" }]);
+        return startPreview(projectId, id);
+      })
       .then(({ url }) => add({ message: "Live preview is running", url }))
       .catch((e) => add({ message: e instanceof ApiError ? e.message : "The live preview could not start." }));
   }, [envelope, busy, projectId]);
@@ -274,7 +270,7 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
   };
 
   const cancel = () => {
-    if (envelope) run("answer", () => cancelRequest(projectId, envelope.request_id));
+    if (envelope) run("cancel", () => cancelRequest(projectId, envelope.request_id));
   };
 
   const readImage = (kind: "logo" | "screenshot", file: File) => {
@@ -331,10 +327,6 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
 
           {envelope?.status === "needs_clarification" && envelope.data.type === "chat" && (
             <ChatThread key={envelope.request_id} chat={envelope.data} busy={busy !== null} error={error} streamed={streamed} lines={chatLines} onSend={send} />
-          )}
-
-          {envelope?.status === "needs_clarification" && envelope.data.type === "question" && (
-            <QuestionCard key={envelope.data.question_id} question={envelope.data} busy={busy !== null} error={error} onAnswer={answer} />
           )}
 
           {envelope?.status === "awaiting_confirmation" && (
