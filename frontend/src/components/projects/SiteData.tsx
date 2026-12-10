@@ -13,7 +13,7 @@ import { ApiError } from "@/services/client";
 import { imageBlob } from "@/services/businessDetails";
 import { listProjects } from "@/services/projects";
 import {
-  addRow, clearSamples, DataColumn, DataPage, DataTableSummary, deleteRow, listRows, listTables, updateRow, uploadPhoto, visitorFileLink,
+  addRow, clearSamples, DataColumn, DataPage, DataTableSummary, deleteRow, listRows, listTables, readPages, updateRow, uploadPhoto, visitorFileLink,
 } from "@/services/siteData";
 
 const GROUPS: { role: DataTableSummary["role"]; title: string }[] = [
@@ -27,7 +27,7 @@ const INPUT: Record<string, string> = {
   date: "date", time: "time", datetime: "datetime-local",
 };
 
-const field = "w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none";
+const field = "w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40";
 const quiet = "text-[13px] font-medium text-ink-muted transition-colors duration-200 hover:text-ink disabled:opacity-40";
 
 /** A new row starts from the database default: "Available" is ticked, a status starts at its first step (H5). */
@@ -170,6 +170,11 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState<string | null>(null);
+  const [pages, setPages] = useState(1);   // how many pages of rows are shown (D-455)
+
+  // Rows for the first `count` pages, merged into one list; `more` comes from the last page read.
+  const readRows = useCallback((name: string, count: number): Promise<DataPage> =>
+    readPages((p) => listRows(projectId, name, p), count), [projectId]);
 
   const table = tables?.find((t) => t.name === active) ?? null;
 
@@ -187,8 +192,34 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
 
   useEffect(() => {
     if (!active) return;
-    listRows(projectId, active).then(setPage).catch((e) => setMessage({ ok: false, text: e.message }));
-  }, [projectId, active]);
+    readRows(active, 1).then(setPage).catch((e) => setMessage({ ok: false, text: e.message }));
+  }, [active, readRows]);
+
+  // New visitor submissions appear without a reload: read again when the owner comes back to this tab.
+  useEffect(() => {
+    if (!active) return;
+    const onFocus = () => { if (!busy) readRows(active, pages).then(setPage).catch(() => {}); };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [active, pages, busy, readRows]);
+
+  const refresh = () => {
+    if (active) act(() => readRows(active, pages).then(setPage), "Up to date.");
+  };
+
+  const loadMore = async () => {
+    if (!active || !page) return;
+    setBusy(true);
+    try {
+      const next = await listRows(projectId, active, pages);
+      setPage({ rows: [...page.rows, ...next.rows], more: next.more, names: { ...page.names, ...next.names } });
+      setPages(pages + 1);
+    } catch (e) {
+      setMessage({ ok: false, text: e instanceof ApiError ? e.message : "More rows could not be loaded." });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   async function act<T>(work: () => Promise<T>, done: string | ((result: T) => string)) {
     setBusy(true);
@@ -198,7 +229,7 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
       setMessage({ ok: true, text: typeof done === "string" ? done : done(result) });
       setEditing(null);
       await loadTables();
-      if (active) setPage(await listRows(projectId, active));
+      if (active) setPage(await readRows(active, pages));
     } catch (e) {
       setMessage({ ok: false, text: e instanceof ApiError ? e.message : "That did not work. Please try again." });
     } finally {
@@ -239,7 +270,7 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
                       {own.map((t) => (
                         <li key={t.name}>
                           <button type="button" aria-current={t.name === active ? "page" : undefined}
-                                  onClick={() => { if (t.name !== active) setPage(null); setActive(t.name); setEditing(null); setMessage(null); }}
+                                  onClick={() => { if (t.name !== active) { setPage(null); setPages(1); } setActive(t.name); setEditing(null); setMessage(null); }}
                                   className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-[14px] ${t.name === active ? "bg-ember-soft text-ink" : "text-ink-muted hover:bg-surface"}`}>
                             <span>{t.label}</span>
                             <span className="text-[12px] text-ink-faint">
@@ -337,7 +368,11 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
                                   <td className="whitespace-nowrap px-3 py-2 text-right">
                                     <button type="button" className={quiet} disabled={busy} onClick={() => setEditing(row)}>Edit</button>
                                     <button type="button" className={`ml-3 ${quiet}`} disabled={busy}
-                                            onClick={() => act(() => deleteRow(projectId, table.name, row.id), "Removed.")}>
+                                            onClick={() => {
+                                              if (window.confirm("Remove this row? This cannot be undone.")) {
+                                                act(() => deleteRow(projectId, table.name, row.id), "Removed.");
+                                              }
+                                            }}>
                                       Remove
                                     </button>
                                   </td>
@@ -347,6 +382,14 @@ export function SiteData({ params }: { params: Promise<{ projectId: string }> })
                           })}
                         </tbody>
                       </table>
+                    </div>
+                  )}
+                  {page && (
+                    <div className="mt-3 flex flex-wrap items-center gap-4">
+                      {page.more && (
+                        <button type="button" className={quiet} disabled={busy} onClick={loadMore}>Show more rows</button>
+                      )}
+                      <button type="button" className={quiet} disabled={busy} onClick={refresh}>Refresh</button>
                     </div>
                   )}
                 </>

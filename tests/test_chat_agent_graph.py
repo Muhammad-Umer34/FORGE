@@ -24,6 +24,7 @@ from test_planning import any_brief_planner
 
 REQUEST = "I run a small bakery in Johar Town. People should order cakes on the site."
 CHAT = Limits(chat_agent=True)
+MODEL_CHECK = Limits(chat_agent=True, model_promise_check=True)     # D-466: the model reading is opt-in
 
 
 @pytest.fixture
@@ -108,7 +109,7 @@ def test_the_summary_waits_for_the_promise_check_and_findings_go_back_to_the_age
         *steps(SAVE_BAKERY, SAVE_ORDERS, SUMMARY),                  # the check finds a promise that is not saved
         say("", ask("I told you about a rewards card, but I cannot build one. Is that all right?", "Yes")))
     found = PromiseFindings(said_yes_not_saved=["a rewards card"])
-    result, config = begin(graph, monkeypatch, script, checks=found)
+    result, config = begin(graph, monkeypatch, script, checks=found, limits=MODEL_CHECK)
     assert pending(result)["type"] == "chat" and inner(graph, config).get("brief") is None
     assert "rewards card" in script.seen[2][-1][1] and "Fix these" in script.seen[2][-1][1]
     assert inner(graph, config)["clarification"].promise_checks == 1
@@ -117,7 +118,7 @@ def test_the_summary_waits_for_the_promise_check_and_findings_go_back_to_the_age
 def test_after_the_last_promise_check_findings_become_please_check_notes(graph, monkeypatch):
     script = ScriptedModel(*steps(SAVE_BAKERY, SAVE_ORDERS, SUMMARY), say("", SUMMARY), say("", SUMMARY))
     found = PromiseFindings(asked_not_covered=["a delivery tracker"])
-    result, config = begin(graph, monkeypatch, script, checks=found)
+    result, config = begin(graph, monkeypatch, script, checks=found, limits=MODEL_CHECK)
     screen = pending(result)
     assert screen["type"] == "confirmation" and any("Please check: " in a and "delivery tracker" in a for a in screen["assumptions"])
     assert inner(graph, config)["clarification"].promise_checks == 3
@@ -158,8 +159,7 @@ def test_the_message_limit_fills_a_gap_with_a_default_or_fails_plainly(graph, mo
     script = ScriptedModel(*steps(SAVE_BAKERY, ask("What should visitors do?", "Order")))
     result, config = begin(graph, monkeypatch, script, limits=Limits(chat_agent=True, max_chat_messages=2))
     screen = pending(reply(graph, config, "Order"))
-    assert screen["type"] == "confirmation"                           # apply_defaults gave visitors a way to act
-    assert any("chosen for you" in a for a in screen["assumptions"])
+    assert screen["type"] == "confirmation"                           # D-459: what visitors do is no longer a gate
     script = ScriptedModel(say("", ask("What do you want?")))
     result, config = begin(graph, monkeypatch, script, prompt="hmm", limits=Limits(chat_agent=True, max_chat_messages=2))
     result = reply(graph, config, "not sure")
@@ -229,13 +229,3 @@ def test_the_budget_ends_the_chat_plainly(graph, monkeypatch):
     c = result["clarification"]
     assert c.status == "failed" or pending(result)["type"] == "chat"             # one step may pass the cap; the next turn stops
 
-
-def test_with_the_switch_off_the_old_graph_runs(graph, monkeypatch):
-    from agents.clarification.schemas import IntakeOutput
-    from test_clarification_flow import BAKERY_INTAKE
-    monkeypatch.setattr(nodes, "call_structured", fake_model({IntakeOutput: BAKERY_INTAKE}))
-    rid = f"req_{uuid.uuid4().hex[:8]}"
-    config = {"configurable": {"thread_id": rid}}
-    state = initial_state(RequestInfo(request_id=rid, user_id="test", project_id="test", prompt="a bakery with our menu",
-                                      created_at=datetime.now(timezone.utc)))
-    assert pending(graph.invoke(state, config))["type"] == "question" and Limits().chat_agent is False

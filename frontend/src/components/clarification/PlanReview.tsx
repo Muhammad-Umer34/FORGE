@@ -5,6 +5,7 @@
 // (D-263), so the owner reads the plan in seconds and opens only what they want to check. The user approves it,
 // asks for one change, or cancels. Once approved, the same view is shown read-only.
 
+import { stepEyebrow } from "./steps";
 import { useState } from "react";
 import { PlanData, PlanDecision } from "@/types/request";
 import { DataKeep } from "./DataKeep";
@@ -73,7 +74,7 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver,
   return (
     <section aria-labelledby="plan-title" className="animate-rise">
       <p className={`text-[13px] font-medium ${approved ? "text-positive" : "text-ember-strong"}`}>
-        {approved ? "Step 5 · Plan approved" : "Step 4 · Plan"}
+        {approved ? stepEyebrow("build", "Your site") : stepEyebrow("plan")}
       </p>
       <h1
         id="plan-title"
@@ -233,7 +234,7 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver,
       {editing && (
         <div className="mt-6">
           <label htmlFor="plan-change" className="text-[13px] font-medium text-ink-muted">
-            What should change? (one change)
+            What should change?{plan.changes_left === 1 ? " (last change for this plan)" : ""}
           </label>
           <textarea
             id="plan-change"
@@ -244,7 +245,7 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver,
             disabled={busy}
             onChange={(e) => setChangeText(e.target.value)}
             placeholder="For example: use a photo grid instead of a slideshow."
-            className="mt-2 block w-full resize-none rounded-lg border border-line bg-surface px-4 py-3 text-[15px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none"
+            className="mt-2 block w-full resize-none rounded-lg border border-line bg-surface px-4 py-3 text-[15px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40"
           />
         </div>
       )}
@@ -290,9 +291,13 @@ export function PlanReview({ plan, approved, busy, error, onDecide, onStartOver,
           </>
         ) : approved ? (
           <>
-            <p className="text-[13px] text-ink-muted">Your site is built from this plan. Its live preview is above.</p>
+            <p className="text-[13px] text-ink-muted">
+              Your site is built from this plan; its live preview is above. Change your text, photos and prices any time
+              in <strong className="font-medium text-ink">Business details</strong>, and your rows in{" "}
+              <strong className="font-medium text-ink">Site data</strong>, without rebuilding.
+            </p>
             <button type="button" onClick={onStartOver} className={`ml-auto ${linkButton}`}>
-              Start over
+              Start a new version
             </button>
           </>
         ) : editing ? (

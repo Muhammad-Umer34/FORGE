@@ -77,3 +77,16 @@ export function visitorFileLink(projectId: string, path: string): Promise<{ url:
 export function clearSamples(projectId: string): Promise<{ removed: number; kept: number }> {
   return apiFetch(`${base(projectId)}/clear-samples`, { method: "POST" });
 }
+
+/** Rows of the first `count` pages merged into one list; `more` comes from the last page read (D-455). Reading stops
+ * early when a page says there is nothing more. */
+export async function readPages(read: (page: number) => Promise<DataPage>, count: number): Promise<DataPage> {
+  const first = await read(0);
+  const rows = [...first.rows];
+  let last = first;
+  for (let p = 1; p < count && last.more; p += 1) {
+    last = await read(p);
+    rows.push(...last.rows);
+  }
+  return { rows, more: last.more, names: { ...first.names, ...last.names } };
+}

@@ -11,10 +11,12 @@ LIMITS = Limits()
 def bakery() -> ClarificationState:
     c = ClarificationState(slots=slots.init_slots(), business_type="bakery", goal="Show the menu and take pre-orders",
                            requested_items=[
-                               RequestedItem(item_id="i1", text="our menu", candidate_feature_id="menu-catalog"),
-                               RequestedItem(item_id="i2", text="card payments", candidate_capability_id="online-payments"),
+                               RequestedItem(item_id="i1", text="our menu", candidate_feature_id="menu-catalog",
+                                             resolution="feature", resolved_to="menu-catalog"),
+                               RequestedItem(item_id="i2", text="card payments", candidate_capability_id="online-payments",
+                                             resolution="unsupported", resolved_to="online-payments"),
                            ])
-    grounding.ground_items(c, CAT)
+    grounding.add_match(c, CAT, "menu-catalog", "user_stated", c.requested_items[0])     # what the chat tools save
     for name, values in (("purpose", ["bakery"]), ("visitor_actions", ["order-request"])):
         s = slots.get_slot(c, name)
         s.status, s.values, s.source = "answered", values, "user_confirmed"
@@ -27,7 +29,7 @@ def test_draft_contains_requested_and_default_features():
     by_id = {f.id: f for f in b.features}
     assert b.baseline == "catalog"
     assert by_id["menu-catalog"].priority == "must" and by_id["order-request"].priority == "must"
-    assert by_id["about-story"].source == "baseline_default" and by_id["about-story"].priority == "should"
+    assert "about-story" not in by_id                 # D-463: a baseline default is a suggestion, not added silently
     assert "navigation" not in by_id                  # layout parts are added by Planning
     assert b.pages[0]["name"] == "home"
     assert set(b.content_needs) <= set(CAT.content_keys)
@@ -49,10 +51,10 @@ def test_code_checks_pass_for_a_good_brief():
 
 def test_code_checks_catch_unanswered_slot_and_open_item():
     c = bakery()
-    slots.get_slot(c, "visitor_actions").status = "missing"
+    slots.get_slot(c, "purpose").status = "missing"            # D-459: purpose is the one gate left
     c.requested_items.append(RequestedItem(item_id="i9", text="a thing", resolution="ambiguous"))
     issues = briefs.code_checks(briefs.draft_brief(c, CAT), c, CAT, LIMITS)
-    assert any("visitor_actions" in i for i in issues)
+    assert any("what the site is for" in i for i in issues)
     assert any("unresolved requested items" in i for i in issues)
 
 
@@ -98,15 +100,15 @@ def test_a_large_site_has_no_page_limit():                            # KI-05, D
     b = briefs.draft_brief(c, CAT)
     assert len(b.pages) > 10
     assert not [i for i in briefs.code_checks(b, c, CAT, LIMITS) if "page" in i]
-    assert not [g for g in slots.open_gaps(c, CAT, LIMITS) if g.key == "page_limit"]
 
 
 def test_audience_and_the_users_notes_reach_the_brief():                  # D-219, KI-09, SL-06
     c = bakery()
     c.audience = "office workers in Gulberg"
-    c.requested_items += [RequestedItem(item_id="i5", text="show our prices", kind="content"),
-                          RequestedItem(item_id="i6", text="soft pastel look", kind="style")]
-    grounding.ground_items(c, CAT)
+    c.requested_items += [RequestedItem(item_id="i5", text="show our prices", kind="content", resolution="noted",
+                                        resolved_to="content"),
+                          RequestedItem(item_id="i6", text="soft pastel look", kind="style", resolution="noted",
+                                        resolved_to="style")]
     b = briefs.draft_brief(c, CAT)
     assert b.audience == "office workers in Gulberg" and "For: office workers in Gulberg." in b.clarified_text
     assert b.content_notes == ["show our prices"] and b.style_notes == ["soft pastel look"]

@@ -144,11 +144,14 @@ export function ChatThread({ chat, busy, error, streamed = "", lines, onSend }: 
               send(text);
             }
           }}
-          placeholder={left > 0 ? "Write your answer, or ask FORGE anything about your site" : "No messages left"}
-          className="block w-full resize-none overflow-hidden rounded-lg border border-line bg-surface px-4 py-3 text-[15px] leading-6 text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none"
+          placeholder={left > 0 ? "Write your answer, or ask FORGE anything about your site" : "FORGE has what it needs: see the summary"}
+          className="block w-full resize-none overflow-hidden rounded-lg border border-line bg-surface px-4 py-3 text-[15px] leading-6 text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40"
         />
         <div className="mt-3 flex items-center justify-between gap-4">
-          <p className="text-[13px] text-ink-faint">{left} {left === 1 ? "message" : "messages"} left before the summary</p>
+          {/* the count only matters near the end; earlier it just makes people hurry (D-452) */}
+          <p className="text-[13px] text-ink-faint">
+            {left > 0 && left <= 3 ? `FORGE will sum up after ${left} more ${left === 1 ? "message" : "messages"}.` : ""}
+          </p>
           <button
             type="button"
             disabled={busy || left <= 0 || text.trim().length === 0}

@@ -44,7 +44,7 @@ def test_every_tool_has_a_schema_and_a_description():
 def test_find_features_ranks_by_shared_words_and_says_what_each_does():
     out = call(box(), "find_features", need="customers book an appointment time").content
     assert out.splitlines()[0].startswith("- booking:")
-    assert "No library feature" in call(box(), "find_features", need="zzzz qqqq").content
+    assert "No ready part" in call(box(), "find_features", need="zzzz qqqq").content
 
 
 def test_feature_details_lists_data_choices_and_status_steps():
@@ -277,7 +277,8 @@ def test_the_summary_shows_the_reason_and_offer_the_agent_gave_not_the_nearest_e
     assert unsupported.alternative_text == "Customers send the photo to you on WhatsApp."
     brief = briefs.draft_brief(b.c, CAT)
     line = next(h for h in briefs.heard_lines(b.c, CAT, brief) if h.asked == "Prescription photo upload")
-    assert line.status == "Not possible" and line.detail == "Customers send the photo to you on WhatsApp."
+    assert line.status == "Not possible" and line.detail == ("The site cannot take file uploads in a form. Instead: Customers send the photo to you on "
+                                                        "WhatsApp. The rest of your site is built as planned.")   # D-461
     # without its own words the entry's wording is still used
     b2 = box("I want online card payments for the cake orders")
     call(b2, "note_not_included", capability_id="online-payments", asked="card payments", owner_words="online card payments")
@@ -323,10 +324,10 @@ def test_ask_owner_refuses_a_repeat_a_long_message_and_tags():
     assert b.outbox is None
 
 
-def test_show_summary_needs_purpose_and_visitor_actions_then_opens():
+def test_show_summary_needs_purpose_then_opens():
     b = box()
     out = call(b, "show_summary")
-    assert refused(out) and "what the site is for" in out.content and "what visitors do" in out.content and b.brief is None
+    assert refused(out) and "what the site is for" in out.content and b.brief is None
     call(b, "set_business", business_type="bakery", goal="Take cake orders", owner_words="small bakery in Johar Town")
     call(b, "add_feature", feature_id="order-request", owner_words="order cakes on the site", reason="x")
     out = call(b, "show_summary")
@@ -461,9 +462,10 @@ def test_add_visitor_call_refuses_a_second_one_with_the_same_title_and_remove_wo
 
 def test_the_chat_prompt_asks_for_no_tools_on_an_empty_message_and_for_batched_tools():
     from agents.clarification import prompts, profile
-    text = prompts.chat_system(CAT, profile.key_help(), "draft")
+    text = prompts.chat_system(CAT, profile.key_help())
     assert "call no tool except reply(kind=wait)" in text and "together in one step" in text
-    assert "reply always goes alone" in text and "do not call look_up(kind=draft) at the start" in text
+    assert "put reply in that same step" in text and "do not call look_up(kind=draft) at the" in text
+    assert "THE DRAFT RIGHT NOW" not in text and "THE DRAFT RIGHT NOW" in prompts.chat_context("draft")   # D-467
 
 
 @pytest.mark.parametrize("timing,form_has_date,required", [("asap", False, None), ("later", True, True), ("both", True, False)])

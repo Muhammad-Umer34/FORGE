@@ -2,16 +2,24 @@
 
 import Link from "next/link";
 import { BuildEvent, FrontendInput } from "@/services/requests";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ApiError } from "@/services/client";
 import { downloadSite } from "@/services/projects";
 
 /** The frontend agent at work (D-240): its progress, what it received from the plan, and the live site. The
  *  preview is FORGE's dev server; it updates itself over its own WebSocket as the agent writes each page. */
-export function BuildPanel({ events, running, detailsHref, projectId }: {
-  events: BuildEvent[]; running: boolean; detailsHref?: string; projectId?: string
+export function BuildPanel({ events, running, detailsHref, projectId, onWake }: {
+  events: BuildEvent[]; running: boolean; detailsHref?: string; projectId?: string;
+  onWake?: () => Promise<void>;   // starts the preview again when it went to sleep (D-454)
 }) {
   const [download, setDownload] = useState<string | null>(null);
+  const [waking, setWaking] = useState(false);
+  // The developer log is for the FORGE team only: shown with ?debug=1 in the address (D-453).
+  const debug = useSyncExternalStore(
+    () => () => {},
+    () => new URLSearchParams(window.location.search).has("debug"),
+    () => false,
+  );
   const input = events.find((e) => e.input)?.input;
   const url = [...events].reverse().find((e) => e.url)?.url;
   const lines = events.filter((e) => e.message);
@@ -23,7 +31,7 @@ export function BuildPanel({ events, running, detailsHref, projectId }: {
     <section aria-label="Building your site" className="mb-10 space-y-6">
       <FriendlySteps lines={lines} running={running} />
 
-      <details className="rounded-xl border border-line bg-surface/60 px-4 py-3 text-[14px]">
+      {debug && <details className="rounded-xl border border-line bg-surface/60 px-4 py-3 text-[14px]">
         <summary className="cursor-pointer font-medium text-ink-muted">Technical details (for the FORGE team)</summary>
         <div aria-live="off" className="mt-3 grid gap-5 sm:grid-cols-2">
           {groups.map((g) => (
@@ -38,7 +46,7 @@ export function BuildPanel({ events, running, detailsHref, projectId }: {
           ))}
         </div>
         {input && <div className="mt-4"><AgentInput input={input} /></div>}
-      </details>
+      </details>}
 
       {detailsHref && !running && lines.some((e) => e.message === "Your site is ready") && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-surface px-5 py-4">
@@ -88,8 +96,20 @@ export function BuildPanel({ events, running, detailsHref, projectId }: {
           <iframe
             src={url}
             title="Live preview of your site"
+            // the site is our own code but may hold model-written parts: keep it away from the studio's page
+            sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
             className="h-[80vh] w-full rounded-xl border border-line bg-white shadow-sm"
           />
+          {onWake && !running && (
+            <p className="mt-2 text-[13px] text-ink-muted">
+              Preview blank or not loading? It may have gone to sleep.{" "}
+              <button type="button" disabled={waking}
+                      className="font-medium text-ember-strong underline-offset-2 hover:underline disabled:opacity-50"
+                      onClick={async () => { setWaking(true); try { await onWake(); } finally { setWaking(false); } }}>
+                {waking ? "Waking it…" : "Wake it"}
+              </button>
+            </p>
+          )}
         </div>
       )}
     </section>
@@ -117,6 +137,7 @@ function FriendlySteps({ lines, running }: { lines: BuildEvent[]; running: boole
           <li key={i} className={st.done || active ? "text-ink" : failed ? "text-alert" : "text-ink-faint"}>
             <span aria-hidden="true" className="mr-2 inline-block w-4">{failed ? "✕" : st.done ? "✓" : active ? "…" : "○"}</span>
             {st.label}
+            <span className="sr-only">{failed ? " (stopped)" : st.done ? " (done)" : active ? " (in progress)" : " (not started)"}</span>
           </li>
         );
       })}

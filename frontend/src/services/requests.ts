@@ -1,7 +1,7 @@
 // D:\FYP\FORGE-1\frontend\src\services\requests.ts
 // Website-request API (backend/routes/requests.py). Every request belongs to a project (D-179).
 
-import { ConfirmationDecision, ImageColours, PlanDecision, RequestEnvelope, UserAnswer } from "@/types/request";
+import { ConfirmationDecision, ImageColours, PlanDecision, RequestEnvelope } from "@/types/request";
 import { apiEvents, apiFetch } from "./client";
 
 const base = (projectId: string) => `/api/projects/${encodeURIComponent(projectId)}/requests`;
@@ -13,10 +13,6 @@ export function createRequest(projectId: string, prompt: string): Promise<Reques
 
 export function getRequest(projectId: string, requestId: string): Promise<RequestEnvelope> {
   return apiFetch(one(projectId, requestId));
-}
-
-export function answerQuestion(projectId: string, requestId: string, answer: UserAnswer): Promise<RequestEnvelope> {
-  return apiFetch(`${one(projectId, requestId)}/answer`, { method: "POST", body: JSON.stringify(answer) });
 }
 
 /** The owner's next message in the clarification chat: typed text, or the text of a quick reply (D-316). */
@@ -71,7 +67,19 @@ export type BuildEvent = {
   url?: string;
   file?: string;
   input?: FrontendInput;
+  // shared contract 6.3: one progress shape for every stage, sent once the backend reports real steps
+  type?: "progress";
+  step?: string;
+  label?: string;
+  done?: number;
+  total?: number;
 };
+
+/** A real progress step from the backend (shared contract 6.3), or null for any other event. */
+export function progressOf(event: BuildEvent): { label: string; done?: number; total?: number } | null {
+  if (event.type !== "progress" || !event.label) return null;
+  return { label: event.label, done: event.done, total: event.total };
+}
 
 export type FrontendInput = {
   business_type?: string | null;

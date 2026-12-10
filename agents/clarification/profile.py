@@ -25,7 +25,7 @@ MAX_FACTS = 50
 # key -> (kind, repeatable, recipe switch whose options a choice must use)
 FACT_KEYS: dict[str, tuple[str, bool, tuple[str, str] | None]] = {
     "business_name": ("text", False, None),
-    "location": ("text", False, None),                      # where the business is: "Johar Town, Lahore" (not a delivery area)
+    "location": ("text", False, None),                      # where the business is: "the town or area, as the owner wrote it" (not a delivery area)
     "phone": ("phone", False, None),
     "whatsapp": ("phone", False, None),
     "instagram": ("text", False, None),
@@ -40,9 +40,9 @@ FACT_KEYS: dict[str, tuple[str, bool, tuple[str, str] | None]] = {
     "ready_in": ("text", False, None),                      # how long an order takes, in the owner's words: "about 45 minutes" (D-313)
     "item_options": ("choice", False, ("orders", "item_options")),
     "item_option": ("text", True, None),                    # a kind of option: size, flavour
-    # Day 2 of the friend-test plan (D-299): what a salon, clinic or school owner typed, kept as real rows at build.
+    # Day 2 of the friend-test plan (D-299): what a service business owner typed, kept as real rows at build.
     "staff": ("text", True, None),                          # one person who serves customers, a first name
-    "item_price": ("pair:price", True, None),               # "Haircut=1500": the item's price in rupees
+    "item_price": ("pair:price", True, None),               # "Haircut=1500": the item's price in the business's currency
     "item_minutes": ("pair:minutes", True, None),           # "Haircut=45": how long the service takes
     "form_field": ("text", True, None),                     # one thing visitors fill in: "Class (Matric or FSc)"
     "open_hours": ("hours", True, None),                    # "Monday=11:00-20:00" or "Monday=closed", one per day
@@ -57,7 +57,7 @@ def key_help() -> str:
         allowed = kind.removeprefix("enum:").split(",") if kind.startswith("enum:") else _options(switch)
         what = ("one of " + ", ".join(allowed)) if allowed else \
             {"text": "short text, words from the request", "phone": "the number as written",
-             "pair:price": "name=price in rupees, e.g. Haircut=1500", "pair:minutes": "name=minutes, e.g. Haircut=45",
+             "pair:price": "name=price as a plain number in the business's currency, e.g. Haircut=15", "pair:minutes": "name=minutes, e.g. Haircut=45",
              "hours": "Day=HH:MM-HH:MM in 24 hours, or Day=closed, e.g. Monday=11:00-20:00 (one fact per day)",
              }.get(kind) or {"text": "short text, words from the request", "phone": "the number as written"}.get(kind.split(":")[0]) or \
             ("a number" + (" (hours)" if key == "notice_hours" else " (km)" if key.endswith("_km") else ""))
@@ -189,7 +189,7 @@ def merge(c: ClarificationState, new: list[BusinessFact]) -> None:
     """Facts from a typed answer join the profile. A later answer to a single-value key replaces the older fact
     (the owner just said it); a repeatable key only adds what is new."""
     for fact in new:
-        if FACT_KEYS[fact.key][1]:
+        if fact.key in FACT_KEYS and FACT_KEYS[fact.key][1]:      # a free key (D-462) holds one value
             if not any(f.key == fact.key and f.value.lower() == fact.value.lower() for f in c.profile):
                 c.profile.append(fact)
         else:

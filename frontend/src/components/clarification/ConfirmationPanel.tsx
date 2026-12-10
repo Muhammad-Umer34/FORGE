@@ -1,6 +1,7 @@
 // D:\FYP\FORGE-1\frontend\src\components\clarification\ConfirmationPanel.tsx
 "use client";
 
+import { stepEyebrow } from "./steps";
 import { useState } from "react";
 import { Check } from "lucide-react";
 import { ConfirmationData, ConfirmationDecision, FeatureSource, ImageColours } from "@/types/request";
@@ -64,7 +65,7 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
 
   return (
     <section aria-labelledby="confirm-title" className="animate-rise">
-      <p className="text-[13px] font-medium text-ember-strong">Step 3 · Confirm</p>
+      <p className="text-[13px] font-medium text-ember-strong">{stepEyebrow("confirm")}</p>
       <h1
         id="confirm-title"
         className="mt-3 font-display text-[2.3rem] leading-[1.05] tracking-[-0.01em] text-ink sm:text-[2.9rem]"
@@ -262,7 +263,7 @@ export function ConfirmationPanel({ screen, busy, error, onDecide, onReadImage }
             disabled={busy}
             onChange={(e) => setEditText(e.target.value)}
             placeholder="For example: add a photo gallery and remove the about page."
-            className="mt-2 block w-full resize-none rounded-lg border border-line bg-surface px-4 py-3 text-[15px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none"
+            className="mt-2 block w-full resize-none rounded-lg border border-line bg-surface px-4 py-3 text-[15px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40"
           />
         </div>
       )}

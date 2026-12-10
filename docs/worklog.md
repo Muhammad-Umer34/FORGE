@@ -10,6 +10,20 @@ Dates are the commit dates in git.
 - Branch `feat/build-flex` from `forge-next` after PR 30. New `site_template/lib/site-data.ts`, `site_template/lib/locale.ts`, `agents/site_locale.py`, `components/list_columns.json`. Changed: shared `agents/state.py` (CustomComponentSpec reads/sends_to/calls/own_form, BuildPlan left_out_details and locale), planning (schemas, prompts, assemble.custom_data, checks 6 and 9b, data_patterns optional_fields and one_line, nodes), frontend (custom_writer data brief, code_scan + scan_code.mjs data rule, compiler own forms, left-out details, locale, no_sample items), integration I9, site_lists, database compile (overnight hours) and agent (time zone), site_data free times, DataForm, CartPanel, cart.ts, MenuCatalogGrid (sizes), data_patterns.json (working_hours rule removed), component_needs builder.
 - Checked: `tests/test_custom_data.py` (20), overnight hours on a real PostgreSQL, type check and `next build` of a data part, a menu with sizes and a UK site. Full suite with a local PostgreSQL: 1632 passed; the 28 failures are the same as on forge-next (container only).
 - Left: step 8 (compiler special cases into component_needs.json) not started; paid runs of requests 1, 2, 3, 4, 9, 11; Plan B to fill `brief.locale` and send the new spec fields' words from the chat.
+## 2026-12-11 · Plan B phase 5, part one: frontend tests, question card gone (D-468, D-469)
+
+- Removed the question card and its types/API call; STATE_VERSION 4. Fixed the last lint error (replay effect).
+- Vitest + Testing Library set up; 10 tests in 4 files pass. `npm run build`, lint (0 errors, 1 old warning) and tsc pass.
+- Offline pytest: 1221 passed, 28 failed (the same 28 as forge-next 5a526bb), 247 skipped.
+- Waiting on Plan A Phase 4 for the rest of phase 5: async confirm/approve with reload-safe streams, evicted-preview wake, change-by-chat box.
+
+## 2026-12-11 · Plan B phase 4: fewer and smaller requests (D-465–467)
+
+- Rebased feat/chat-studio onto forge-next 5a526bb (Plan A phases 1 and 2); no conflicts.
+- Reply shares a step (gateway opt-in, toolbox guard), fixed cacheable chat prompt with the draft on the latest message, one-line library, code promise check (model check off by default), template acceptance tests.
+- New tests/test_chat_cost.py (6). Offline suite: 1221 passed, 28 failed, 247 skipped; the same 28 fail on forge-next 5a526bb.
+- Not measured with a real model yet: no key on this machine. Run `python scripts/measure_chat.py` to fill docs/eval-runs/.
+- Phrase gaps in Plan A's capability file seen in tests: "pay by card", "send WhatsApp messages automatically", "pull reviews from Google" match no phrase.
 
 ## 2026-12-10 · forge-next, Plan A Phase 2: build flexibility (D-402)
 - Branch `feat/build-flex` from `forge-next` after PR 29. Planner: `checks.py` (impossible-only check 5, library feature gone custom needs a rationale, Home without hero, check 2b), `prompts.py`, `schemas.py` (`no_hero_reason`), `assemble.py`, `fixed.py`. Retrieval: `ranker.py`. Build: `gateway.py` (Haiku first for custom parts), `gate.py` (patch fixes, own errors only, bisect for unnamed errors, tiers), `custom_writer.py` (3 files per part, cache key, `cached`/`keep_in_cache`, `variant_shell`), `variant_writer.py` and `agent.py` (cache), `file_store.py` + `backend/services/generated_files.py` + `backend/db/tables.py` + migration 0014 (`part_cache`), `build_worker.py` (`typecheck_only`), `compiler.py` + `site_template/lib/site-lists.ts` (per-item pages).
@@ -22,6 +36,19 @@ Dates are the commit dates in git.
 - Left: custom parts still have no data (Phase 3 adds `@/lib/site-data` to the allow-list); no paid run.
 
 ---
+## 2026-12-11 · Plan B phase 3, finished: dead code out, defaults as suggestions (D-463, D-464)
+
+- Removed the fixed-question code that D-458 had only unhooked (prompts, slot questions, apply_defaults, wish talks, reference guesser, intake schemas) and the tests that drove it.
+- Baseline defaults are now tick-box suggestions once the owner asked for parts; refusal lines say why, the nearest thing and that the rest is built; custom parts can be removed; draft notes stripped from reasons.
+- Closed KI-08, KI-10, KI-13, SL-12, SL-14.
+- Offline suite: 1202 passed, 23 failed (the same 23 build-side failures as forge-next), 184 skipped. tests/test_chat_phase3.py: 51 tests.
+
+## 2026-12-11 · Plan B phase 3: one chat path, driven by context (D-458–462)
+
+- Removed the fixed-question path from the clarification graph and nodes; the chat agent is the only way in. Deleted the 61 tests that drove that path (test_clarification_flow, test_wish_conversations, and one each in the profile, chat graph and chat API tests).
+- Readiness check instead of blocking slots; free facts with labels; locale saved by `save_business` and copied to the brief; custom parts keep page, visitor action and needs-data; refusals only for `impossible` capabilities.
+- New `tests/test_chat_phase3.py` (46 tests). Offline suite: 1308 passed, 23 failed, 183 skipped. The same 23 fail on forge-next without these changes (frontend compiler, gate, patcher, postprocess, variant writer: build side).
+- Not done in this phase: bakery/salon examples inside the old prompt blocks, baselines as suggestions (grounding.py), KI-10. Phrase gap for Plan A's capability file: "send WhatsApp messages automatically" and "pull reviews from Google" match no phrase.
 
 ## 2026-12-10 · forge-next, Plan A Phase 0: the contract commit (D-400)
 - Branch `forge-next` from main 8c207a5. Exactly section 6 of `FORGE-SHARED-CONTRACT.md` plus the 12-request set (`scripts/unusual_requests.json`).
@@ -31,6 +58,15 @@ Dates are the commit dates in git.
 - Left: migration 0013 must be applied (`alembic upgrade head`) before a build finishes on a real database, or saving status `built` breaks the check constraint (needs Muhammad's OK for the real Supabase). The async endpoints (contract 6.5) come in Plan A Phase 4.
 
 ---
+## 2026-12-11 · Plan B phase 2: setup that works first time (D-457)
+- Branch `feat/chat-studio`. New `.env.example`; root `README.md` rewritten (it was one line); `frontend/README.md` and `docs/friends-note.md` updated to the new steps.
+- Checked: every name in `.env.example` was taken from a grep of `os.getenv`/`os.environ`, `gateway.py`'s per-task names and `process.env`. Not checked: a fresh clone set up from the README on another machine.
+- Left: `backend/README.md` still names the `FORGE-1` folder and Gemini as the default; it belongs to the build side (Plan A).
+
+## 2026-12-11 · Plan B phase 1: studio fixes (D-450 – D-456)
+- Branch `feat/chat-studio` (from `main`). `frontend/src`: new `components/clarification/steps.ts` and `StageProgress.tsx`; `ForgeStudio.tsx`, `StudioHeader.tsx`, `RequestHistory.tsx`, `BuildPanel.tsx`, `ChatThread.tsx`, `PlanReview.tsx`, `ConfirmationPanel.tsx`, `OutcomeView.tsx`, `RequestComposer.tsx`, `projects/SiteData.tsx`, `services/requests.ts`, `types/request.ts`; focus rings in 13 files; the five unused SVGs in `public/` removed.
+- Checked: `npm run build` passes; `eslint` shows only the older error in the build replay effect (also on `main`); `tsc` only the two missing Next-generated types. Not checked in a browser against a running backend.
+- Left: the `complete` outcome screen stays, because `backend/routes/requests.py:126` still sends that status. Real progress events and the `planning`/`built` statuses need the backend side (Plan A).
 
 ## 2026-12-09 · Visitor pages owned by the planner, phases 0 and 1 (D-334)
 - Branch `planner-owns-visitor-pages` (from `recipe-page-types`), uncommitted. `agents/frontend_generator/compiler.py` (writes `lib/routes.json`), `agents/integration/checks.py` (I13), `agents/backend_generator/gate.py` (two-visitor probe), `agents/planning/schemas.py` (`SectionOut.visitor_call`), `assemble.py` (planner-placed call sections, fallback page, `_take_off`), `checks.py` (one section per call), `prompts.py` (rule), `nodes.py` (calls shown to the planner).

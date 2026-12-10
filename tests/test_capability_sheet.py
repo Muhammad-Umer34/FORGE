@@ -7,7 +7,6 @@ import pytest
 from agents.catalogue import load_catalogue
 from agents.clarification import brief as briefs
 from agents.clarification import grounding, prompts, slots
-from agents.clarification.schemas import IntakeItem
 from agents.state import ClarificationState, Limits
 
 CAT = load_catalogue()
@@ -18,14 +17,6 @@ def owner(business="restaurant") -> ClarificationState:
     c = ClarificationState(slots=slots.init_slots(), business_type=business)
     slots.get_slot(c, "purpose").status = "answered"
     return c
-
-
-def ground(text, evidence, **kw) -> tuple[ClarificationState, object]:
-    c = owner()
-    item = IntakeItem(text=text, kind="feature", evidence=evidence, **{"fit_decision": "fits", **kw})
-    grounding.items_from_model(c, [item], evidence)
-    grounding.ground_items(c, CAT)
-    return c, c.requested_items[0]
 
 
 # ---------------------------------------------------------------- the sheet itself
@@ -58,19 +49,6 @@ def test_only_requests_for_exactly_what_forge_gives_can_be_covered():
     assert not grounding.covered_by_forge("made-up-id", CAT) and not grounding.covered_by_forge("", CAT)
 
 
-def test_every_prompt_that_judges_fit_gets_the_sheet():
-    _, features, sheet = prompts.fit_blocks(ClarificationState(), CAT)
-    assert sheet == CAT.capability_sheet()
-    for user in (prompts.intake_user("a salon", features, sheet),
-                 prompts.wish_user("a salon", "a menu", [], 0, 2, [], "", features, sheet),
-                 prompts.edit_user([], "add a map", features, sheet)):
-        assert "FORGE ALSO GIVES EVERY SITE" in user and "HALFWAY" in user and "UNSUPPORTED LIST" in user
-        assert user.count("UNSUPPORTED LIST (id: example phrases. Why FORGE cannot build it):") == 1
-    assert "UNSUPPORTED LIST" not in prompts.edit_user([], "add a map", features)         # still left out when not given
-    bare = prompts.intake_user("a salon", features, "- x: y. Why not: z")                   # an older caller
-    assert "UNSUPPORTED LIST (id: example phrases. Why FORGE cannot build it):\n- x: y" in bare
-
-
 # ---------------------------------------------------------------- the two entries that were wrong
 @pytest.mark.parametrize("words", [
     "manage orders in a dashboard",
@@ -101,38 +79,3 @@ def test_the_admin_panel_reason_says_where_the_owner_manages_things():
 
 
 # ---------------------------------------------------------------- a request for what FORGE already gives
-def test_changing_order_status_in_the_dashboard_is_already_done_not_a_special_feature():
-    c, item = ground("update the status of orders from a dashboard", "status updates from a dashboard",
-                     covered_by="owner-dashboard-status")
-    assert (item.resolution, item.resolved_to) == ("covered", "owner-dashboard-status")
-    assert grounding.custom_items(c) == [] and "custom_item" not in c.risk_flags
-    brief = briefs.draft_brief(c, CAT)
-    assert brief.unsupported == []
-    assert brief.covered[0].asked == "update the status of orders from a dashboard"
-    assert "dashboard" in brief.covered[0].how
-    line = next(h for h in briefs.heard_lines(c, CAT, brief) if h.asked.startswith("update the status"))
-    assert line.status == "Included" and "Already part of your site" in line.detail
-
-
-def test_the_same_holds_for_any_business():
-    for business in ("pharmacy", "tailor", "tuition centre"):
-        c = owner(business)
-        grounding.items_from_model(c, [IntakeItem(text="see my bookings and mark them done", kind="feature",
-                                                  evidence="mark them done", fit_decision="fits",
-                                                  covered_by="owner-dashboard-status")], "mark them done")
-        grounding.ground_items(c, CAT)
-        assert c.requested_items[0].resolution == "covered", business
-
-
-def test_an_information_only_entry_or_an_unknown_id_is_never_taken_as_covered():
-    for wrong in ("no-admin-panel", "special-part", "not-an-id"):
-        _, item = ground("an admin area", "an admin area", covered_by=wrong)
-        assert item.resolution != "covered", wrong
-
-
-def test_an_admin_panel_request_is_still_told_not_possible_with_the_dashboard_offer():
-    c, item = ground("an admin panel", "an admin panel", candidate_capability_id="admin-dashboard-cms")
-    assert (item.resolution, item.resolved_to) == ("unsupported", "admin-dashboard-cms")
-    brief = briefs.draft_brief(c, CAT)
-    line = next(h for h in briefs.heard_lines(c, CAT, brief) if h.asked == "an admin panel")
-    assert line.status == "Not possible" and "FORGE dashboard" in line.detail

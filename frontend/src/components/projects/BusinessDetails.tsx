@@ -25,7 +25,7 @@ const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"
 type Row = Record<string, unknown>;
 type HourRow = { day: string; opens?: string; closes?: string; closed?: boolean };
 
-const box = "w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none";
+const box = "w-full rounded-md border border-line bg-paper px-3 py-2 text-[14px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40";
 const quiet = "text-[13px] font-medium text-ink-muted transition-colors duration-200 hover:text-ink disabled:opacity-40";
 const ACCEPT = "image/png,image/jpeg,image/webp";
 
