@@ -71,7 +71,19 @@ export type BuildEvent = {
   url?: string;
   file?: string;
   input?: FrontendInput;
+  // shared contract 6.3: one progress shape for every stage, sent once the backend reports real steps
+  type?: "progress";
+  step?: string;
+  label?: string;
+  done?: number;
+  total?: number;
 };
+
+/** A real progress step from the backend (shared contract 6.3), or null for any other event. */
+export function progressOf(event: BuildEvent): { label: string; done?: number; total?: number } | null {
+  if (event.type !== "progress" || !event.label) return null;
+  return { label: event.label, done: event.done, total: event.total };
+}
 
 export type FrontendInput = {
   business_type?: string | null;

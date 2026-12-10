@@ -31,6 +31,10 @@ Dates are the commit dates in git.
 - Left: migration 0013 must be applied (`alembic upgrade head`) before a build finishes on a real database, or saving status `built` breaks the check constraint (needs Muhammad's OK for the real Supabase). The async endpoints (contract 6.5) come in Plan A Phase 4.
 
 ---
+## 2026-12-11 · Plan B phase 1: studio fixes (D-450 – D-456)
+- Branch `feat/chat-studio` (from `main`). `frontend/src`: new `components/clarification/steps.ts` and `StageProgress.tsx`; `ForgeStudio.tsx`, `StudioHeader.tsx`, `RequestHistory.tsx`, `BuildPanel.tsx`, `ChatThread.tsx`, `PlanReview.tsx`, `ConfirmationPanel.tsx`, `OutcomeView.tsx`, `RequestComposer.tsx`, `projects/SiteData.tsx`, `services/requests.ts`, `types/request.ts`; focus rings in 13 files; the five unused SVGs in `public/` removed.
+- Checked: `npm run build` passes; `eslint` shows only the older error in the build replay effect (also on `main`); `tsc` only the two missing Next-generated types. Not checked in a browser against a running backend.
+- Left: the `complete` outcome screen stays, because `backend/routes/requests.py:126` still sends that status. Real progress events and the `planning`/`built` statuses need the backend side (Plan A).
 
 ## 2026-12-09 · Visitor pages owned by the planner, phases 0 and 1 (D-334)
 - Branch `planner-owns-visitor-pages` (from `recipe-page-types`), uncommitted. `agents/frontend_generator/compiler.py` (writes `lib/routes.json`), `agents/integration/checks.py` (I13), `agents/backend_generator/gate.py` (two-visitor probe), `agents/planning/schemas.py` (`SectionOut.visitor_call`), `assemble.py` (planner-placed call sections, fallback page, `_take_off`), `checks.py` (one section per call), `prompts.py` (rule), `nodes.py` (calls shown to the planner).

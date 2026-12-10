@@ -6,7 +6,7 @@ import { ForgeMark } from "@/components/clarification/StudioHeader";
 
 export const authFieldClass =
   "mt-1.5 block w-full rounded-lg border border-line bg-surface px-3.5 py-2.5 text-[15px] text-ink placeholder:text-ink-faint " +
-  "transition-colors duration-200 focus:border-ember focus:outline-none focus:ring-2 focus:ring-ember/25";
+  "transition-colors duration-200 focus:border-ember focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40 focus:ring-2 focus:ring-ember/25";
 
 export const authButtonClass =
   "w-full rounded-lg bg-ink px-4 py-3 text-[15px] font-medium text-paper transition-opacity duration-200 hover:opacity-90 disabled:opacity-40";

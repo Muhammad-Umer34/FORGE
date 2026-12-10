@@ -13,13 +13,16 @@ const STATUS_LABEL: Record<RequestSummary["status"], { text: string; tone: strin
   awaiting_confirmation: { text: "Ready to confirm", tone: "bg-ember-soft text-ember-strong" },
   complete: { text: "Brief ready", tone: "bg-positive-soft text-positive" },
   awaiting_plan_approval: { text: "Plan ready to review", tone: "bg-ember-soft text-ember-strong" },
-  planned: { text: "Plan approved", tone: "bg-positive-soft text-positive" },
-  planning: { text: "Making the plan", tone: "bg-surface-sunk text-ink-muted" },
+  planned: { text: "Building your site", tone: "bg-surface-sunk text-ink-muted" },
+  planning: { text: "Planning your site", tone: "bg-surface-sunk text-ink-muted" },
   built: { text: "Site built", tone: "bg-positive-soft text-positive" },
   out_of_scope: { text: "Not supported", tone: "bg-surface-sunk text-ink-muted" },
-  failed: { text: "Needs more detail", tone: "bg-alert-soft text-alert" },
+  failed: { text: "Stopped (our fault)", tone: "bg-alert-soft text-alert" },
   cancelled: { text: "Cancelled", tone: "bg-surface-sunk text-ink-muted" },
 };
+
+// A status this screen does not know yet (a newer backend) still gets a neutral badge instead of a crash.
+const UNKNOWN = { text: "Open it to see", tone: "bg-surface-sunk text-ink-muted" };
 
 const when = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
@@ -38,7 +41,7 @@ export function RequestHistory({ requests, onOpen, busy }: RequestHistoryProps) 
       </h2>
       <ul className="mt-3 divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface">
         {requests.map((request) => {
-          const label = STATUS_LABEL[request.status];
+          const label = STATUS_LABEL[request.status] ?? UNKNOWN;
           return (
             <li key={request.id}>
               <button

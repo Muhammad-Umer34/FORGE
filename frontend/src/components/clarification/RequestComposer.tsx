@@ -1,7 +1,8 @@
 // D:\FYP\FORGE-1\frontend\src\components\clarification\RequestComposer.tsx
 "use client";
 
-import { useState } from "react";
+import { stepEyebrow } from "./steps";
+import { useState, useSyncExternalStore } from "react";
 import { ReplyData } from "@/types/request";
 
 const MAX_CHARS = 2000; // same cap as the agent's input sanitiser
@@ -13,11 +14,33 @@ export interface ComposerReply {
   data: ReplyData;
 }
 
-const EXAMPLES = [
+// A varied pool, three shown at random, so no one kind of business looks like "what FORGE is for" (D-456).
+const EXAMPLE_POOL = [
   "A website for my bakery with our cake menu, pre-order requests and a map to the shop.",
-  "A site for my hair salon where clients can book appointments and see our prices.",
+  "A site for my hair salon with two branches, where clients pick a branch and book a time.",
   "A portfolio for my interior design work, with a short about section and a contact form.",
+  "A page for our maths tuition centre with a courses page and an admissions form.",
+  "A launch page for my new app: a countdown to the release date and an email sign-up.",
+  "A site for my law firm with our services and a simple fee estimator.",
+  "A gym website with the class timetable, a BMI calculator and a free-trial sign-up.",
+  "A site for my clothing shop where each item has sizes and people order on WhatsApp.",
+  "A site for our community event with ticket types, limited seats and pay at the door.",
+  "A property agent site listing flats for rent, with filters by area and rooms.",
+  "A freelance photographer's site with a gallery and a quiz to pick the right package.",
+  "A restaurant open 5 pm to 2 am, with our menu, table bookings and a delivery-area check.",
 ];
+
+const SERVER_EXAMPLES = EXAMPLE_POOL.slice(0, 3);
+let picked: string[] | null = null;   // one random pick per page load, so re-renders show the same three
+
+function pickExamples(count: number): string[] {
+  const pool = [...EXAMPLE_POOL];
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
+}
 
 interface RequestComposerProps {
   onSubmit: (prompt: string) => void;
@@ -30,6 +53,12 @@ interface RequestComposerProps {
 export function RequestComposer({ onSubmit, busy, error, initialText = "", reply = null }: RequestComposerProps) {
   const [text, setText] = useState(initialText);
   const [touched, setTouched] = useState(false);
+  // the first three on the server render, a random three once in the browser (no hydration mismatch)
+  const examples = useSyncExternalStore(
+    () => () => {},
+    () => (picked ??= pickExamples(3)),
+    () => SERVER_EXAMPLES,
+  );
   const trimmed = text.trim();
   const tooShort = trimmed.length > 0 && trimmed.length < MIN_CHARS;
 
@@ -41,7 +70,7 @@ export function RequestComposer({ onSubmit, busy, error, initialText = "", reply
 
   return (
     <section aria-labelledby="composer-title" className="animate-rise">
-      <p className="text-[13px] font-medium text-ember-strong">Step 1 · Describe</p>
+      <p className="text-[13px] font-medium text-ember-strong">{stepEyebrow("describe")}</p>
       <h1
         id="composer-title"
         className="mt-3 max-w-[16ch] font-display text-[2.6rem] leading-[1.02] tracking-[-0.01em] text-ink sm:text-[3.4rem]"
@@ -94,7 +123,7 @@ export function RequestComposer({ onSubmit, busy, error, initialText = "", reply
             aria-invalid={touched && (tooShort || trimmed.length === 0)}
             aria-describedby="prompt-help"
             placeholder="For example: a website for my dental clinic with our services, opening hours and online appointment requests."
-            className="block w-full resize-none rounded-xl bg-transparent px-5 pt-4 pb-2 text-[16px] leading-relaxed text-ink placeholder:text-ink-faint focus:outline-none disabled:opacity-60"
+            className="block w-full resize-none rounded-xl bg-transparent px-5 pt-4 pb-2 text-[16px] leading-relaxed text-ink placeholder:text-ink-faint focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40 disabled:opacity-60"
           />
           <div className="flex items-center justify-between gap-4 px-5 pt-1 pb-4">
             <span id="prompt-help" className="text-[12px] tabular-nums text-ink-faint">
@@ -122,7 +151,7 @@ export function RequestComposer({ onSubmit, busy, error, initialText = "", reply
       <div className="mt-10">
         <h2 className="text-[13px] font-medium text-ink-muted">Or start from an example</h2>
         <ul className="mt-3 divide-y divide-line border-y border-line">
-          {EXAMPLES.map((example) => (
+          {examples.map((example) => (
             <li key={example}>
               <button
                 type="button"

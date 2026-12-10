@@ -7,7 +7,7 @@ import { ApiError } from "@/services/client";
 import { listRequests } from "@/services/projects";
 import {
   answerQuestion, cancelRequest, confirmBrief, createRequest, decidePlan, getRequest, readImageColours, resumeRequest, retryBuild, retryPlan,
-  followRun, BuildEvent, sendMessage, startPreview,
+  followRun, BuildEvent, progressOf, sendMessage, startPreview,
 } from "@/services/requests";
 import { RequestSummary } from "@/types/auth";
 import { ConfirmationDecision, PlanDecision, ReplyData, RequestEnvelope, UserAnswer } from "@/types/request";
@@ -21,23 +21,9 @@ import { RequestHistory } from "./RequestHistory";
 import { StartOverDialog } from "./StartOverDialog";
 import { BuildPanel } from "./BuildPanel";
 import { Step, StudioHeader } from "./StudioHeader";
+import { StageKind, StageProgress, StageStep } from "./StageProgress";
 
-type Busy = "start" | "answer" | "message" | "confirm" | "restore" | "theme" | "plan" | "approve";
-
-// Live runs took roughly 4-13 s per step; confirming now also plans the site (D-204), which takes longer.
-const PROGRESS: Record<Busy, string[]> = {
-  start: ["Reading your request", "Matching it to what FORGE can build", "Preparing your next step"],
-  answer: ["Saving your answer", "Checking what is still missing"],
-  message: ["FORGE is reading your message"],
-  confirm: [
-    "Locking in your choices", "Writing the checks for your finished site", "Finding the right parts for each feature",
-    "Designing your pages", "Planning what your site stores", "Writing your text", "Checking the plan",
-  ],
-  plan: ["Updating your plan", "Checking the plan again", "Writing your text"],
-  approve: ["Locking in your plan"],
-  restore: ["Picking up where you left off"],
-  theme: ["Building your theme", "Reading the website's colours and fonts", "Checking every colour is easy to read"],
-};
+type Busy = StageKind;
 
 // One project = one website (D-200): its current request is the latest one, unless that one ended
 // without a website. The server's list decides, so any browser or device opens the same screen.
@@ -46,58 +32,14 @@ const ACTIVE: ReadonlyArray<RequestSummary["status"]> = [
   "planning", "built",
 ];
 
-// D-400: a finished site reports "built"; "planned" means approved and not finished yet. Both show the build step.
-type ApprovedPlan = Extract<RequestEnvelope, { status: "awaiting_plan_approval" | "planned" | "built" }>;
-const approvedPlan = (e: RequestEnvelope | null | undefined): e is ApprovedPlan =>
-  e?.status === "planned" || e?.status === "built";
-
-// Steps that plan or build can run for minutes: say so, and show the time, so a long wait never looks frozen (R5).
-const EXPECTED: Partial<Record<Busy, string>> = {
-  confirm: "Planning usually takes 1 to 2 minutes.",
-  plan: "Replanning usually takes about a minute.",
-  approve: "Building usually takes 1 to 3 minutes.",
-};
-
-function ProgressNote({ busy }: { busy: Busy }) {
-  const [index, setIndex] = useState(0);
-  const [seconds, setSeconds] = useState(0);
-  const messages = PROGRESS[busy];
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setIndex((i) => Math.min(i + 1, messages.length - 1)), 3500);
-    const clock = window.setInterval(() => setSeconds((s) => s + 1), 1000);
-    return () => {
-      window.clearInterval(timer);
-      window.clearInterval(clock);
-    };
-  }, [messages.length]);
-
-  return (
-    <div role="status" aria-live="polite" className="sticky top-3 z-30 mb-8 flex flex-wrap items-center gap-3 rounded-lg border border-line bg-paper/95 px-4 py-3 text-[14px] text-ink-muted shadow-sm backdrop-blur-sm">
-      <span aria-hidden="true" className="flex gap-1">
-        {[0, 1, 2].map((i) => (
-          <span
-            key={i}
-            className="h-1.5 w-1.5 animate-pulse-soft rounded-full bg-ember"
-            style={{ animationDelay: `${i * 180}ms` }}
-          />
-        ))}
-      </span>
-      <span key={index} className="animate-rise">{messages[index]}…</span>
-      {EXPECTED[busy] && seconds >= 10 && (
-        <span className="text-ink-faint">
-          {Math.floor(seconds / 60) > 0 ? `${Math.floor(seconds / 60)} min ` : ""}{seconds % 60} s. {EXPECTED[busy]}
-        </span>
-      )}
-    </div>
-  );
-}
+// A plan approved for building ("planned") or a finished site ("built", D-400): both show the build step.
+const isBuiltStatus = (status: string | undefined) => status === "planned" || status === "built";
 
 function stepFor(envelope: RequestEnvelope | null): Step {
   if (!envelope) return "describe";
   if (envelope.status === "needs_clarification") return "answer";
   if (envelope.status === "awaiting_confirmation") return "confirm";
-  if (approvedPlan(envelope)) return "build";
+  if (isBuiltStatus(envelope.status)) return "build";
   return "plan";
 }
 
@@ -118,12 +60,14 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
   const [confirmingStartOver, setConfirmingStartOver] = useState(false);
   const [buildEvents, setBuildEvents] = useState<BuildEvent[]>([]);
   const [streamed, setStreamed] = useState("");                    // the chat reply as far as it has been written (D-331)
-  const [chatLines, setChatLines] = useState<string[]>([]);   // FORGE's "Checking / Saved" lines for the chat reply in progress
+  const [chatLines, setChatLines] = useState<string[]>([]);
+  const [stage, setStage] = useState<StageStep | null>(null);   // the latest real progress step, if the backend sent one   // FORGE's "Checking / Saved" lines for the chat reply in progress
   const replayed = useRef<string | null>(null);
   const openedCurrent = useRef(false);
 
   const run = async (kind: Busy, call: () => Promise<RequestEnvelope>, said?: string) => {
     setBusy(kind);
+    setStage(null);
     setError(null);
     try {
       const next = await call();
@@ -197,7 +141,8 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
     ? `${envelope.status}-${envelope.status === "needs_clarification" && envelope.data.type === "question" ? envelope.data.question_id : ""}`
     : "composer";
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: still ? "auto" : "smooth" });
   }, [screenKey]);
 
   // Back to the composer. Only for a request that ended without a website; otherwise ask first.
@@ -265,9 +210,9 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
 
   // A built request opened later (or after a reload): replay its stored build events, so the preview comes back.
   useEffect(() => {
-    // A built request reports "built" (D-400; "planned" before it); see _envelope in backend/routes/requests.py.
-    if (!envelope || !approvedPlan(envelope) || busy || replayed.current === envelope.request_id) return;
-    if (envelope.data.build?.status === "failed") return;   // no preview of a site that was not finished (D-298)
+    // A finished site reports "built" (D-400); see _envelope in backend/routes/requests.py.
+    if (!envelope || !isBuiltStatus(envelope.status) || busy || replayed.current === envelope.request_id) return;
+    if ("changes_left" in envelope.data && envelope.data.build?.status === "failed") return;   // no preview of a site that was not finished (D-298)
     const id = envelope.request_id;
     replayed.current = id;
     setBuildEvents([]);
@@ -293,7 +238,11 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
       if (started.status !== "processing") return started;
       setBuildEvents([]);
       replayed.current = id;
-      await followRun(projectId, id, (event) => setBuildEvents((events) => [...events, event]));
+      await followRun(projectId, id, (event) => {
+        const step = progressOf(event);
+        if (step) setStage(step);
+        else setBuildEvents((events) => [...events, event]);
+      });
       return getRequest(projectId, id);
     });
   };
@@ -307,13 +256,18 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
       if (started.status !== "processing") return started;
       setBuildEvents([]);
       replayed.current = id;
-      await followRun(projectId, id, (event) => setBuildEvents((events) => [...events, event]));
+      await followRun(projectId, id, (event) => {
+        const step = progressOf(event);
+        if (step) setStage(step);
+        else setBuildEvents((events) => [...events, event]);
+      });
       return getRequest(projectId, id);
     });
   };
 
-  const buildFailed = approvedPlan(envelope) && envelope.data.build?.status === "failed";
-  const siteBuilt = approvedPlan(envelope) && !buildFailed;
+  const builtEnvelope = envelope && isBuiltStatus(envelope.status) && "changes_left" in envelope.data ? envelope.data : null;
+  const buildFailed = builtEnvelope?.build?.status === "failed";
+  const siteBuilt = !!builtEnvelope && !buildFailed;
 
   const resume = () => {
     if (envelope) run("restore", () => resumeRequest(projectId, envelope.request_id));
@@ -341,10 +295,14 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
       />
 
       <main id="main" className="relative z-[1] mx-auto w-full max-w-3xl flex-1 px-5 pt-12 pb-16 sm:px-8 sm:pt-16">
-        {((busy && busy !== "message") || opening) && <ProgressNote key={busy ?? "restore"} busy={busy ?? "restore"} />}
+        {((busy && busy !== "message") || opening) && <StageProgress key={busy ?? "restore"} kind={busy ?? "restore"} step={stage} />}
         {buildEvents.length > 0 && (
           <BuildPanel events={buildEvents} running={busy === "approve"} detailsHref={`/projects/${projectId}/details`}
-                      projectId={projectId} />
+                      projectId={projectId}
+                      onWake={envelope ? async () => {
+                        const { url } = await startPreview(projectId, envelope.request_id);
+                        setBuildEvents((events) => [...events, { message: "Live preview is running", url: `${url}${url.includes("?") ? "&" : "?"}w=${Date.now()}` }]);
+                      } : undefined} />
         )}
 
         <div aria-busy={busy !== null} className={busy && busy !== "message" ? "pointer-events-none opacity-50 transition-opacity duration-300" : "transition-opacity duration-300"}>
@@ -390,11 +348,11 @@ export default function ForgeStudio({ projectId, projectName }: ForgeStudioProps
             />
           )}
 
-          {(envelope?.status === "awaiting_plan_approval" || approvedPlan(envelope)) && (
+          {(envelope?.status === "awaiting_plan_approval" || isBuiltStatus(envelope?.status)) && envelope && "changes_left" in envelope.data && (
             <PlanReview
               key={`${envelope.request_id}-${envelope.status}-${envelope.data.changes_left}-${envelope.data.notice ?? ""}`}
               plan={envelope.data}
-              approved={approvedPlan(envelope)}
+              approved={isBuiltStatus(envelope.status)}
               busy={busy !== null}
               error={error}
               onDecide={decidePlanStep}

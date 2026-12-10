@@ -17,7 +17,7 @@ import { DeleteProjectDialog } from "./DeleteProjectDialog";
 
 const fieldClass =
   "mt-1.5 block w-full rounded-lg border border-line bg-paper px-3.5 py-2.5 text-[15px] text-ink placeholder:text-ink-faint " +
-  "focus:border-ember focus:outline-none focus:ring-2 focus:ring-ember/25";
+  "focus:border-ember focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40 focus:ring-2 focus:ring-ember/25";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -186,7 +186,7 @@ export function ProjectsScreen() {
                          className="-mx-5 -mt-5 mb-4 aspect-[16/10] w-[calc(100%+2.5rem)] rounded-t-2xl border-b border-line object-cover object-top" />
                   )}
                   <h2 className="pr-8 text-[17px] font-semibold text-ink">
-                    <Link href={`/projects/${project.id}`} className="after:absolute after:inset-0 after:rounded-2xl focus:outline-none">
+                    <Link href={`/projects/${project.id}`} className="after:absolute after:inset-0 after:rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40">
                       {project.name}
                     </Link>
                   </h2>

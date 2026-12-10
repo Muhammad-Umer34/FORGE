@@ -63,7 +63,7 @@ export function DeleteProjectDialog({ project, onCancel, onDelete }: DeleteProje
             autoFocus
             autoComplete="off"
             spellCheck={false}
-            className="mt-1.5 block w-full rounded-lg border border-line bg-paper px-3.5 py-2.5 text-[15px] focus:border-alert focus:outline-none focus:ring-2 focus:ring-alert/25"
+            className="mt-1.5 block w-full rounded-lg border border-line bg-paper px-3.5 py-2.5 text-[15px] focus:border-alert focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40 focus:ring-2 focus:ring-alert/25"
           />
         </label>
         {error && (

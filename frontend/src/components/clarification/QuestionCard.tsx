@@ -146,7 +146,7 @@ export function QuestionCard({ question, busy, error, onAnswer }: QuestionCardPr
                 value={text}
                 disabled={busy}
                 onChange={(e) => setText(e.target.value)}
-                className="mt-2 block w-full resize-none rounded-lg border border-line bg-surface px-4 py-3 text-[15px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none"
+                className="mt-2 block w-full resize-none rounded-lg border border-line bg-surface px-4 py-3 text-[15px] text-ink placeholder:text-ink-faint focus:border-ember/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ember/40"
                 placeholder="Say it in your own words."
               />
             </div>

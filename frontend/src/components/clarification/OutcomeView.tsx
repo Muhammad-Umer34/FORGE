@@ -1,11 +1,12 @@
 // D:\FYP\FORGE-1\frontend\src\components\clarification\OutcomeView.tsx
 "use client";
 
+import { stepEyebrow } from "./steps";
 import { RequestEnvelope } from "@/types/request";
 
 type Outcome = Extract<RequestEnvelope, { status: "complete" | "out_of_scope" | "failed" | "cancelled" }>;
 
-type Stopped = Extract<RequestEnvelope, { status: "paused" | "processing" | "planning" }>;   // planning: D-400
+type Stopped = Extract<RequestEnvelope, { status: "paused" | "processing" | "planning" }>;
 
 /** A run that stopped mid-way (paused) or is still running in another tab or request (processing). */
 export function StoppedView({ run, onContinue, onCancel, onCheckAgain }: {
@@ -80,7 +81,7 @@ export function OutcomeView({ outcome, onStartOver, onRetry }: OutcomeViewProps)
     const featureNames = new Map(requirement.features.map((f) => [f.id, f.name]));
     return (
       <section aria-labelledby="outcome-title" className="animate-rise">
-        <Heading eyebrow="Step 4 · Brief ready" title="Your website brief is ready." tone="positive" />
+        <Heading eyebrow={stepEyebrow("plan", "Brief ready")} title="Your website brief is ready." tone="positive" />
         <p className="mt-5 max-w-[62ch] text-[16px] leading-relaxed text-ink">{requirement.clarified_text}</p>
 
         <dl className="mt-8 grid grid-cols-3 border-y border-line">
