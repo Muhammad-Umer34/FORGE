@@ -1,0 +1,155 @@
+{
+  "_about": "Model tables and prices for agents/gateway.py (D-404, FR-07: change models and prices without changing code). Prices are USD per 1M tokens [input, output]. Sources and dates: docs/decision-log.md D-216, D-258, D-272.",
+  "default_model": "gemini-3.8-flash",
+  "prices": {
+    "gemini-2.5-pro": [
+      1.25,
+      10.0
+    ],
+    "gemini-3.8-flash": [
+      0.75,
+      3.75
+    ],
+    "gemini-3.1-flash-lite": [
+      0.25,
+      1.5
+    ],
+    "gemini-3.5-flash-lite": [
+      0.3,
+      2.5
+    ],
+    "gemini-4-hydrogen": [
+      1.5,
+      7.5
+    ],
+    "claude-opus-5-5": [
+      4.0,
+      20.0
+    ],
+    "claude-sonnet-5-5": [
+      2.0,
+      10.0
+    ],
+    "claude-haiku-5-5": [
+      0.1,
+      0.5
+    ],
+    "claude-fable-5-2": [
+      8.0,
+      40.0
+    ],
+    "anthropic/claude-sonnet-5.5": [
+      2.0,
+      10.0
+    ],
+    "anthropic/claude-opus-5.5": [
+      4.0,
+      20.0
+    ],
+    "anthropic/claude-haiku-5.5": [
+      0.1,
+      0.5
+    ],
+    "openai/gpt-6-luna": [
+      0.1,
+      0.5
+    ]
+  },
+  "cache_read_share": {
+    "claude-opus-5-5": 0.05,
+    "claude-sonnet-5-5": 0.05,
+    "claude-haiku-5-5": 0.1,
+    "claude-fable-5-2": 0.025,
+    "anthropic/claude-sonnet-5.5": 0.05,
+    "anthropic/claude-opus-5.5": 0.05,
+    "anthropic/claude-haiku-5.5": 0.1,
+    "openai/gpt-6-luna": 0.1
+  },
+  "cache_write_share": 1.25,
+  "claude_fallback_model": "claude-opus-5-5",
+  "claude_tasks": {
+    "clarification": {
+      "model": "claude-sonnet-5-5",
+      "effort": "low",
+      "max_tokens": 8000,
+      "thinking_off": true
+    },
+    "clarification_chat": {
+      "model": "claude-sonnet-5-5",
+      "effort": "low",
+      "max_tokens": 8000,
+      "thinking_off": true
+    },
+    "planning": {
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "max_tokens": 16000,
+      "thinking_off": false
+    },
+    "planning_fix": {
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "max_tokens": 16000,
+      "thinking_off": false
+    },
+    "frontend_custom": {
+      "model": "claude-haiku-5-5",
+      "effort": "medium",
+      "max_tokens": 16000,
+      "thinking_off": false
+    },
+    "frontend_fix": {
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "max_tokens": 16000,
+      "thinking_off": false
+    },
+    "frontend_variant": {
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "max_tokens": 8000,
+      "thinking_off": false
+    }
+  },
+  "openrouter_tasks": {
+    "clarification": {
+      "model": "openai/gpt-6-luna",
+      "fallback": "anthropic/claude-sonnet-5.5",
+      "effort": "low"
+    },
+    "clarification_chat": {
+      "model": "openai/gpt-6-luna",
+      "fallback": "anthropic/claude-sonnet-5.5",
+      "effort": "low"
+    },
+    "planning": {
+      "model": "openai/gpt-6-luna",
+      "fallback": "anthropic/claude-sonnet-5.5",
+      "effort": "medium"
+    },
+    "planning_fix": {
+      "model": "openai/gpt-6-luna",
+      "fallback": "anthropic/claude-sonnet-5.5",
+      "effort": "medium"
+    },
+    "frontend_custom": {
+      "model": "anthropic/claude-haiku-5.5",
+      "fallback": "openai/gpt-6-luna",
+      "effort": "medium"
+    },
+    "frontend_fix": {
+      "model": "openai/gpt-6-luna",
+      "fallback": "anthropic/claude-sonnet-5.5",
+      "effort": "medium"
+    },
+    "frontend_variant": {
+      "model": "openai/gpt-6-luna",
+      "fallback": "anthropic/claude-sonnet-5.5",
+      "effort": "medium"
+    }
+  },
+  "timeouts_seconds": {
+    "default": 120,
+    "frontend_custom": 45
+  }
+}

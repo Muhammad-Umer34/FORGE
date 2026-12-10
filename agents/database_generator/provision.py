@@ -12,6 +12,7 @@ import hashlib
 import re
 import secrets
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 import psycopg
@@ -30,6 +31,18 @@ def plain_url(url: str) -> str:
 def connect(url: str):
     # No server-side prepared statements: FORGE's database sits behind Supabase's transaction pooler.
     return psycopg.connect(plain_url(url), connect_timeout=15, prepare_threshold=None)
+
+
+@contextmanager
+def using(url: str, conn=None):
+    """`conn` when the caller shares one connection between steps (D-404: gate, provision and register used to open
+    one each, about 7 s apiece to Supabase), committed at the end of the step; otherwise a new connection."""
+    if conn is None:
+        with connect(url) as own:
+            yield own
+        return
+    yield conn
+    conn.commit()
 
 
 def schema_for(project_id: str) -> str:
@@ -53,12 +66,12 @@ def _real_rows(conn, schema: str) -> int:
 
 
 def provision(entities: list[DataEntity], url: str, project_id: str, tz: str = "Asia/Karachi",
-              recipes: dict[str, dict] | None = None) -> dict:
+              recipes: dict[str, dict] | None = None, conn=None) -> dict:
     """Create (or recreate) the site's schema with its tables, rules and sample rows, in one transaction."""
     schema = schema_for(project_id)
     role = role_for(schema)
     kept = None
-    with connect(url) as conn:
+    with using(url, conn) as conn:
         gist = bool(conn.execute("SELECT 1 FROM pg_available_extensions WHERE name = 'btree_gist'").fetchone())
         compiled = compile_schema(entities, schema, tz, gist=gist, recipes=recipes)
         with conn.transaction():
@@ -92,7 +105,8 @@ def new_key() -> tuple[str, str]:
     return key, hashlib.sha256(key.encode()).hexdigest()
 
 
-def register(app_url: str, project_id: str, made: dict, request_id: str, key: str | None = None) -> str | None:
+def register(app_url: str, project_id: str, made: dict, request_id: str, key: str | None = None,
+             conn=None) -> str | None:
     """Record the site's storage in FORGE's own database and return its preview key (`key` when the run made one
     before the agents started, D-253), or None when the project is not a real one (tests, evaluations)."""
     try:
@@ -100,7 +114,7 @@ def register(app_url: str, project_id: str, made: dict, request_id: str, key: st
     except ValueError:
         return None
     key, digest = (key, hashlib.sha256(key.encode()).hexdigest()) if key else new_key()
-    with connect(app_url) as conn, conn.transaction():
+    with using(app_url, conn) as conn, conn.transaction():
         if not conn.execute("SELECT 1 FROM projects WHERE id = %s", (project,)).fetchone():
             return None
         conn.execute(

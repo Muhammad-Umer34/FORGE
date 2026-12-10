@@ -72,5 +72,7 @@ def _fresh_model_clients():
 def _empty_agent_cache():
     from agents import gateway
     gateway._AGENT_CACHE.clear()
+    gateway._REPLY_CACHE.clear()
     yield
     gateway._AGENT_CACHE.clear()
+    gateway._REPLY_CACHE.clear()

@@ -8,6 +8,7 @@ sent to a model.
 import asyncio
 import hashlib
 import json
+import logging
 import uuid
 from collections import defaultdict
 
@@ -30,6 +31,9 @@ STORAGE_DOWN = "Pictures cannot be saved right now. Please try again in a minute
 
 router = APIRouter(prefix="/api/projects/{project_id}/details", tags=["Business details"])
 MAX_IMAGES = 60            # a gallery list holds up to 30 photos, plus the logo and main picture
+
+
+logger = logging.getLogger(__name__)
 
 
 def _refused(status: int, message: str, field: str | None = None, **extra) -> JSONResponse:
@@ -320,13 +324,67 @@ async def apply_details(project_id: uuid.UUID, user_id: uuid.UUID = Depends(get_
     assets = {str(a.id): (a.key, a.mime, a.url or a.bytes) for a in rows}
     if share := await _share_card(project_id, plan, values, rows):
         values = {**values, "share_image": share}
+    work = (BuildPlan.model_validate(plan), request_id, business_type, values, assets, files)
+    if settings.FORGE_ASYNC_STEPS:            # answers at once; the steps and the result come on .../events (D-404)
+        return await _apply_in_background(project_id, work)
     steps: list[str] = []
     async with _applying[project_id]:
-        result = await asyncio.to_thread(merge_business_facts_into_artifacts, BuildPlan.model_validate(plan),
-                                         request_id, business_type, values, assets, files, steps.append,
+        result = await asyncio.to_thread(merge_business_facts_into_artifacts, *work, steps.append,
                                          settings.FORGE_BUILD_GATE)
+    return _applied(result, steps)
+
+
+def _applied(result: dict, steps: list[str]):
     if not result["ok"]:
         return _refused(500, "Your details could not be put into the site. This is a FORGE bug, not yours: the team "
                              "has the error.", steps=steps, **{k: v for k, v in result.items() if k != "ok"})
     return {"ok": True, "steps": steps, **{k: v for k, v in result.items() if k != "ok"}}
+
+
+APPLY_STEPS = 4      # details into pages, preview, link checks, type check or build
+
+
+async def _apply_in_background(project_id: uuid.UUID, work: tuple):
+    """"Update my site" without the request waiting (contract 6.5). Each step is a progress event of stage "update"
+    on GET .../requests/{request_id}/events; the last event is {"type": "result", ...} with what the plain call
+    would have answered. 409 when the site's request is busy."""
+    from agents.orchestrator.progress import progress_event
+    from backend.routes.requests import _background
+    from backend.services import progress_log
+    from backend.services import requests as service
+    request_id = work[1]
+    held = service.one_step_at_a_time(request_id)
+    try:
+        await held.__aenter__()
+    except service.RunInProgress:
+        return _refused(409, "Your site is still being updated. Please wait for it to finish.")
+    loop, steps = asyncio.get_running_loop(), []
+    progress_log.fresh(request_id)
+
+    def say(line: str) -> None:              # called from the worker thread
+        steps.append(line)
+        event = progress_event("update", f"step_{len(steps)}", line, len(steps), max(APPLY_STEPS, len(steps)))
+        loop.call_soon_threadsafe(progress_log.add, request_id, event)
+
+    async def go() -> None:
+        try:
+            async with _applying[project_id]:
+                result = await asyncio.to_thread(merge_business_facts_into_artifacts, *work, say,
+                                                 settings.FORGE_BUILD_GATE)
+            answer = _applied(result, steps)
+            body = json.loads(answer.body) if isinstance(answer, JSONResponse) else answer
+        except Exception:                    # logged; the studio gets a plain failure as the result
+            logger.exception("Update my site failed for %s", request_id)
+            body = {"ok": False, "message": "Your details could not be put into the site. This is a FORGE bug, not "
+                                            "yours: the team has the error.", "steps": steps}
+        try:
+            progress_log.add(request_id, {"type": "result", **body})    # before the lock goes: readers see it first
+        finally:
+            await held.__aexit__(None, None, None)
+            progress_log.ended(request_id)
+
+    task = asyncio.create_task(go())
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+    return {"ok": True, "status": "processing", "request_id": request_id, "steps": []}
 

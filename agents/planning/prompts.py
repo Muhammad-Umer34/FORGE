@@ -73,8 +73,8 @@ How to design:
 - showcase: for at most 2 sections where this business needs something no catalogue layout gives (usually not
   needed), give one sentence on what to write fresh; otherwise null. The chosen component stays as the fallback.
 - customise: for at most 3 sections where the chosen component is right but the business needs ONE small change to how
-  it looks or behaves in the browser (a size list shown next to each price, a sold-out ribbon, a sale countdown, a
-  per-product WhatsApp button, a dark-mode switch). Give the change in one plain sentence, and any new inputs it needs
+  it looks or behaves in the browser (a sold-out ribbon, a "new" badge, a per-item WhatsApp button, a filter by
+  tag above the list). Give the change in one plain sentence, and any new inputs it needs
   as extra_props (camelCase name, type string, number, boolean or string[], and a sample_text). An agent then edits a
   copy of that component for this site. Do not use it for a change bigger than about a third of the component (use a
   custom part), for anything that must be stored or sent to the server (the data design handles that: also say so in
@@ -156,11 +156,11 @@ rules by section_id, dashboard views by entity), so give every field of it. Use 
 section_order to reorder a page, and footer_links only to replace the whole footer list.
 If a change request from the user is given instead, patch only what that change needs, keep every feature and
 acceptance test possible, and change nothing else. When the user asks for new things to fill in or keep (a form
-field such as "cake flavour", "size", "message on the cake"), put each in add_fields on the record type from SITE
+field such as "preferred date", "number of guests", "a note for us"), put each in add_fields on the record type from SITE
 DATA that holds it, and never change entities, recipes or extra_fields for it. When the user changes how the data
 works (no working hours, set slots per day, no two bookings with the same car and slot, a fee worked out from
 others), use drop_entities, remove_fields, remove_rules, extra_fields and extra_rules: each is the whole new list.
-A change that does not fit the business in BUSINESS (food delivery on a hair salon's site, for example) is not
+A change that does not fit the business in BUSINESS (home delivery on a clinic's site, for example) is not
 added: judge it from what the business is and does, leave the design as it is for that part, and say in unsure, in
 one plain sentence for the owner, what was not added and why.
 {_RULES_SHARED}"""
@@ -193,7 +193,8 @@ Some texts broke the rules. Rewrite only the slots listed, fixing each problem."
 
 
 def _dump(value) -> str:
-    return json.dumps(value, ensure_ascii=False, indent=1, default=str)
+    """Compact JSON (D-404): the model reads it as well as indented JSON, for about a third fewer tokens."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), default=str)
 
 
 def site_user(brief: dict, fixed: dict, options: dict, needs: dict, limits, start: dict | None = None) -> str:

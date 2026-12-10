@@ -361,11 +361,13 @@ def _capacity(conn, schema, e, r, row, rows, by_name) -> tuple[bool, str]:
     return _refused(conn, _insert(schema, e.name, bad), r.rule_id)
 
 
-def run_gate(entities: list[DataEntity], url: str, build_id: str, tz: str = "Asia/Karachi") -> tuple[GateResult, Compiled]:
+def run_gate(entities: list[DataEntity], url: str, build_id: str, tz: str = "Asia/Karachi",
+             conn=None) -> tuple[GateResult, Compiled]:
     """Compile, apply, test, roll back. Returns the result and the compiled files (compiled for the scratch schema;
-    provisioning compiles again for the site's own schema)."""
+    provisioning compiles again for the site's own schema). `conn`: a connection shared with the next steps."""
+    from agents.database_generator.provision import using
     scratch = f"check_{uuid.uuid5(uuid.NAMESPACE_URL, build_id).hex[:12]}"
-    with psycopg.connect(url, connect_timeout=15) as conn:
+    with using(url, conn) as conn:
         gist = bool(conn.execute("SELECT 1 FROM pg_available_extensions WHERE name = 'btree_gist'").fetchone())
         compiled = compile_schema(entities, scratch, tz, gist=gist)
         rows = seed_rows(entities, tz)

@@ -77,3 +77,29 @@ def test_past_the_cap_the_preview_used_longest_ago_stops(fake_server):
     newest = preview.start("req_new", {})
     assert preview.get("req_1") is None and preview.get("req_0") and preview.get("req_new") is newest
     assert len(preview._running) == preview.MAX_PREVIEWS
+
+
+def test_an_evicted_preview_says_so_and_a_new_start_clears_it(fake_server):
+    """KI-47: the studio learns that FORGE stopped its preview and asks for it again."""
+    preview._stopped.clear()
+    for n in range(preview.MAX_PREVIEWS + 1):
+        preview.start(f"req_{n}", {})
+    assert preview.status("req_0") == {"running": False, "url": None, "stopped": "too_many_previews"}
+    assert preview.status("req_unknown")["stopped"] == "not_running"
+    again = preview.start("req_0", {})
+    assert preview.status("req_0") == {"running": True, "url": again.url}
+
+
+def test_a_port_taken_meanwhile_is_retried_on_another(fake_server, monkeypatch):
+    tries = []
+
+    class Taken(_Proc):
+        def __init__(self, *a, **k):
+            super().__init__()
+            tries.append(a[0][a[0].index("-p") + 1])
+            if len(tries) == 1:                           # the first port was taken between the check and the bind
+                self.stdout, self.alive = iter(["Error: listen EADDRINUSE: address already in use"]), False
+
+    monkeypatch.setattr(preview.subprocess, "Popen", Taken)
+    live = preview.start("req_port", {})
+    assert len(tries) == 2 and live.proc.alive and str(live.port) == tries[1]

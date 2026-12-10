@@ -848,3 +848,82 @@ def test_the_memory_can_be_turned_off_and_expires_and_skips_cut_off_answers(env,
     gateway._agent_step("s3", msgs, [], "clarification_chat", usage)
     gateway._agent_step("s3", msgs, [], "clarification_chat", usage)
     assert len(calls) == 4
+
+
+# ---------------------------------------------------------------- Phase 4 gateway (D-404)
+class _Answer(BaseModel):
+    text: str
+
+
+def test_fix_calls_are_answered_from_the_reply_cache(monkeypatch):
+    calls = []
+
+    def fake(task, schema, system, user, usage):
+        calls.append(task)
+        usage.calls, usage.cost_usd = 1, 0.01
+        return schema(text=f"answer {len(calls)}"), usage
+
+    monkeypatch.setattr(gateway, "_structured", fake)
+    first, paid = gateway.call_structured("planning_fix", _Answer, "s", "u", budget_usd=1)
+    again, free = gateway.call_structured("planning_fix", _Answer, "s", "u", budget_usd=1)
+    assert first == again and paid.cost_usd == 0.01 and free.calls == 0 and free.cost_usd == 0
+    gateway.call_structured("planning_fix", _Answer, "s", "other input", budget_usd=1)
+    gateway.call_structured("planning", _Answer, "s", "u", budget_usd=1)      # a first design is never cached
+    gateway.call_structured("planning", _Answer, "s", "u", budget_usd=1)
+    assert calls == ["planning_fix"] * 2 + ["planning"] * 2
+
+
+def test_reply_cache_can_be_switched_off(monkeypatch):
+    calls = []
+    monkeypatch.setenv("REPLY_CACHE", "off")
+    monkeypatch.setattr(gateway, "_structured", lambda t, sc, sy, u, us: (calls.append(1), (sc(text="a"), us))[1])
+    gateway.call_structured("planning_fix", _Answer, "s", "u")
+    gateway.call_structured("planning_fix", _Answer, "s", "u")
+    assert len(calls) == 2
+
+
+def test_spend_a_paused_run_did_not_save_counts_toward_the_cap(monkeypatch):
+    """KI-45: a resumed run's failed step spent money its saved total never saw."""
+    monkeypatch.setattr(gateway, "_structured", lambda *a: pytest.fail("the model must not be called"))
+    with gateway.counting_unsaved_spend(0.6):
+        with pytest.raises(gateway.BudgetExceededError):
+            gateway.call_structured("planning", _Answer, "s", "u", budget_usd=0.5)
+        with pytest.raises(gateway.BudgetExceededError):
+            gateway.call_files("frontend_custom", "s", "u", budget_usd=0.5)
+    monkeypatch.setattr(gateway, "_structured", lambda t, sc, sy, u, us: (sc(text="a"), us))
+    assert gateway.call_structured("planning", _Answer, "s", "u", budget_usd=0.5)[0].text == "a"   # block ended
+
+
+def test_openrouter_claude_and_gemini_get_a_cache_breakpoint_on_the_system_prompt(monkeypatch):
+    from langchain_core.messages import HumanMessage, SystemMessage
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    messages = [SystemMessage(content="rules"), HumanMessage(content="brief")]
+    for model in ("anthropic/claude-haiku-5.5", "google/gemini-3.8-flash"):
+        marked = gateway._cache_breakpoint(model, messages)
+        assert marked[0].content == [{"type": "text", "text": "rules", "cache_control": {"type": "ephemeral"}}]
+        assert marked[1] is messages[1]
+    assert gateway._cache_breakpoint("openai/gpt-6-luna", messages) is messages     # caches on its own
+
+
+def test_models_and_prices_come_from_the_config_file():
+    import json
+    config = json.loads(gateway.MODELS_FILE.read_text())
+    assert gateway.OPENROUTER_TASKS["frontend_custom"] == tuple(config["openrouter_tasks"]["frontend_custom"].values())
+    assert gateway.PRICES["openai/gpt-6-luna"] == tuple(config["prices"]["openai/gpt-6-luna"])
+    assert set(gateway.CLAUDE_TASKS) == set(gateway.OPENROUTER_TASKS)
+
+
+def test_cheap_custom_parts_time_out_sooner():
+    assert gateway.task_timeout("frontend_custom") == 45
+    assert gateway.task_timeout("planning") == gateway.OPENROUTER_TIMEOUT_SECONDS == 120
+
+
+def test_clients_are_built_once_under_parallel_calls(monkeypatch):
+    import threading
+    made = []
+    monkeypatch.setenv("LLM_PROVIDER", "openrouter")
+    monkeypatch.setattr(gateway, "_new_llm", lambda model, task="planning": made.append(model) or object())
+    threads = [threading.Thread(target=gateway._llm, args=("m", "frontend_custom")) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert made == ["m"]

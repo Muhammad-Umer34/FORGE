@@ -117,3 +117,20 @@ def test_a_plan_from_before_recipes_skips_storage_without_crashing(store):
     lines = []
     out = database_agent.run(old, "req_4", "test", RunConfig(database=True), lines.append)
     assert out.status == "failed" and "plan the site again" in lines[-1]["message"]
+
+
+@requires_db
+def test_gate_provision_and_register_share_one_connection(store, monkeypatch):
+    """D-404: each step used to open its own connection (about 7 s apiece to Supabase)."""
+    project, opened = str(uuid.uuid4()), []
+    real = provision.connect
+    monkeypatch.setattr(provision, "connect", lambda url: opened.append(url) or real(url))
+    try:
+        out = database_agent.run(_salon(), "req_5", project, RunConfig(database=True), [].append, url=_url(),
+                                 registry_url=_url())
+        assert out.status == "done" and len(opened) == 1
+        with psycopg.connect(_url()) as conn:                      # provisioning was committed
+            assert conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s",
+                                (provision.schema_for(project),)).fetchone()
+    finally:
+        provision.drop(_url(), project)

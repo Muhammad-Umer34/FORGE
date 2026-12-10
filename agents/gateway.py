@@ -57,7 +57,6 @@ _TASK_MODEL_ENV = {
 }
 # a task with no model of its own uses another task's: code is written by the strongest model unless set apart
 _TASK_FALLBACK = {"frontend_custom": "planning", "frontend_fix": "frontend_custom", "frontend_variant": "frontend_custom"}
-_DEFAULT_MODEL = "gemini-3.8-flash"
 _TASK_DEFAULT_MODEL: dict[str, str] = {}
 _TRANSIENT_CODES = {408, 429, 500, 502, 503, 504}
 _BACKOFF_SECONDS = (1.0, 3.0)          # PLACEHOLDER: waits before the 2nd and 3rd attempt
@@ -82,34 +81,16 @@ def _stay_on_model(attempt: int, error: Exception) -> bool:
 # an OpenRouter reply once ran to 131,072 tokens and failed (KI-23).
 MAX_OUTPUT_TOKENS = 32_768
 
-# USD per 1M tokens (input, output), Vertex AI, prompts under 200k tokens. Checked 2026-11-13 on
-# cloud.google.com/vertex-ai/generative-ai/pricing (D-216). Update when a model or price changes.
-PRICES = {
-    "gemini-2.5-pro": (1.25, 10.00),
-    "gemini-3.8-flash": (0.75, 3.75),          # introductory price until 2026-12-31
-    "gemini-3.1-flash-lite": (0.25, 1.50),     # Vertex price list, global location, read 2026-12-08 (gemini-provider plan)
-    "gemini-3.5-flash-lite": (0.30, 2.50),
-    "gemini-4-hydrogen": (1.50, 7.50),
-    # Claude, Anthropic API list prices (platform.claude.com pricing, checked 2026-11-27), D-258. Haiku 5.5 is
-    # priced for prompts under 100K tokens; FORGE's are far below.
-    "claude-opus-5-5": (4.00, 20.00),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-haiku-5-5": (0.10, 0.50),
-    "claude-fable-5-2": (8.00, 40.00),
-    # OpenRouter (openrouter.ai/api/v1/models, read 2026-12-05), D-272. Only a fallback there: each reply carries
-    # its real charge. scripts/openrouter_prices.py shows any price that has changed since.
-    "anthropic/claude-sonnet-5.5": (2.00, 10.00),
-    "anthropic/claude-opus-5.5": (4.00, 20.00),
-    "anthropic/claude-haiku-5.5": (0.10, 0.50),
-    "openai/gpt-6-luna": (0.10, 0.50),           # prompts over 272K tokens cost more; FORGE's are far below
-}
-# cache read and 5-minute cache write, as a share of the input price (Anthropic prompt-caching docs, 2026-11-27)
-CACHE_READ_SHARE = {"claude-opus-5-5": 0.05, "claude-sonnet-5-5": 0.05, "claude-haiku-5-5": 0.10,
-                    "claude-fable-5-2": 0.025,
-                    # OpenRouter's cache-read prices as shares of input (Sonnet $0.10, Opus $0.20, Luna and Haiku $0.01)
-                    "anthropic/claude-sonnet-5.5": 0.05, "anthropic/claude-opus-5.5": 0.05,
-                    "anthropic/claude-haiku-5.5": 0.10, "openai/gpt-6-luna": 0.10}
-CACHE_WRITE_SHARE = 1.25           # also OpenRouter's cache-write price for all four models above
+# Model tables and prices live in agents/models.json (D-404, FR-07: models and prices change without changing code).
+# USD per 1M tokens (input, output); sources and dates in D-216, D-258, D-272. scripts/openrouter_prices.py shows
+# any OpenRouter price that has changed since.
+MODELS_FILE = Path(__file__).with_name("models.json")
+_MODELS = json.loads(MODELS_FILE.read_text(encoding="utf-8"))
+PRICES = {model: tuple(price) for model, price in _MODELS["prices"].items()}
+# cache read and 5-minute cache write, as a share of the input price (Anthropic prompt-caching docs, OpenRouter)
+CACHE_READ_SHARE = dict(_MODELS["cache_read_share"])
+CACHE_WRITE_SHARE = float(_MODELS["cache_write_share"])
+_DEFAULT_MODEL = _MODELS["default_model"]
 _UNKNOWN_PRICE = max(PRICES.values(), key=lambda p: p[1])     # an unlisted model is priced like the dearest one
 
 
@@ -252,37 +233,27 @@ def cost_of(model: str, prompt_tokens: int, completion_tokens: int, cache_read: 
     return ((prompt_tokens + cached) * price_in + completion_tokens * price_out) / 1_000_000
 
 
-# Claude per task (D-258, from reports/Claude models for FORGE tasks.md): model, effort, output cap (thinking
-# included), thinking off. Each can be overridden in .env: CLAUDE_<TASK>_MODEL, CLAUDE_<TASK>_EFFORT.
-CLAUDE_TASKS = {
-    "clarification": ("claude-sonnet-5-5", "low", 8_000, True),       # short extraction: speed matters most
-    "clarification_chat": ("claude-sonnet-5-5", "low", 8_000, True),  # the chat agent: one message plus its tool calls
-    "planning": ("claude-sonnet-5-5", "medium", 16_000, False),
-    "planning_fix": ("claude-sonnet-5-5", "medium", 16_000, False),
-    # D-402, small model first: a custom part is first written by the cheap model; only a gate failure sends its fix
-    # round to the strong model (frontend_fix). The gate records which tier the part passed on.
-    "frontend_custom": ("claude-haiku-5-5", "medium", 16_000, False),
-    "frontend_fix": ("claude-sonnet-5-5", "medium", 16_000, False),
-    "frontend_variant": ("claude-sonnet-5-5", "medium", 8_000, False),   # patch blocks only, thinking counts (D-285)
-}
-CLAUDE_FALLBACK_MODEL = "claude-opus-5-5"
+# Claude per task (D-258): model, effort, output cap (thinking included), thinking off. D-402: a custom part is first
+# written by the cheap model; only a gate failure sends its fix round to the strong one. Each can be overridden in
+# .env: CLAUDE_<TASK>_MODEL, CLAUDE_<TASK>_EFFORT.
+CLAUDE_TASKS = {task: (t["model"], t["effort"], int(t["max_tokens"]), bool(t["thinking_off"]))
+                for task, t in _MODELS["claude_tasks"].items()}
+CLAUDE_FALLBACK_MODEL = _MODELS["claude_fallback_model"]
 CLAUDE_TIMEOUT_SECONDS = 120          # a high-effort code call can pass Gemini's 60 s
 
 
-# OpenRouter per task (D-272, D-333, D-341; Muhammad 2026-12-10): GPT-6 Luna for everything, the chat included (no
-# separate greeting model). (model, fallback model, reasoning effort). A failing Luna falls back to Sonnet 5.5. Overridable in .env: OPENROUTER_<TASK>_MODEL, OPENROUTER_<TASK>_FALLBACK, OPENROUTER_<TASK>_EFFORT.
-_LUNA, _SONNET, _HAIKU = "openai/gpt-6-luna", "anthropic/claude-sonnet-5.5", "anthropic/claude-haiku-5.5"
-OPENROUTER_TASKS = {
-    "clarification": (_LUNA, _SONNET, "low"),                # short extraction (D-218)
-    "clarification_chat": (_LUNA, _SONNET, "low"),            # the chat agent: judgement and tools
-    "planning": (_LUNA, _SONNET, "medium"),
-    "planning_fix": (_LUNA, _SONNET, "medium"),
-    "frontend_custom": (_HAIKU, _LUNA, "medium"),            # cheap tier first (D-402)
-    "frontend_fix": (_LUNA, _SONNET, "medium"),              # strong tier, only after a gate failure
-    "frontend_variant": (_LUNA, _SONNET, "medium"),
-}
+# OpenRouter per task (D-272, D-333, D-341, D-402): (model, fallback model, reasoning effort). GPT-6 Luna for
+# everything but custom parts (Haiku first, cheap tier). Overridable in .env: OPENROUTER_<TASK>_MODEL,
+# OPENROUTER_<TASK>_FALLBACK, OPENROUTER_<TASK>_EFFORT.
+OPENROUTER_TASKS = {task: (t["model"], t["fallback"], t["effort"]) for task, t in _MODELS["openrouter_tasks"].items()}
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
-OPENROUTER_TIMEOUT_SECONDS = 120
+OPENROUTER_TIMEOUT_SECONDS = int(_MODELS["timeouts_seconds"]["default"])
+
+
+def task_timeout(task: str) -> int:
+    """Seconds an OpenRouter or Claude call of this task may take (D-404, models.json): a cheap custom part that hangs
+    for 45 s is cut off and retried, then goes to its fallback model, instead of holding the build for 2 minutes."""
+    return int(_MODELS["timeouts_seconds"].get(task, OPENROUTER_TIMEOUT_SECONDS))
 
 
 def _openrouter_task(task: str) -> tuple[str, str, str]:
@@ -383,13 +354,18 @@ def chat_thinking_level() -> str | None:
     return level if level in ("minimal", "low", "medium", "high") else None
 
 
+_CLIENTS_LOCK = threading.Lock()     # parallel parts and texts build clients at the same time (D-404)
+
+
 def _llm(model: str, task: str = "planning"):
     key = (provider(), model, os.getenv("VERTEX_PROJECT"), os.getenv("VERTEX_LOCATION"),
            effort_for(task) if provider() == "openrouter" else (
-               chat_thinking_level() if task == "clarification_chat" else None))
-    client = _CLIENTS.get(key)
-    if client is None:
-        client = _CLIENTS[key] = _new_llm(model, task)
+               chat_thinking_level() if task == "clarification_chat" else None),
+           task_timeout(task) if provider() == "openrouter" else None)
+    with _CLIENTS_LOCK:
+        client = _CLIENTS.get(key)
+        if client is None:
+            client = _CLIENTS[key] = _new_llm(model, task)
     return client
 
 
@@ -415,7 +391,7 @@ def _openrouter_client(model: str, task: str):
         base_url=OPENROUTER_URL,
         max_tokens=MAX_OUTPUT_TOKENS,
         max_retries=0,          # retries are handled here
-        timeout=OPENROUTER_TIMEOUT_SECONDS,
+        timeout=task_timeout(task),
         # "none": no thinking at all; otherwise how hard the model thinks
         extra_body={"reasoning": {"enabled": False} if effort_for(task) == "none" else {"effort": effort_for(task)}},
         stream_usage=True,      # a streamed reply (the chat) still reports its tokens and cost
@@ -543,15 +519,32 @@ def _langchain_once(model: str, schema: type[T] | None, messages: list, task: st
         has_system = isinstance(first, SystemMessage)
         head = [SystemMessage(content=(first.content + " " + rule) if has_system else rule)]
         rest = messages[1:] if has_system else messages
-        result = llm.with_structured_output(schema, include_raw=True, method="json_mode").invoke(head + rest)
+        result = llm.with_structured_output(schema, include_raw=True, method="json_mode").invoke(
+            _cache_breakpoint(model, head + rest))
     elif schema:
-        result = llm.with_structured_output(schema, include_raw=True).invoke(messages)
+        result = llm.with_structured_output(schema, include_raw=True).invoke(_cache_breakpoint(model, messages))
     else:
-        raw = llm.invoke(messages)
+        raw = llm.invoke(_cache_breakpoint(model, messages))
         result = {"raw": raw, "parsed": raw.text}
     _fill_langchain_record(model, result.get("raw"), record)
     _remember_answer(result.get("raw"))
     return result
+
+
+_CACHE_MARKED = ("anthropic/", "google/")
+
+
+def _cache_breakpoint(model: str, messages: list) -> list:
+    """On OpenRouter, Claude and Gemini cache a prompt only where a breakpoint says so (D-404); OpenAI models (Luna)
+    cache on their own. The system prompt (rules, library) is the stable prefix, so it carries the breakpoint and
+    the variable parts come after it."""
+    if provider() != "openrouter" or not model.startswith(_CACHE_MARKED) or not messages:
+        return messages
+    first = messages[0]
+    if not isinstance(first, SystemMessage) or not isinstance(first.content, str):
+        return messages
+    marked = SystemMessage(content=[{"type": "text", "text": first.content, "cache_control": {"type": "ephemeral"}}])
+    return [marked, *messages[1:]]
 
 
 def _one_name(name: str | None) -> str | None:
@@ -657,7 +650,7 @@ def _claude_request(model: str, messages: list, task: str) -> dict:
     _, _, max_tokens, thinking_off = CLAUDE_TASKS.get(task, CLAUDE_TASKS["planning"])
     effort = effort_for(task)
     request = {"model": model, "max_tokens": max_tokens, "system": system, "messages": turns,
-               "output_config": {"effort": effort},
+               "output_config": {"effort": effort}, "timeout": task_timeout(task),
                "extra_body": {"cache_control": {"type": "ephemeral"}}}   # long prompts reused across a run's calls
     if thinking_off and effort in ("low", "medium", "high"):
         if model.startswith("claude-sonnet"):
@@ -740,6 +733,68 @@ def _invoke_with_retries(schema: type[T] | None, messages: list, task: str, usag
     raise ModelCallError(f"{type(last_error).__name__}: {last_error}") from last_error
 
 
+# ---------------------------------------------------------------- spend the saved run does not know (KI-45, D-404)
+_unsaved_spend: contextvars.ContextVar[float] = contextvars.ContextVar("forge_unsaved_spend", default=0.0)
+
+
+@contextmanager
+def counting_unsaved_spend(amount_usd: float) -> Iterator[None]:
+    """Calls made inside this block see `amount_usd` less budget. The API layer passes what a paused run's failed step
+    spent: those calls are in llm_calls, but the step's state was never saved, so the run's own total misses them."""
+    token = _unsaved_spend.set(max(float(amount_usd or 0.0), 0.0))
+    try:
+        yield
+    finally:
+        _unsaved_spend.reset(token)
+
+
+def _left(budget_usd: float | None) -> float | None:
+    return None if budget_usd is None else budget_usd - _unsaved_spend.get()
+
+
+# ---------------------------------------------------------------- reply cache for fix calls (D-404)
+# A fix round or a plan change asked again with the very same input (a retried step, a resumed run, the same change
+# twice) gets the earlier answer for free. Only fix tasks: a first design should be free to differ between runs.
+# REPLY_CACHE=off turns it off.
+_REPLY_CACHE_TASKS = {"planning_fix", "frontend_fix"}
+_REPLY_CACHE: dict[str, tuple[float, object]] = {}
+_REPLY_CACHE_LOCK = threading.Lock()
+_REPLY_CACHE_MAX = 128
+
+
+def _reply_key(task: str, kind: str, system: str, user: str) -> str | None:
+    if task not in _REPLY_CACHE_TASKS or os.getenv("REPLY_CACHE", "on").strip().lower() in ("off", "0", "false"):
+        return None
+    parts = [provider(), model_for(task), effort_for(task), task, kind, system, user]
+    return hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()
+
+
+def _reply_get(key: str | None, task: str):
+    if not key:
+        return None
+    with _REPLY_CACHE_LOCK:
+        hit = _REPLY_CACHE.get(key)
+        if hit is not None and time.time() - hit[0] > _AGENT_CACHE_TTL_SECONDS:
+            _REPLY_CACHE.pop(key, None)
+            hit = None
+    if hit is None:
+        return None
+    record = _new_record(model_for(task), task)
+    record.model_used, record.input_tokens, record.output_tokens = "cache", 0, 0
+    record.finished_at = datetime.now(timezone.utc)
+    _emit(record)
+    return hit[1]
+
+
+def _reply_put(key: str | None, value) -> None:
+    if not key:
+        return
+    with _REPLY_CACHE_LOCK:
+        if len(_REPLY_CACHE) >= _REPLY_CACHE_MAX:
+            _REPLY_CACHE.pop(min(_REPLY_CACHE, key=lambda k: _REPLY_CACHE[k][0]))
+        _REPLY_CACHE[key] = (time.time(), value)
+
+
 def call_structured(task: str, schema: type[T], system: str, user: str,
                     budget_usd: float | None = None) -> tuple[T, CallUsage]:
     """
@@ -747,14 +802,21 @@ def call_structured(task: str, schema: type[T], system: str, user: str,
     InvalidOutputError (schema not met after one corrective retry) or BudgetExceededError (`budget_usd`,
     what the run may still spend, is used up).
     """
+    budget_usd = _left(budget_usd)
     if budget_usd is not None and budget_usd <= 0:
         raise _budget_blocked(task)
+    key = _reply_key(task, schema.__name__, system, user)
+    if (cached := _reply_get(key, task)) is not None:
+        return schema.model_validate(cached), CallUsage()
     usage = CallUsage()
     try:
-        return _structured(task, schema, system, user, usage)
+        result, usage = _structured(task, schema, system, user, usage)
     except ModelCallError as error:
         error.usage = usage             # spent before it failed: still billed, still counted (D-273)
         raise
+    if isinstance(result, BaseModel):
+        _reply_put(key, result.model_dump(mode="json"))
+    return result, usage
 
 
 def _budget_blocked(task: str) -> BudgetExceededError:
@@ -1101,7 +1163,7 @@ def run_agent_turn(task: str, system: str, messages: list[AgentMessage], tools: 
     """
     token = _AGENT_STREAM.set(stream_to)
     try:
-        return _run_agent_turn(task, system, messages, tools, run_tool, max_steps, budget_usd, last_step_tools)
+        return _run_agent_turn(task, system, messages, tools, run_tool, max_steps, _left(budget_usd), last_step_tools)
     finally:
         _AGENT_STREAM.reset(token)
 
@@ -1220,19 +1282,27 @@ def parse_files(text: str) -> dict[str, str]:
 def call_files(task: str, system: str, user: str, budget_usd: float | None = None) -> tuple[dict[str, str], CallUsage]:
     """Ask for whole files as `<file path="...">` blocks (code is written more reliably as plain text than inside
     JSON; Bolt and Lovable use the same pattern). One corrective retry when no valid block comes back."""
+    budget_usd = _left(budget_usd)
     if budget_usd is not None and budget_usd <= 0:
         raise _budget_blocked(task)
+    key = _reply_key(task, "files", system, user)
+    if (cached := _reply_get(key, task)) is not None:
+        return dict(cached), CallUsage()
     usage = CallUsage()
     try:
-        return _files(task, system, user, usage)
+        files, usage = _files(task, system, user, usage)
     except ModelCallError as error:
         error.usage = usage
         raise
+    if isinstance(files, dict):
+        _reply_put(key, dict(files))
+    return files, usage
 
 
 def call_text(task: str, system: str, user: str, budget_usd: float | None = None) -> tuple[str, CallUsage]:
     """A plain-text reply (patch blocks for a customised component, D-285). No retry here: the caller applies the
     patch, and a refused patch is a round of its own."""
+    budget_usd = _left(budget_usd)
     if budget_usd is not None and budget_usd <= 0:
         raise _budget_blocked(task)
     usage = CallUsage()
@@ -1271,7 +1341,7 @@ def call_files_parallel(jobs: list[tuple[str, str, str]], budget_usd: float,
     """Several file calls (task, system, user) at once, at most `max_parallel`. The spending cap counts the calls
     still running: each call holds RESERVE_PER_CALL_USD until it ends and then pays its real cost, so parallel
     calls cannot overshoot the budget (D-216, D-228). Results keep the jobs' order; a failed job gives its error."""
-    lock, left, reserve = threading.Lock(), [budget_usd], reserve_per_call()
+    lock, left, reserve = threading.Lock(), [_left(budget_usd)], reserve_per_call()
 
     def one(job):
         with lock:

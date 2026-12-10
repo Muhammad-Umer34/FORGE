@@ -7,9 +7,13 @@ check_input -> design_site (call 1) -> design_data (call 2, skipped when nothing
 -> check_plan (-> fix_plan -> assemble_plan, at most 2 rounds) -> write_texts (call 3) (-> rewrite_texts, once)
 -> finish_texts -> await_plan_approval (interrupt) -> apply_change -> assemble_plan ... | freeze
 """
+from collections.abc import Callable
+from functools import wraps
 from typing import Optional, TypedDict
 
+from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
+
 
 from agents.planning import nodes
 from agents.state import (BuildPlan, ClarifiedBrief, GraphState, PlanningState, RequestInfo, RetrievalResult,
@@ -64,11 +68,44 @@ def _after_change(state: GraphState) -> str:
     return {"failed": END, "awaiting_approval": "await_plan_approval"}.get(_status(state), "assemble_plan")
 
 
+# What the studio shows while planning runs in the background (contract 6.3, D-404): (label, steps done before it).
+PLAN_STEPS = 5
+_PROGRESS = {
+    "check_input": ("Reading your summary", 0),
+    "design_site": ("Designing your pages", 1),
+    "design_data": ("Deciding what your site keeps", 2),
+    "assemble_plan": ("Checking the plan", 3),
+    "fix_plan": ("Fixing what the check found", 3),
+    "write_texts": ("Writing the words on your site", 4),
+    "rewrite_texts": ("Polishing the words on your site", 4),
+    "finish_texts": ("Your plan is ready", 5),
+    "apply_change": ("Changing the plan as you asked", 1),
+}
+
+
+def _reporting(name: str, node: Callable) -> Callable:
+    """The node, preceded by one progress event of stage "plan". Outside a streamed run nothing is sent."""
+    label, done = _PROGRESS[name]
+
+    @wraps(node)
+    def run(state: GraphState) -> dict:
+        try:
+            write = get_stream_writer()
+        except RuntimeError:                 # called outside a graph run (tests)
+            write = None
+        if write:
+            from agents.orchestrator.progress import progress_event   # here: the orchestrator package imports this graph
+            write(progress_event("plan", name, label, done, PLAN_STEPS))
+        return node(state)
+    return run
+
+
 def build_planning_graph():
     g = StateGraph(GraphState, input_schema=PlanningInput)
     for name in ("check_input", "design_site", "design_data", "assemble_plan", "check_plan", "fix_plan",
                  "write_texts", "rewrite_texts", "finish_texts", "await_plan_approval", "apply_change", "freeze"):
-        g.add_node(name, getattr(nodes, name))
+        node = getattr(nodes, name)
+        g.add_node(name, _reporting(name, node) if name in _PROGRESS else node)
 
     g.add_edge(START, "check_input")
     g.add_conditional_edges("check_input", _next_or_end("design_site"))

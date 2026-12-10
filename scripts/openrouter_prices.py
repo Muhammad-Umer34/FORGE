@@ -44,7 +44,7 @@ def main() -> int:
         note = "ok" if same else f"CHANGED, ours {mine}"
         print(f"{model:32} {theirs[0]!s:>8} {theirs[1]!s:>8} {theirs[2]!s:>9} {theirs[3]!s:>9}  {note}"
               + ("" if model in used else "  (not used by default)"))
-    print(f"\n{changed} model(s) to update in agents/gateway.py PRICES / CACHE_READ_SHARE." if changed
+    print(f"\n{changed} model(s) to update in agents/models.json (prices, cache_read_share)." if changed
           else "\nThe price table matches OpenRouter.")
     return 1 if changed else 0
 

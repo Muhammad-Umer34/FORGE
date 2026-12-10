@@ -56,6 +56,7 @@ class Preview:
     log: deque = field(default_factory=lambda: deque(maxlen=60))
     tunnel: subprocess.Popen | None = None      # this preview's own tunnel while sharing
     public_url: str | None = None
+    ready: bool = False
     used: float = field(default_factory=time.monotonic)      # last start or use, for the oldest-first stop
 
     @property
@@ -148,6 +149,8 @@ def start(request_id: str, files: dict[str, str]) -> Preview:
         others = sorted(_running.values(), key=lambda p: p.used)
         for old in others[:max(0, len(others) - (MAX_PREVIEWS - 1))]:
             out.append(_running.pop(old.request_id))
+            _stopped[old.request_id] = "too_many_previews"     # its studio is told so and asks again (KI-47)
+        _stopped.pop(request_id, None)
     for old in out:
         _stop(old)
     try:
@@ -155,13 +158,14 @@ def start(request_id: str, files: dict[str, str]) -> Preview:
         folder = bw.prepare(files, build_id=f"preview-{request_id[-12:]}-{uuid.uuid4().hex[:6]}")
     except bw.BuildError as error:
         raise PreviewError(str(error)) from error
-    port = _free_port()
-    proc = subprocess.Popen([bw._tool(folder, "next"), "dev", "--webpack", "-p", str(port), "-H", "127.0.0.1"],
-                            cwd=folder, env={**bw.build_env(), **site_env(request_id)}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, encoding="utf-8", errors="replace")
-    preview, ready = Preview(request_id, folder, port, proc), threading.Event()
-    threading.Thread(target=_drain, args=(preview, ready), daemon=True).start()
-    if not ready.wait(READY_TIMEOUT_SECONDS) or proc.poll() is not None:
+    preview = None
+    for _ in range(PORT_TRIES):          # a free port can be taken between the check and the server's bind (D-404)
+        preview = _launch(request_id, folder, _free_port())
+        if preview.proc.poll() is None:
+            break
+        if not any(_PORT_TAKEN in line for line in preview.log):
+            break
+    if preview.proc.poll() is not None or not preview.ready:
         _stop(preview)
         raise PreviewError("the preview server did not start: " + " | ".join(list(preview.log)[-5:]))
     if sharing().get("preview_tunnels"):
@@ -169,6 +173,36 @@ def start(request_id: str, files: dict[str, str]) -> Preview:
     with _lock:
         _running[request_id] = preview
     return preview
+
+
+PORT_TRIES = 3
+_PORT_TAKEN = "EADDRINUSE"
+_stopped: dict[str, str] = {}               # request id -> why its preview was stopped by FORGE (KI-47)
+
+
+def _launch(request_id: str, folder: Path, port: int) -> Preview:
+    """Start `next dev` on this port and wait until it is ready or has ended."""
+    proc = subprocess.Popen([bw._tool(folder, "next"), "dev", "--webpack", "-p", str(port), "-H", "127.0.0.1"],
+                            cwd=folder, env={**bw.build_env(), **site_env(request_id)}, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    preview, ready = Preview(request_id, folder, port, proc), threading.Event()
+    threading.Thread(target=_drain, args=(preview, ready), daemon=True).start()
+    preview.ready = ready.wait(READY_TIMEOUT_SECONDS)
+    if preview.proc.poll() is not None:
+        time.sleep(0.2)                      # let the reader take the last lines (the reason it ended)
+    return preview
+
+
+def status(request_id: str) -> dict:
+    """What the studio needs to know about a request's preview: running (with its address), or stopped and why
+    ("too_many_previews": FORGE stopped it for a newer one; "not_running": never started here or the server
+    restarted). The studio asks for it again with POST .../preview (KI-47)."""
+    live = get(request_id)
+    if live:
+        return {"running": True, "url": live.url}
+    with _lock:
+        why = _stopped.get(request_id, "not_running")
+    return {"running": False, "url": None, "stopped": why}
 
 
 def get(request_id: str) -> Preview | None:

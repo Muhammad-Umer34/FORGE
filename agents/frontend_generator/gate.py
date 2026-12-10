@@ -136,9 +136,20 @@ def apply_fix(part: Part, files: dict[str, str], reply: str) -> tuple[dict[str, 
 
 def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: dict[str, Part],
              part_files: dict[str, dict[str, str]], budget_usd: float, progress: Callable[[str], None],
-             build: Callable = build_worker.build, build_id: str = "gate") -> GateResult:
+             build: Callable = build_worker.build, build_id: str = "gate", cache: str | None = None) -> GateResult:
     """Build until the site passes, fixing or dropping model-written parts on the way.
-    `compile_site(written)` = the code-made files for the parts still in; `part_files` = each part's files."""
+    `compile_site(written)` = the code-made files for the parts still in; `part_files` = each part's files.
+    D-404: a site with no model-written code left gets the type check only (the template and the library are known
+    to build, and the compiler's output is checked by the type checker); `cache` lets builds of one site reuse the
+    type checker's and Next's caches."""
+    accepts = inspect.signature(build).parameters
+
+    def check(files: dict[str, str], **extra):
+        if cache and "cache" in accepts:
+            extra["cache"] = cache
+        if not written and "typecheck_only" in accepts:
+            extra["typecheck_only"] = True
+        return build(files, build_id=build_id, **extra)
     written, files_of = dict(parts), {sid: dict(f) for sid, f in part_files.items()}
     rounds_of = {sid: 0 for sid in parts}
     fixed_by_model: set[str] = set()               # parts whose kept files came from a fix round (the strong tier)
@@ -230,9 +241,9 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
             trial = compile_site(keep)
             for k in keep:
                 trial.update(files_of[k])
-            check = build(trial, build_id=build_id, **({"typecheck_only": True} if quick else {}))
+            trial_result = build(trial, build_id=build_id, **({"typecheck_only": True} if quick else {}))
             res.builds += 1
-            failing = _first_failure(check)
+            failing = _first_failure(trial_result)
             if failing is None or (typecheck and failing.name != "typecheck"):
                 progress(f"The unnamed error comes from {written[sid].name}")
                 return sid
@@ -288,7 +299,7 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
         if cached and cached[0] == res.files:          # the last round's check already built exactly this site
             result = cached[1]
         else:
-            result = build(res.files, build_id=build_id)
+            result = check(res.files)
             res.builds += 1
         cached = None
         failed = _first_failure(result)
@@ -342,9 +353,9 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
         trial = compile_site(written)
         for sid in written:
             trial.update(trial_of[sid])
-        check = build(trial, build_id=build_id)
+        check_result = check(trial)
         res.builds += 1
-        after_fail = _first_failure(check)
+        after_fail = _first_failure(check_result)
         for sid in candidates:
             after = 0 if after_fail is None else sum(1 for i in after_fail.issues if _owner(i, written, trial) == sid)
             before = len(by_part[sid])
@@ -353,4 +364,4 @@ def run_gate(compile_site: Callable[[dict[str, Part]], dict[str, str]], parts: d
                 fixed_by_model.add(sid)
             else:
                 progress(f"The fix for {written[sid].name} did not help; kept the previous version")
-        cached = (site(), check)
+        cached = (site(), check_result)

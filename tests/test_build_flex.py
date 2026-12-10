@@ -112,7 +112,7 @@ def test_the_same_request_twice_writes_no_part_the_second_time(monkeypatch):
         writes.extend(parts)
         return [(p, {p.file: f"export function {p.export_name}() {{ return null }}\n"}, "", CallUsage()) for p in parts]
 
-    def run_gate(compile_with, written, part_files, budget, say, build_id="gate"):
+    def run_gate(compile_with, written, part_files, budget, say, build_id="gate", cache=None):
         files = compile_with(written)
         for f in part_files.values():
             files.update(f)
@@ -198,3 +198,40 @@ def test_a_blog_post_page_takes_its_slugs_from_the_sample_links():
     brief, plan, _ = _files()
     site = Site(plan, brief.business_type, "x")
     assert site.sample_slugs("/nothing-here/") == []
+
+
+# ---------------------------------------------------------------- Phase 4: the gate's speed (D-404)
+def test_a_site_with_no_model_code_gets_the_type_check_only():
+    calls = []
+
+    def build(files, build_id=None, typecheck_only=False, cache=None):
+        calls.append((typecheck_only, cache))
+        return _result()
+    res = gate.run_gate(lambda w: {"app/page.tsx": "x"}, {}, {}, 1.0, lambda m: None, build=build, cache="req-1")
+    assert res.ok and calls == [(True, "req-1")]
+
+
+def test_a_site_with_model_code_still_gets_the_production_build(monkeypatch):
+    calls = []
+    fake_fixes(monkeypatch, [])
+
+    def build(files, build_id=None, typecheck_only=False, cache=None):
+        calls.append(typecheck_only)
+        return _result()
+    gate.run_gate(lambda w: {}, {PART.section_id: PART}, {PART.section_id: {PART.file: GOOD}}, 1.0, lambda m: None,
+                  build=build)
+    assert calls == [False]
+
+
+def test_the_build_cache_is_kept_and_restored(tmp_path, monkeypatch):
+    from agents import build_worker
+    monkeypatch.setattr(build_worker, "CACHES", tmp_path / "cache")
+    site = tmp_path / "one"
+    (site / ".next" / "cache").mkdir(parents=True)
+    (site / ".next" / "cache" / "x").write_text("cached")
+    (site / "tsconfig.tsbuildinfo").write_text("info")
+    build_worker._keep_cache(site, "req/1")
+    fresh = tmp_path / "two"
+    fresh.mkdir()
+    build_worker._restore(fresh, "req/1")
+    assert (fresh / ".next" / "cache" / "x").read_text() == "cached" and (fresh / "tsconfig.tsbuildinfo").read_text() == "info"
