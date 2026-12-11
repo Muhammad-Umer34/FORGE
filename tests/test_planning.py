@@ -1008,3 +1008,12 @@ def test_a_design_with_no_sections_twice_fails_at_once_without_repair_rounds(mon
     p = result["planning"]
     assert p.status == "failed" and p.failure.node == "design_site" and "no sections" in p.failure.detail
     assert ("planning_fix", "PlanPatch") not in fake.calls
+
+
+def test_a_one_page_site_keeps_every_section_on_home():
+    """Acceptance run U08 (D-475): "one page only" came out as Home, About and Contact."""
+    site = assemble.tidy(salon_site(), one_page=True)
+    assert [p.page_id for p in site.pages] == ["home"] and site.pages[0].route == "/"
+    assert {s.page_id for s in site.sections} == {"home"} and len(site.sections) == 5
+    assert {c.page_id for c in site.custom_specs} == {"home"} and site.footer_links == ["home"]
+    assert [p.page_id for p in assemble.tidy(salon_site()).pages] == ["home", "booking", "gallery", "contact"]

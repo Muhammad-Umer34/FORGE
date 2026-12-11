@@ -267,18 +267,38 @@ def test_note_not_included_saves_one_unsupported_item_and_adds_the_offer_when_ta
 
 def test_the_summary_shows_the_reason_and_offer_the_agent_gave_not_the_nearest_entrys_wording():
     from agents.clarification import brief as briefs
-    b = box("Customers should upload a photo of their prescription in a form")
-    out = call(b, "note_not_included", capability_id="online-payments", asked="Prescription photo upload",
-               owner_words="upload a photo of their prescription", reason="The site cannot take file uploads in a form.",
-               alternative="Customers send the photo to you on WhatsApp.")
+    b = box("Our pharmacy site, and online card payment at checkout for the medicines")
+    out = call(b, "note_not_included", capability_id="online-payments", asked="Card payment at checkout",
+               owner_words="online card payment at checkout", reason="The site cannot take card payments.",
+               alternative="Customers send an order and pay on delivery.")
     assert not refused(out)
     unsupported = briefs.draft_brief(b.c, CAT).unsupported[0]
-    assert unsupported.reason == "The site cannot take file uploads in a form."
-    assert unsupported.alternative_text == "Customers send the photo to you on WhatsApp."
+    assert unsupported.reason == "The site cannot take card payments."
+    assert unsupported.alternative_text == "Customers send an order and pay on delivery."
     brief = briefs.draft_brief(b.c, CAT)
-    line = next(h for h in briefs.heard_lines(b.c, CAT, brief) if h.asked == "Prescription photo upload")
-    assert line.status == "Not possible" and line.detail == ("The site cannot take file uploads in a form. Instead: Customers send the photo to you on "
-                                                        "WhatsApp. The rest of your site is built as planned.")   # D-461
+    line = next(h for h in briefs.heard_lines(b.c, CAT, brief) if h.asked == "Card payment at checkout")
+    assert line.status == "Not possible" and line.detail == ("The site cannot take card payments. Instead: Customers send an order and pay on "
+                                                        "delivery. The rest of your site is built as planned.")   # D-461
+
+
+def test_code_decides_what_is_refused_not_the_model():
+    """D-471 (acceptance run U01, U03, U04): a not-included line needs the owner's own words to ask for something on
+    the cannot list, and not as something they turn down."""
+    from agents.clarification import brief as briefs
+    b = box("A restaurant website. We are open 5 pm to 2 am.")
+    out = call(b, "note_not_included", capability_id="online-payments", asked="Online payments",
+               owner_words="A restaurant website")                     # the owner never asked for payments
+    assert refused(out) and "nothing on the cannot list" in out.content and not b.c.requested_items
+    b = box("A page for our music event with three ticket types and limited seats for each. No online payment, people pay at the door.")
+    out = call(b, "note_not_included", asked="Ticket types with limited seats", owner_words="three ticket types and limited seats for each")
+    assert refused(out) and "add_part(kind=custom)" in out.content     # built as a custom part instead
+    out = call(b, "note_not_included", capability_id="online-payments", asked="Online payment",
+               owner_words="No online payment, people pay at the door")
+    assert refused(out) and "do not want it" in out.content and not b.c.requested_items
+    b = box("A cleaning business. No phone number, only email. And online card payment at checkout please.")
+    out = call(b, "note_not_included", capability_id="online-payments", asked="Card payment",
+               owner_words="No phone number, only email. And online card payment at checkout please")
+    assert not refused(out)                                              # the "no" belongs to the phone number
     # without its own words the entry's wording is still used
     b2 = box("I want online card payments for the cake orders")
     call(b2, "note_not_included", capability_id="online-payments", asked="card payments", owner_words="online card payments")
@@ -497,3 +517,16 @@ def test_a_data_choice_used_only_under_another_choice_says_so_and_is_hidden_when
     assert "does NOT apply" in line()
     c.data_choices["orders.pickup_time"] = "yes"
     assert "applies now" in line()
+
+
+def test_adding_the_same_custom_part_again_updates_it():
+    """Acceptance run U04 (D-474): the same custom part saved twice became two parts on the site."""
+    from agents.clarification import grounding
+    b = box("A page for our music event with three ticket types and limited seats for each.")
+    first = call(b, "add_custom_part", name="Ticket request", what_it_does="Visitors request tickets by type.",
+                 owner_words="three ticket types and limited seats for each")
+    again = call(b, "add_custom_part", name="ticket request", what_it_does="Visitors request tickets; seats are limited per type.",
+                 owner_words="three ticket types and limited seats for each")
+    assert not refused(first) and "updated" in again.content
+    parts = grounding.custom_items(b.c)
+    assert len(parts) == 1 and parts[0].fit.agreed_description.endswith("limited per type.")

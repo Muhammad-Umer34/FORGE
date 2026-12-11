@@ -65,7 +65,8 @@ def main() -> int:
     wanted = set(sys.argv[1:])
     cases = [c for c in json.loads((ROOT / "scripts/unusual_requests.json").read_text(encoding="utf-8"))["requests"]
              if not wanted or c["id"] in wanted]
-    graph = build_forge_graph(InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=msgpack_allowlist())))
+    graph = build_forge_graph().compile(
+        checkpointer=InMemorySaver(serde=JsonPlusSerializer(allowed_msgpack_modules=msgpack_allowlist())))
     rows = []
     for case in cases:
         try:

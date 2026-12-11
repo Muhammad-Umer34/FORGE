@@ -21,7 +21,7 @@ from agents.frontend_generator.compiler import Site, _name, compile_site, input_
 from agents.frontend_generator.custom_writer import Part, cached, keep_in_cache, parts_to_write, write_parts
 from agents.frontend_generator.gate import GateResult, run_gate
 from agents.frontend_generator.variant_writer import write_variant
-from agents.frontend_generator.postprocess import postprocess
+from agents.frontend_generator.postprocess import own_links, postprocess
 from agents.gateway import CallUsage
 from agents.state import AgentArtifacts, BuildPlan, PartOutcome, RunConfig, UsageSummary
 
@@ -55,6 +55,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
         + (f"; {len(parts)} custom part{'s' if len(parts) > 1 else ''} to write with AI" if parts else ""))
     live = _preview(plan, files, request_id, say) if config.preview else None
 
+    routes = {p.route for p in plan.pages}
     usages: list[CallUsage] = []
     part_files: dict[str, dict[str, str]] = {}
     not_written: set[str] = set()                   # section ids of model parts that could not be written (D-309)
@@ -65,6 +66,7 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
             to_write.append(part)
         else:
             part_files[part.section_id], _, _ = postprocess(hit, part.folder, part.allowed_imports)
+            part_files[part.section_id] = own_links(part_files[part.section_id], routes)[0]
             cache_hits += 1
             say(f"Took {part.name} from the part cache, no model call")
     customised = [c for c in plan.components if c.customise] if config.build_gate else []
@@ -85,6 +87,8 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
             usages.append(usage)
             if accepted:
                 part_files[part.section_id], fixes, issues = postprocess(accepted, part.folder, part.allowed_imports)
+                part_files[part.section_id], moved = own_links(part_files[part.section_id], routes)
+                fixes = fixes + [f"link to {t} sent to Home (no such page)" for t in moved]
                 left = sum(len(v) for v in issues.values())    # D-401: kept and said; the gate's fix rounds take them
                 say(f"Wrote {part.name} (AI)" + (f", {len(fixes)} small fixes by code" if fixes else "")
                     + (f", {left} code-check issue{'s' if left > 1 else ''} for the gate" if left else ""))
@@ -149,6 +153,8 @@ def run(plan: BuildPlan, business_type: str | None, request_id: str, config: Run
         if live and (g.fallbacks or g.rounds or g.code_fixes):
             live.write(files)
 
+    if model_paths:                                  # a fix round may have written a link again
+        files.update(own_links({p: files[p] for p in model_paths}, routes)[0])
     store = active_store()
     refs = store.put(request_id, {"forge/plan.json": plan.model_dump_json(indent=2),
                                   "forge/build.json": json.dumps({"business_type": business_type}),   # D-259

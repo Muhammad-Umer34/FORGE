@@ -32,11 +32,27 @@ def section_id(page_id: str, feature_id: str) -> str:
     return f"{page_id}.{feature_id}"
 
 
-def tidy(site: SiteDesign) -> SiteDesign:
+ONE_PAGE_KEY = "single_page"        # the owner's fact: the whole site is one page (D-475, acceptance U08)
+
+
+def one_page(brief) -> bool:
+    """The owner asked for the whole site on one page (a fact the chat saved; never guessed from the page count)."""
+    return any(f.key == ONE_PAGE_KEY for f in getattr(brief, "profile", None) or [])
+
+
+def tidy(site: SiteDesign, one_page: bool = False) -> SiteDesign:
     """Code fixes first: Home is always at "/" and first, the menu is numbered in page order, drop sections on
     pages that do not exist and a feature repeated on one page, keep footer links to real pages (all pages when
     none are given), and put any page no one can reach into the footer."""
     site = site.model_copy(deep=True)
+    if one_page:                         # every section and custom part on Home; no other page
+        home = next((p for p in site.pages if p.page_id.strip().lower() == "home"), None) or (site.pages[:1] or [None])[0]
+        if home is not None:
+            home.page_id, home.route = "home", "/"
+            site.pages = [home]
+            for item in (*site.sections, *site.custom_specs):
+                item.page_id = "home"
+            site.footer_links = ["home"]
     for p in site.pages:
         p.page_id, p.route = p.page_id.strip().lower(), "/" + p.route.strip().strip("/").lower()
         if p.page_id == "home":
@@ -70,7 +86,7 @@ def _merge(items: list, new: list, key, remove=()) -> list:
     return list(out.values())
 
 
-def apply_patch(site: dict, data: dict | None, patch: PlanPatch) -> tuple[SiteDesign, DataDesign | None]:
+def apply_patch(site: dict, data: dict | None, patch: PlanPatch, one_page: bool = False) -> tuple[SiteDesign, DataDesign | None]:
     """Merge a fix or a user change into the current design (D-220): only the named items change."""
     s = SiteDesign.model_validate(site)
     d = DataDesign.model_validate(data or {})
@@ -95,7 +111,7 @@ def apply_patch(site: dict, data: dict | None, patch: PlanPatch) -> tuple[SiteDe
     d.form_rules = _merge(d.form_rules, patch.form_rules, lambda r: r.section_id)
     d.dashboard_views = _merge(d.dashboard_views, patch.dashboard_views, lambda v: v.entity)
     s.unsure = list(dict.fromkeys(s.unsure + [" ".join(u.split())[:300] for u in patch.unsure if u.strip()]))  # D-309
-    return tidy(s), (d if d.recipes or d.entities or d.routes else None)
+    return tidy(s, one_page), (d if d.recipes or d.entities or d.routes else None)
 
 
 def unplanned_changes(brief: ClarifiedBrief, comps: list[PlannedComponent]) -> list[Assumption]:

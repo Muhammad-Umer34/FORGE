@@ -1,19 +1,31 @@
 "use client";
 
 import Link from "next/link";
-import { BuildEvent, FrontendInput } from "@/services/requests";
-import { useState, useSyncExternalStore } from "react";
+import { BuildEvent, FrontendInput, PreviewStatus } from "@/services/requests";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { ApiError } from "@/services/client";
 import { downloadSite } from "@/services/projects";
 
 /** The frontend agent at work (D-240): its progress, what it received from the plan, and the live site. The
  *  preview is FORGE's dev server; it updates itself over its own WebSocket as the agent writes each page. */
-export function BuildPanel({ events, running, detailsHref, projectId, onWake }: {
+// How often a shown preview is checked while the page is visible (D-470).
+const CHECK_EVERY_MS = 30_000;
+
+/** Why the preview is not running, in the owner's words. */
+export function asleepText(stopped: PreviewStatus["stopped"]): string {
+  return stopped === "too_many_previews"
+    ? "Your preview went to sleep because another site was opened. Wake it to see your site again."
+    : "Your preview is not running (FORGE was restarted). Wake it to see your site again.";
+}
+
+export function BuildPanel({ events, running, detailsHref, projectId, onWake, onCheck }: {
   events: BuildEvent[]; running: boolean; detailsHref?: string; projectId?: string;
   onWake?: () => Promise<void>;   // starts the preview again when it went to sleep (D-454)
+  onCheck?: () => Promise<PreviewStatus>;   // whether the preview still runs (D-470)
 }) {
   const [download, setDownload] = useState<string | null>(null);
   const [waking, setWaking] = useState(false);
+  const [asleep, setAsleep] = useState<PreviewStatus["stopped"] | null>(null);
   // The developer log is for the FORGE team only: shown with ?debug=1 in the address (D-453).
   const debug = useSyncExternalStore(
     () => () => {},
@@ -24,6 +36,36 @@ export function BuildPanel({ events, running, detailsHref, projectId, onWake }: 
   const url = [...events].reverse().find((e) => e.url)?.url;
   const lines = events.filter((e) => e.message);
   // The data and frontend agents run side by side (D-253), so their lines come interleaved: one list per agent.
+
+  // A shown preview is checked now, every half minute and whenever the tab comes back, so an asleep one says so
+  // instead of showing a blank frame. A check that fails changes nothing.
+  useEffect(() => {
+    if (!url || running || !onCheck) return;
+    let active = true;
+    const check = () => {
+      if (document.visibilityState !== "visible") return;
+      onCheck().then((s) => { if (active) setAsleep(s.running ? null : s.stopped ?? "not_running"); }).catch(() => {});
+    };
+    check();
+    const timer = window.setInterval(check, CHECK_EVERY_MS);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [url, running, onCheck]);
+
+  const wake = async () => {
+    if (!onWake) return;
+    setWaking(true);
+    try {
+      await onWake();
+      setAsleep(null);
+    } finally {
+      setWaking(false);
+    }
+  };
   const groups = GROUPS.map((g) => ({ ...g, lines: lines.filter((e) => (e.agent ?? "frontend") === g.agent) }))
     .filter((g) => g.lines.length);
 
@@ -100,12 +142,20 @@ export function BuildPanel({ events, running, detailsHref, projectId, onWake }: 
             sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
             className="h-[80vh] w-full rounded-xl border border-line bg-white shadow-sm"
           />
-          {onWake && !running && (
+          {onWake && !running && asleep && (
+            <div role="status" className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-ember-soft px-4 py-3 text-[14px] text-ink">
+              <span>{asleepText(asleep)}</span>
+              <button type="button" disabled={waking} onClick={wake}
+                      className="rounded-full bg-ember px-4 py-1.5 font-medium text-white disabled:opacity-50">
+                {waking ? "Waking it…" : "Wake it"}
+              </button>
+            </div>
+          )}
+          {onWake && !running && !asleep && (
             <p className="mt-2 text-[13px] text-ink-muted">
               Preview blank or not loading? It may have gone to sleep.{" "}
-              <button type="button" disabled={waking}
-                      className="font-medium text-ember-strong underline-offset-2 hover:underline disabled:opacity-50"
-                      onClick={async () => { setWaking(true); try { await onWake(); } finally { setWaking(false); } }}>
+              <button type="button" disabled={waking} onClick={wake}
+                      className="font-medium text-ember-strong underline-offset-2 hover:underline disabled:opacity-50">
                 {waking ? "Waking it…" : "Wake it"}
               </button>
             </p>

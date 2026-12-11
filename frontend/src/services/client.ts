@@ -95,24 +95,48 @@ export function refreshSession(): Promise<TokenResponse | null> {
   return refreshing;
 }
 
-/** Follow a server-sent event stream (signed in; EventSource cannot send the token header). Resolves at "end". */
+const RECONNECTS = 5;
+
+/** Follow a server-sent event stream (signed in; EventSource cannot send the token header). Resolves at "end".
+ *  A stream cut before "end" (a dropped connection, a proxy timeout) is opened again with Last-Event-ID, so the
+ *  server sends only the lines after the last one read (contract 6.5, D-470). */
 export async function apiEvents(path: string, onData: (data: Record<string, unknown>) => void): Promise<void> {
-  let response = await send(path, {}, true);
-  if (response.status === 401 && (await refreshSession())) response = await send(path, {}, true);
+  let last: string | null = null;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      if (await readEvents(path, last, onData, (id) => { last = id; })) return;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 0) && !(error instanceof TypeError)) throw error;
+      if (attempt >= RECONNECTS) throw error instanceof ApiError ? error : new ApiError(0, NETWORK_MESSAGE);
+    }
+    if (attempt >= RECONNECTS) return;          // cut again and again without "end": the caller reads the request
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+/** One connection of a stream. True when it reached "end"; false when it was cut first. */
+async function readEvents(path: string, last: string | null, onData: (data: Record<string, unknown>) => void,
+                          onId: (id: string) => void): Promise<boolean> {
+  const init: RequestInit = last ? { headers: { "Last-Event-ID": last } } : {};
+  let response = await send(path, init, true);
+  if (response.status === 401 && (await refreshSession())) response = await send(path, init, true);
   if (!response.ok || !response.body) throw await readError(response);
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   for (;;) {
     const { value, done } = await reader.read();
-    if (done) return;
+    if (done) return false;
     buffer += value;
     let cut;
     while ((cut = buffer.indexOf("\n\n")) >= 0) {
       const block = buffer.slice(0, cut);
       buffer = buffer.slice(cut + 2);
-      if (block.startsWith("event: end")) return;
-      const line = block.split("\n").find((l) => l.startsWith("data: "));
-      if (line) onData(JSON.parse(line.slice(6)));
+      if (block.startsWith("event: end")) return true;
+      const lines = block.split("\n");
+      const id = lines.find((l) => l.startsWith("id: "));
+      const data = lines.find((l) => l.startsWith("data: "));
+      if (data) onData(JSON.parse(data.slice(6)));
+      if (id) onId(id.slice(4));
     }
   }
 }

@@ -119,6 +119,15 @@ def test_a_public_list_of_bookings_is_caught():
     assert failed(site(salon_plan(), _edit_json("api/contract.json", add)), "I3")
 
 
+def test_a_list_of_a_table_named_availability_is_not_taken_for_free_times():
+    """Acceptance run U02 (D-474): a catalogue table called "availability" is read by GET /api/data/availability; only
+    GET /api/data/<booking table>/availability is a free-times route."""
+    def add(d):
+        d["routes"].append({"route_id": "GET /api/data/availability", "method": "GET", "path": "/api/data/availability",
+                            "entity": "catalogue_items", "request_fields": [], "used_by": []})
+    assert not [m for m in failed(site(bakery_plan(), _edit_json("api/contract.json", add)), "I3") if "availability" in m]
+
+
 def test_a_form_field_the_table_does_not_keep_is_caught():
     def drop(d):
         t = _table(d, "appointments")

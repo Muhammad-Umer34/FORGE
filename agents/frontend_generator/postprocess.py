@@ -167,3 +167,25 @@ def postprocess(files: dict[str, str], folder: str, extra_allowed: frozenset = f
                 issues[path] = i1 + i3 + i4
         out[path] = code
     return out, fixes, issues
+
+
+_LINK = re.compile(r'("href":\s*"|\bhref="|\bhref=\{"|\brouter\.push\(")(/[^"]*)"')
+
+
+def own_links(files: dict[str, str], routes: set[str]) -> tuple[dict[str, str], list[str]]:
+    """A model-written part may link only to the site's own pages (D-476, acceptance U09: a listings part linked to
+    /contact on a site with no Contact page). A link to any other page goes to Home; /api/ calls are left alone."""
+    known = {r.rstrip("/") or "/" for r in routes}
+    fixed: list[str] = []
+
+    def to_page(m: re.Match) -> str:
+        target = m.group(2)
+        page = target.split("#")[0].split("?")[0].rstrip("/") or "/"
+        if target.startswith("/api/") or page in known:
+            return m.group(0)
+        fixed.append(target)
+        return f'{m.group(1)}/"'
+
+    return {path: _LINK.sub(to_page, code) if path.endswith((".tsx", ".ts")) else code
+            for path, code in files.items()}, fixed
+

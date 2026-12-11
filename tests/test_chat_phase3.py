@@ -138,3 +138,19 @@ def test_an_email_or_shop_name_in_the_chat_is_never_a_style_reference():      # 
     b = box("Email me at info@cakes.pk, we also sell on Daraz.pk store.")
     call(b, "save_business", owner_words="we also sell on Daraz.pk store", what="bakery", goal="Show cakes")
     assert b.c.reference_url is None and briefs.draft_brief(b.c, CAT).style_reference is None
+
+
+def test_a_one_page_wish_gives_a_brief_with_only_home():
+    """D-475: the owner's "one page only" is a fact the brief and the planner both follow."""
+    from agents.clarification import brief as briefs, grounding
+    from agents.clarification.profile import BusinessFact
+    from agents.planning.assemble import one_page
+    b = box("A launch page for our new product: one page only, a countdown to launch day and an email sign-up.")
+    call(b, "add_custom_part", name="Launch countdown", what_it_does="Counts down to launch day.",
+         owner_words="a countdown to launch day", page="launch")
+    b.c.profile.append(BusinessFact(key="single_page", label="Whole site on one page", value="yes",
+                                    owner_words="one page only", source="said"))
+    assert grounding.site_pages(b.c, CAT) == ["home"]
+    draft = briefs.draft_brief(b.c, CAT)
+    assert [p["name"] for p in draft.pages] == ["home"] and one_page(draft)
+    assert all(f.page == "home" for f in draft.features if f.tier == "custom")

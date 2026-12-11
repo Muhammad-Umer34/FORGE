@@ -12,11 +12,15 @@ A failure is a FORGE bug: every part of this is code-made.
 """
 from datetime import date, datetime, time, timedelta
 
+import logging
+
 import psycopg
 
 from agents.database_generator.seed import seed_rows
 from agents.state import BuildPlan
 
+
+logger = logging.getLogger(__name__)
 
 def _json(value):
     if isinstance(value, (datetime, date, time)):
@@ -44,6 +48,34 @@ def sample_payload(spec: dict, rows: dict[str, list[dict]], plan: BuildPlan) -> 
     return out
 
 
+def _real_refs(payload: dict, spec: dict, site_data, storage, conn) -> dict:
+    """A choice of a listed row (a cake, a stylist) uses a row the site's database really holds (D-476, acceptance
+    U12): the sample rows FORGE makes for the check get new ids when stored, so their ids are not in the table."""
+    ids: dict[str, list] = {}
+
+    def first_id(table: str):
+        if table not in ids:
+            try:
+                ids[table] = [r["id"] for r in site_data.list_public(storage, table, conn) if r.get("id")]
+            except Exception as error:               # the save check below then reports the real problem
+                logger.warning("backend gate: could not list %s: %s", table, error)
+                ids[table] = []
+        return _json(ids[table][0]) if ids[table] else None
+
+    def fix(fields: list[dict], values: dict) -> dict:
+        out = dict(values)
+        for f in fields:
+            target = (f.get("list") or {}).get("table")
+            if f["kind"] == "reference" and target and (real := first_id(target)) is not None:
+                out[f["name"]] = [real] if f.get("multiple") else str(real)
+        return out
+
+    out = fix(spec["fields"], payload)
+    if spec.get("items") and out.get("items"):
+        out["items"] = [fix(spec["items"]["fields"], item) for item in out["items"]]
+    return out
+
+
 def run_gate(storage, plan: BuildPlan, specs: dict[str, dict]) -> tuple[int, int, list[str]]:
     """(checks passed, checks run, what failed)."""
     from backend.services import site_data
@@ -52,9 +84,11 @@ def run_gate(storage, plan: BuildPlan, specs: dict[str, dict]) -> tuple[int, int
     with site_data.pool().connection() as conn:
         with conn.transaction(force_rollback=True):
             for spec in {s["table"]: s for s in specs.values()}.values():
-                payload = sample_payload(spec, rows, plan)
+                payload = _real_refs(sample_payload(spec, rows, plan), spec, site_data, storage, conn)
                 table = spec["table"]
-                checks.append((f"{table}: a valid submission is saved", _saved(site_data, storage, table, payload, conn)))
+                ok = _saved(site_data, storage, table, payload, conn)
+                checks.append((f"{table}: a valid submission is saved"
+                               + ("" if ok else f" (refused: {_WHY.pop(id(payload), 'no reason')})"), ok))
                 required = next((f["name"] for f in spec["fields"] if f["required"] and f["name"] in payload), None)
                 if required:
                     missing = {k: v for k, v in payload.items() if k != required}
@@ -146,12 +180,18 @@ def _isolation(site_data, storage, plan: BuildPlan, specs: dict[str, dict], rows
     return out
 
 
+_WHY: dict[int, str] = {}       # id(payload) -> why its save was refused, for the failure line (D-474)
+
+
 def _saved(site_data, storage, table, payload, conn) -> bool:
     try:
         with conn.transaction(force_rollback=True):
             site_data.submit(storage, table, payload, conn)
         return True
-    except (site_data.SiteDataError, psycopg.Error):
+    except (site_data.SiteDataError, psycopg.Error) as error:
+        field = getattr(error, "field", None)
+        _WHY[id(payload)] = f"{type(error).__name__}{f' on {field}' if field else ''}: {str(error)[:200]}"
+        logger.warning("Backend gate: %s refused %s: %s", table, sorted(payload), _WHY[id(payload)])
         return False
 
 

@@ -12,7 +12,7 @@ import { PageLoading } from "@/components/auth/RequireAuth";
 import { ApiError } from "@/services/client";
 import { listProjects } from "@/services/projects";
 import {
-  applyDetails, ApplyResult, deleteImage, DetailField, DetailImage, DetailsForm, getDetails, imageBlob, ItemField,
+  applyAndFollow, ApplyResult, deleteImage, DetailField, DetailImage, DetailsForm, getDetails, imageBlob, ItemField,
   saveDetails, SiteList, uploadImage, Values, Widget,
 } from "@/services/businessDetails";
 import { addRow } from "@/services/siteData";
@@ -396,6 +396,7 @@ export function BusinessDetails({ params }: { params: Promise<{ projectId: strin
   const [busy, setBusy] = useState<"save" | "apply" | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string; field?: string } | null>(null);
   const [applied, setApplied] = useState<ApplyResult | null>(null);
+  const [applyStep, setApplyStep] = useState<string | null>(null);   // the backend's current step (D-470)
 
   const load = useCallback(() => getDetails(projectId).then((f) => { setForm(f); setValues(f.values); })
     .catch((e) => setMissing(e instanceof ApiError ? e.message : "Your business details could not be opened.")), [projectId]);
@@ -432,9 +433,10 @@ export function BusinessDetails({ params }: { params: Promise<{ projectId: strin
   async function onApply() {
     setBusy("apply");
     setApplied(null);
+    setApplyStep(null);
     if (await save()) {
       try {
-        const result = await applyDetails(projectId);
+        const result = await applyAndFollow(projectId, setApplyStep);
         setApplied(result);
         setMessage({ ok: true, text: "Your site now shows your details." });
       } catch (e) {
@@ -525,7 +527,7 @@ export function BusinessDetails({ params }: { params: Promise<{ projectId: strin
                 <p role="alert" className="rounded-lg bg-alert-soft px-4 py-2.5 text-[14px] text-alert">{message.text}</p>
               )}
               {busy === "apply" && (
-                <p role="status" className="text-[14px] text-ink-muted">Updating your site… this usually takes about a minute.</p>
+                <p role="status" className="text-[14px] text-ink-muted">{applyStep ? `${applyStep}…` : "Updating your site… this usually takes about a minute."}</p>
               )}
               {applied && (
                 <ul aria-label="What was done" className="space-y-1 text-[14px] text-ink-muted">

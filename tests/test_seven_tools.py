@@ -130,9 +130,10 @@ def test_a_count_whose_unit_is_a_fact_key_is_saved_as_that_fact_once():
 
 
 def test_the_same_words_flagged_twice_as_not_included_are_saved_once():
-    b = box()
-    for asked in ("Add the two fees automatically", "Work out the combined fee"):
-        call(b, "flag", kind="not_included", text=asked, reason="FORGE cannot add prices.", owner_words="We have two branches")
+    b = box("A bakery site with online card payment at checkout")    # D-471: only cannot-list words are refused
+    for asked in ("Card payment at checkout", "Online card payment"):
+        call(b, "flag", kind="not_included", text=asked, reason="FORGE cannot take payments.",
+             owner_words="online card payment at checkout")
     assert len([i for i in b.c.requested_items if i.resolution == "unsupported"]) == 1
 
 

@@ -67,9 +67,15 @@ def draft_brief(c: ClarificationState, cat: Catalogue, version: int = 1) -> Clar
         ))
 
     feature_ids = [f.id for f in features if f.tier == "catalogued"]
+    site_pages = grounding.site_pages(c, cat)
+    if site_pages == ["home"] and any(p.key == "single_page" for p in c.profile):
+        for f in features:                                 # D-475: one page asked for, so custom parts go on Home
+            if f.tier == "custom":
+                f.page = "home"
     pages = [
-        {"name": page, "sections": [fid for fid in feature_ids if (cat.features[fid].main_page or "home") == page]}
-        for page in grounding.site_pages(c, cat)
+        {"name": page, "sections": [fid for fid in feature_ids
+                                    if (cat.features[fid].main_page or "home") == page or len(site_pages) == 1]}
+        for page in site_pages
     ]
 
     unsupported = []

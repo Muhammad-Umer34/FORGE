@@ -197,7 +197,10 @@ def schemas_ts(specs: dict[str, dict]) -> str:
     """One strict zod object per form table: only the fields the form shows, with the plan's labels in messages."""
     tables: dict[str, str] = {}
     for spec in specs.values():
-        body = [f"  {f['name']}: {_zod(f)}," for f in spec["fields"]]
+        # one property per name (D-475, U08): a field that is also the consent box, or a field listed twice, would
+        # give the object literal the same key twice, which the type check refuses
+        fields = {f["name"]: f for f in spec["fields"] if not (spec.get("consent") and f["name"] == "consent")}
+        body = [f"  {f['name']}: {_zod(f)}," for f in fields.values()]
         if spec.get("items"):
             item = ", ".join(f"{f['name']}: {_zod(f)}" for f in spec["items"]["fields"])
             body.append(f"  items: z.array(z.object({{ {item} }}).strict()).min(1, {{ error: "
