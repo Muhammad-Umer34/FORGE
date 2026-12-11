@@ -112,6 +112,7 @@ class AddCustomPart(BaseModel):
     page: str = ""                 # D-458: kept as data for the planner, not only in the prose
     visitor_action: str = ""
     needs_data: bool = False
+    second_form: bool = False
 
 
 class RecordFact(BaseModel):
@@ -244,6 +245,12 @@ class Outbox:
     quick_replies: list[str] = field(default_factory=list)
 
 
+def _collects(feature_id: str) -> bool:
+    """True when a ready part is a form that saves what visitors send (a recipe gives it a submission record type)."""
+    return any(feature_id in p["features"] and any(e.get("role") == "submission" for e in p["entities"])
+               for p in data_patterns.load().values())
+
+
 def _status_tables() -> dict[str, dict]:
     """Record types an owner moves rows through, from the recipes: name -> {recipe, start, options}."""
     out: dict[str, dict] = {}
@@ -285,7 +292,6 @@ class SaveBusiness(BaseModel):
     audience: Optional[str] = Field(default=None, description="Who the visitors are, only if the owner said.")
     is_business: bool = Field(default=True, description="False for a personal or event site.")
     visitors_only_read: bool = Field(default=False, description="True when visitors only read the site: nothing to order, book or send.")
-    theme_id: str = Field(default="", description="The theme the owner picked, an id from THEMES.")
     style_hint: Optional[str] = Field(default=None, description="One short line about the look the owner described.")
     personality: Optional[str] = Field(default=None, description="One of: " + ", ".join(theming.PERSONALITIES))
     hue_family: Optional[str] = Field(default=None, description="One of: " + ", ".join(theming.HUE_FAMILIES))
@@ -312,6 +318,8 @@ class AddPart(BaseModel):
     needs_data: bool = Field(default=False, description="custom: True when it saves what visitors send or shows saved items "
                                                          "(a quiz that emails results, a list the owner updates).")
     cannot_promise: list[str] = Field(default_factory=list, description="custom: what it will not do, as told to the owner.")
+    second_form: bool = Field(default=False, description="custom: True only when the owner asked for a separate form beside "
+                                                         "a ready part that already takes the same thing.")
     title: str = Field(default="", description="visitor_lookup: the page title in the owner's words, e.g. 'Track your order'.")
     intro: str = Field(default="", description="visitor_lookup: one short line under the title.")
     table: str = Field(default="", description="visitor_lookup: the record type from look_up(feature) visitors reach.")
@@ -404,20 +412,12 @@ class _SevenTools:
             done.append(self.set_style(SetStyle(owner_words=a.owner_words, style_hint=a.style_hint, personality=a.personality,
                                                 hue_family=a.hue_family, brand_colour=a.brand_colour,
                                                 prefers_dark=a.prefers_dark)).content)
-        if a.theme_id:
-            ids = [t["theme_id"] for t in briefs.theme_candidates(self.c)]
-            if a.theme_id not in ids:
-                done.append(f"Not saved: theme_id must be one of {', '.join(ids)}.")
-            else:
-                style = slots.get_slot(self.c, "style")      # chosen_theme reads the pick from here
-                style.status, style.values, style.source = "answered", [a.theme_id], self._source(a.owner_words)
-                done.append("Saved the theme.")
         if a.visitors_only_read:
             done.append(self.no_visitor_actions(NoVisitorActions(owner_words=a.owner_words)).content)
         if any((a.country_code, a.currency, a.time_zone, a.language)):
             done.append(self._locale(a))
         if not done:
-            return self._no("nothing to save: give what and goal, a look, a theme_id, visitors_only_read, or where the business is.")
+            return self._no("nothing to save: give what and goal, a look, visitors_only_read, or where the business is.")
         return ToolResult(" ".join(done))
 
     def _locale(self, a: SaveBusiness) -> str:
@@ -466,7 +466,7 @@ class _SevenTools:
             what = f"Shows {a.shows.rstrip('.')}. {a.visitor_action.rstrip('.')}."
             return self.add_custom_part(AddCustomPart(name=a.name, what_it_does=what, cannot_promise=a.cannot_promise,
                                                       owner_words=a.owner_words, page=a.page, visitor_action=a.visitor_action,
-                                                      needs_data=a.needs_data))
+                                                      needs_data=a.needs_data, second_form=a.second_form))
         if a.op not in ("find", "list", "set"):
             return self._no("kind visitor_lookup needs op: find, list or set.")
         return self.add_visitor_call(AddVisitorCall(title=a.title, intro=a.intro, table=a.table, op=a.op, inputs=a.inputs,
@@ -631,7 +631,7 @@ class Toolbox(_SevenTools):
             self._tools[name] = (text, args, fn)
         for name, args, text, fn in (                 # the seven the model sees (D-342); the ones above stay for code and tests
             ("look_up", LookUp, "Read only. Find ready parts for a need, see one part's details, check whether FORGE can do something, or see the draft.", self.look_up),
-            ("save_business", SaveBusiness, "Save what the business is, what the site is for, who visits, the look or the chosen theme, or that visitors only read the site.", self.save_business),
+            ("save_business", SaveBusiness, "Save what the business is, what the site is for, who visits, the look, or that visitors only read the site.", self.save_business),
             ("add_part", AddPart, "Put a part on the site: a ready part (with an optional small change), a small custom part, or a page where visitors look up their own order or booking.", self.add_part),
             ("remove_part", RemovePart, "Take a ready part or a visitor page off the site because the owner asked.", self.remove_part),
             ("record", Record, "Save a detail the planner needs: a fact (a FACT KEY, a count, a place served, what visitors must give), the answer to a data choice, or the order or booking steps.", self.record),
@@ -950,27 +950,39 @@ class Toolbox(_SevenTools):
         cap = self.cat.capabilities.get(cap_id) if cap_id else self._cannot(a.owner_words)
         if cap:
             return self._no(self._cannot_text(cap) + " A custom part cannot do this either.")
+        docs = {f.feature_id: " ".join([f.name, *f.user_phrases, *(self.cat.components[cid].description for cid in f.component_ids)])
+                for f in self.cat.features.values() if f.inclusion != "always"}
+        close = _ranked(f"{name} {what}", docs, 1)
+        # D-480: a custom form whose closest ready part is a form already on the site would be a second copy of it
+        if a.needs_data and close and _collects(close[0]) and not a.second_form \
+                and any(m.feature_id == close[0] for m in c.matches):
+            ready = self.cat.features[close[0]].name
+            return self._no(f"the ready part {close[0]} ({ready}) is already on the site and takes this. Keep it: put the "
+                            f"owner's choices on it with add_part(kind=library, feature_id={close[0]}, change=...) and their "
+                            "limits with record(kind=rule). A custom part may only add what those cannot do, never a second "
+                            "form; set second_form only if the owner asked for a separate form.")
         cannot = [_line(x, 120) for x in a.cannot_promise if _line(x, 120)][:5]
         fit = WishFit(decision="accept_with_reason", build="custom", agreed_name=name, agreed_description=what,
                       cannot_promise=cannot, page=_line(a.page, 40) or None, visitor_action=_line(a.visitor_action, 200),
                       needs_data=a.needs_data)
-        same = next((i for i in grounding.custom_items(c)
-                     if i.fit and i.fit.agreed_name.casefold() == name.casefold()), None)
+        def twin(i) -> bool:      # D-480: the same name, or another custom form standing in for the same ready part
+            return i.fit.agreed_name.casefold() == name.casefold() or bool(
+                a.needs_data and i.fit.needs_data and close
+                and _ranked(f"{i.fit.agreed_name} {i.fit.agreed_description}", docs, 1) == close)
+        same = next((i for i in grounding.custom_items(c) if i.fit and twin(i)), None)
         if same:                                     # D-474: the same part again is an update, never a second copy
             same.fit, same.text = fit, name
             return ToolResult(f"Saved: custom part '{name}' updated (it was already on the site; still one part).")
         if len(grounding.custom_items(c)) >= self.limits.max_custom_features:
             return self._no(f"a site can have {self.limits.max_custom_features} custom parts. Ask the owner which to keep.")
-        docs = {f.feature_id: " ".join([f.name, *f.user_phrases, *(self.cat.components[cid].description for cid in f.component_ids)])
-                for f in self.cat.features.values() if f.inclusion != "always"}
-        close = _ranked(f"{name} {what}", docs, 1)
         item = RequestedItem(item_id=f"i{len(c.requested_items) + 1}", text=name, kind="feature",
                              evidence=_line(a.owner_words, 200), resolution="custom", fit=fit)
         c.requested_items.append(item)
         if "custom_item" not in c.risk_flags:
             c.risk_flags.append("custom_item")
         hint = f" Note: the ready part {close[0]} looks close; check look_up(feature) if it would do instead." if close else ""
-        return ToolResult(f"Saved: custom part '{name}'. It is built from scratch, so tell the owner what it will not do.{hint}")
+        limits = f" Tell the owner it will not: {'; '.join(cannot)}." if cannot else ""     # D-480: only real limits
+        return ToolResult(f"Saved: custom part '{name}'.{limits}{hint}")
 
     def record_fact(self, a: RecordFact) -> ToolResult:
         if a.key not in profile.FACT_KEYS:

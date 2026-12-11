@@ -5,7 +5,7 @@ import pytest
 from agents.catalogue import load_catalogue
 from agents.clarification.tools import PUBLIC_TOOLS, Toolbox
 from agents.gateway import ToolResult
-from agents.state import ChatTurn, ClarificationState, Limits
+from agents.state import ClarificationState, Limits
 from agents.clarification.slots import init_slots
 
 CAT = load_catalogue()
@@ -58,9 +58,8 @@ def test_save_business_saves_what_and_goal_and_needs_the_owners_words():
     assert refused(call(b, "save_business", what="bakery", goal="x", owner_words="I never said this at all"))
 
 
-def test_save_business_refuses_a_theme_that_is_not_offered_and_an_empty_call():
+def test_save_business_refuses_an_empty_call():
     b = box()
-    assert "theme_id must be one of" in call(b, "save_business", theme_id="made-up", owner_words="I run a small bakery").content
     assert refused(call(b, "save_business", owner_words="I run a small bakery"))
 
 
@@ -196,14 +195,13 @@ def test_the_promise_check_is_told_what_every_site_gets():
     assert "EVERY SITE GETS" not in prompts.promise_user([("owner", "hi")], "draft", "cannot")
 
 
-def test_a_theme_button_click_counts_as_the_owners_words():
-    from agents.clarification import brief as briefs
-    b = box()
-    ids = [t["theme_id"] for t in briefs.theme_candidates(b.c)]
-    assert ids, "the chat offers real themes"
-    b.c.chat.append(ChatTurn(who="owner", text="Warm and friendly"))          # what a button click puts in the chat
-    r = call(b, "save_business", theme_id=ids[0], owner_words="Warm and friendly")
-    assert r.content.startswith("Saved")
+def test_the_chat_never_offers_themes():
+    """D-478: themes are picked on the summary screen, with real previews; the chat has no theme list or theme tool."""
+    from agents.clarification import prompts
+    from agents.clarification.tools import SaveBusiness
+    assert "theme_id" not in SaveBusiness.model_fields
+    assert "THEMES" not in prompts.chat_context("draft") and "THEMES" not in prompts.CHAT_SYSTEM
+    assert "never ask about the look" in prompts.CHAT_SYSTEM.lower()
 
 
 def test_the_chat_prompt_says_to_reply_in_english_and_to_ask_specific_questions():

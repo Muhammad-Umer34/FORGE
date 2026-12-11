@@ -778,6 +778,7 @@ class BuildPlan(BaseModel):
     test_map: list[PlanTestLink] = Field(default_factory=list)
     not_built: list[NotBuilt] = Field(default_factory=list)
     assumptions: list[Assumption] = Field(default_factory=list)
+    merged_forms: dict[str, str] = Field(default_factory=dict)   # custom feature -> the ready form it was folded into (D-481)
     approved_at: Optional[datetime] = None
 
 

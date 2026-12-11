@@ -74,9 +74,10 @@ def _field_type(need: dict) -> str:
 
 def props_interface(name: str, needs: list[dict]) -> str:
     """The props of a custom part, from its needs, in the form the compiler fills them (`Site.props`). Every prop is
-    optional: the part gives defaults, so a missing sample never breaks the build."""
+    optional: the part gives defaults, so a missing sample never breaks the build. Live data is no prop: the part
+    loads it from its tables (D-482)."""
     lines = [f"  {_ident(n['name'])}?: {_field_type(n)}" for n in needs
-             if n.get("kind") != "code" and n["name"] not in LEFT_OUT]
+             if n.get("kind") not in ("code", "live") and n["name"] not in LEFT_OUT]
     return f"export interface {name}Props {{\n" + "\n".join(lines) + "\n}"
 
 

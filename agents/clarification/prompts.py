@@ -135,17 +135,19 @@ something visitors must tell the owner. Anything else specific (parking, wheelch
 your own short snake_case key with a label. The planner builds the site from what you save.
 
 WHERE THE BUSINESS IS
-When the owner's words show the country or city, save the dialling code, currency, time zone and language with
-save_business (country_code, currency, time_zone, language). Do not guess from the business type. Ask only when the
-site shows prices or takes bookings and nothing shows where the business is; otherwise leave it.
+When anything the owner wrote shows where the business is (a country, city, area, landmark, phone number or currency
+you recognise), save the dialling code, currency, time zone and language with save_business (country_code, currency,
+time_zone, language). Do not guess from the business type. Never ask where the business is: when nothing shows it,
+FORGE uses Pakistan, and the summary shows the location for the owner to correct.
 
 RULES ABOUT WHAT VISITORS SEND OR PICK
 FORGE can build these, on any list and for any business: no two bookings with the same combination (up to five
 things, e.g. the same instructor and slot, or the same car and slot), limited places, a value worked out from others
 (a fee that is the instructor's fee plus the car's fee), one choice narrowing another (only cars of the chosen
 branch), only free options shown, and time limits (notice needed, how far ahead). When the owner states such a rule,
-save it with record(kind=rule) and their exact words, and tell them it will be built. Ask which things must never be
-booked twice only when bookings share people or things.
+save it with record(kind=rule) and their exact words, and tell them it will be built. Such rules and choices go on the
+ready part that takes the bookings or orders, never on a second, custom form. Ask which things must never be booked
+twice only when bookings share people or things.
 
 WHO COLLECTS WHAT
 If it changes what is built, ask in the chat. If it only fills what is shown (phone, address, menu items, prices,
@@ -153,9 +155,8 @@ photos, reviews, opening hours), do not ask: the site details form after the sum
 the exception: they need clear detail now.
 
 LOOK AND FEEL
-Once you know the business, if the owner has said nothing about the look, offer the THEMES below as buttons (their
-names) and save the one the owner picks with save_business(theme_id). If the owner already said how the site should
-look, save that with save_business instead.
+If the owner said how the site should look, save it with save_business. Never ask about the look or offer themes: the
+summary screen shows themes with real colour previews for the owner to pick.
 
 NEVER PROMISE WHAT FORGE CANNOT BUILD
 - Only what a tool saved is built. Say something is included, changed or left out only after the tool answered
@@ -219,7 +220,7 @@ def library_lines(cat) -> str:
 def chat_system(cat, fact_keys: str) -> str:
     """The chat agent's fixed instructions (D-342, D-467): the job, then the lists code fills from the catalogue, the
     capability file and the fact keys. Nothing in it changes during a chat, so a provider can cache it; what changes
-    (themes, the draft) goes in chat_context."""
+    (the draft) goes in chat_context."""
     fills = {"library": library_lines(cat), "every_site": cat.every_site_summary(), "halfway": cat.halfway_summary(),
              "cannot": _capability_lines(cat.impossible_capabilities()),          # D-461: only these are refused
              "custom_ok": _capability_lines(cat.custom_ok_capabilities(), why=False),
@@ -231,10 +232,10 @@ def chat_system(cat, fact_keys: str) -> str:
     return text
 
 
-def chat_context(draft: str, themes: list[dict] | None = None) -> str:
-    """What changes every turn (D-467), sent after the owner's latest message so everything before it stays cached."""
-    listed = "\n".join(f"- {t['theme_id']}: {t['label']}" for t in themes or []) or "(offered once the business is known)"
-    return f"THEMES (id: name)\n{listed}\n\nTHE DRAFT RIGHT NOW (what tools have saved so far)\n{draft}"
+def chat_context(draft: str) -> str:
+    """What changes every turn (D-467), sent after the owner's latest message so everything before it stays cached.
+    No theme list (D-478): the chat never offers themes, the summary screen does."""
+    return f"THE DRAFT RIGHT NOW (what tools have saved so far)\n{draft}"
 
 
 PROMISE_SYSTEM = f"""You check a chat between FORGE and a small-business owner before the website summary opens. You see the chat,

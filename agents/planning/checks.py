@@ -44,7 +44,7 @@ def _structure(plan: BuildPlan, brief: ClarifiedBrief, retrieval: RetrievalResul
     if home and not any(by_id.get(s) and by_id[s].role in ("feature", "custom") for s in home.section_ids):
         out.append("2: Home has no section besides its first one; give it at least one feature section")
     # 3. every must feature has a section, no feature twice on a page
-    placed = {c.feature_id for c in plan.components}
+    placed = {c.feature_id for c in plan.components} | set(plan.merged_forms)
     out += [f"3: must feature '{f.id}' has no section" for f in fixed.planned_features(brief)
             if f.priority == "must" and f.id not in placed]
     seen = set()
@@ -160,6 +160,10 @@ def _data(plan: BuildPlan, limits: Limits, cat: Catalogue | None = None) -> list
             if e and not (e.role in ("catalogue", "setting") or e.public_status):
                 out.append(f"9: custom part '{spec.spec_id}' reads '{t}', a {e.role} table visitors may not see; "
                            f"give it a GET route only on a list (catalogue or setting)")
+        live = [n.name for n in spec.needs if n.kind == "live"]
+        if live and not spec.reads and not spec.spec_id.startswith("custom-call-"):     # D-482
+            out.append(f"9: custom part '{spec.spec_id}' shows stored data ({', '.join(live)}) but no table serves it; "
+                       f"give it a GET route on the list it shows, or drop those needs")
         if spec.sends_to and spec.sends_to in entities and entities[spec.sends_to].role != "submission":
             out.append(f"9: custom part '{spec.spec_id}' sends to '{spec.sends_to}', which is not a table visitors send to")
     # 10. no forms and no live data: no data model and no API

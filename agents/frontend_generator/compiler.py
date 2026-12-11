@@ -382,8 +382,8 @@ class Site:
                         if page.route != "/" else None
                 elif value is None and need.get("role") == "link":
                     value = self.link(section, name)
-            elif kind == "live":
-                value = self.live(need, keys.get(name, name))
+            elif kind == "live":       # D-482: a custom part loads its own tables (spec.reads); no "Sample" stand-in
+                value = None if section.custom else self.live(need, keys.get(name, name))
             elif kind == "code":
                 value = f"© {self.year} {self.business}. All rights reserved."
             else:

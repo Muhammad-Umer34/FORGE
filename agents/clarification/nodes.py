@@ -236,7 +236,7 @@ def agent_turn(state: GraphState) -> dict:
     else:
         system = prompts.chat_system(cat, profile.key_help())            # fixed for the whole chat: cacheable (D-467)
         history = _chat_history(request, c)
-        context = prompts.chat_context(tb.view_draft(None).content, briefs.theme_candidates(c) if c.business_type else None)
+        context = prompts.chat_context(tb.view_draft(None).content)
         history[-1] = AgentMessage(role="user", content=f"{history[-1].content}\n\n{context}")
         turn = run_agent_turn("clarification_chat", system, history, tb.specs(), tb.run,
                               max_steps=limits.max_chat_steps, budget_usd=budget_left(state),

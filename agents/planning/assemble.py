@@ -352,6 +352,41 @@ def _take_off(plan: BuildPlan, call_id: str) -> None:
         p.section_ids = [x for x in p.section_ids if x not in gone]
 
 
+def drop_twin_forms(plan: BuildPlan) -> None:
+    """D-481: two forms on one page that save to the same table are one form. A custom form there goes, and the other
+    form takes its place (a ready form first, else the first one); its tests point there too (`merged_forms`)."""
+    custom = {c.section_id: c for c in plan.components if c.custom}
+    by_key: dict[tuple, list[str]] = {}
+    for rule in plan.form_rules:
+        page = next((c.page for c in plan.components if c.section_id == rule.section_id), None)
+        if page and page != "all":
+            by_key.setdefault((page, rule.route_id), []).append(rule.section_id)
+    gone: set[str] = set()
+    for (page, route), sids in by_key.items():
+        if len(sids) < 2:
+            continue
+        keep = next((s for s in sids if s not in custom), sids[0])
+        for sid in sids:
+            if sid != keep and sid in custom:
+                gone.add(sid)
+                plan.merged_forms[custom[sid].feature_id] = keep
+                plan.assumptions.append(Assumption(
+                    text=f"One form on the {page} page: '{custom[sid].feature_id}' is part of '{keep}'",
+                    reason="Both saved to the same place, so a second form would only repeat the first"))
+    if not gone:
+        return
+    specs = {custom[s].custom_spec_id for s in gone}
+    plan.components = [c for c in plan.components if c.section_id not in gone]
+    plan.custom_specs = [s for s in plan.custom_specs if s.spec_id not in specs]
+    plan.texts = [x for x in plan.texts if not any(x.slot_id.startswith(g + ".") for g in gone)]
+    plan.form_rules = [r for r in plan.form_rules if r.section_id not in gone]
+    for p in plan.pages:
+        p.section_ids = [x for x in p.section_ids if x not in gone]
+    for r in plan.api_routes:
+        r.used_by = [x for x in r.used_by if x not in gone]
+    plan.api_routes = [r for r in plan.api_routes if r.used_by]
+
+
 def _text_slots(comps: list[PlannedComponent], specs: dict[str, CustomComponentSpec],
                 old: list[TextSlot]) -> list[TextSlot]:
     kept = {t.slot_id: t for t in old}
@@ -386,6 +421,7 @@ def _test_map(brief: ClarifiedBrief, plan: BuildPlan) -> list[PlanTestLink]:
     links = []
     for t in brief.test_cases:
         sections = [c.section_id for c in plan.components if c.feature_id == t.requirement_ref]
+        sections = sections or ([plan.merged_forms[t.requirement_ref]] if t.requirement_ref in plan.merged_forms else [])
         routes = [r.route_id for r in plan.api_routes if set(r.used_by) & set(sections)]
         links.append(PlanTestLink(test_id=t.test_id, targets=sections + routes))
     return links
@@ -662,6 +698,7 @@ def build_plan(brief: ClarifiedBrief, retrieval: RetrievalResult, site: SiteDesi
             c.settings["variant"] = plan.direction.footer_variant
     ensure_review_form(plan)
     complete_data(plan)
+    drop_twin_forms(plan)
     settle_visitor_calls(plan, brief)
     if held := data_patterns.hold_details(plan, brief.visitor_details):      # check 30 by code (D-251)
         route_fields(plan, held)

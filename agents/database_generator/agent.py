@@ -44,6 +44,8 @@ def run(plan: BuildPlan, request_id: str, project_id: str, config: RunConfig, pr
         say(f"Database: this plan's data was designed before recipes and cannot be built ({unsafe[0]}); "
             "plan the site again to get its storage")
         return AgentArtifacts(agent="database", status="failed")
+    for e in plan.data_entities:                         # plans saved before D-477 may carry the same rule twice
+        data_patterns.drop_duplicate_rules(e)
     rules = sum(1 for e in plan.data_entities for r in e.rules if r.enabled)
     n = len(plan.data_entities)
     say(f"Database: designing {n} table{'s' if n != 1 else ''} with {rules} rule{'s' if rules != 1 else ''}")

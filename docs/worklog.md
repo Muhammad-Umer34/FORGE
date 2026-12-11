@@ -6,6 +6,26 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-11 · Go Drive chat and planner fixes (D-478 - D-482)
+
+Muhammad's Go Drive request showed three problems in the chat (made-up "Blue theme A/B/C" buttons, a "Is this
+Lahore?" question after the locale was saved, a vague "booking setup may need checking") and three booking forms on
+the built Booking page. Causes, from the saved run: the theme list was empty on the first turn; the prompt told the
+model to ask about location for booking sites; the custom-part tool always asked for limits; the chat saved the
+booking twice more as custom parts next to the ready booking form, and nothing in the planner merged forms that save
+to the same table; custom live needs got "Sample <name>" placeholders. Fixes are general (no word lists).
+Branch `go-drive-build-fixes` from `forge-next`, carrying the uncommitted D-477 change. New `tests/test_go_drive_fixes.py`
+(6 tests); `tests/test_seven_tools.py` updated for the removed theme tool.
+
+## 2026-12-11 · A rule given twice no longer stops the build (D-477)
+
+A driving-school build (two branches, instructors, cars, bookings) failed at the database step. The plan had the
+bookings status rule twice: the recipe's own and an identical extra rule from the planner. The gate's test for the
+second copy was refused by the first copy's trigger, so it counted as failed (9/10). Identical rules of any kind are
+now kept once when the plan is finished and again before the database gate, so the saved plan builds on Try again.
+Checked: `tests/test_duplicate_rules.py` (4 tests), the related rule tests, and the gate re-run on the failed plan
+(9/9 rule tests passed, rolled back).
+
 ## 2026-12-11 · Plan B phase 5, part two: the studio follows background steps (D-470)
 
 - Built on Plan A PR 33 (merged into this branch; one conflict in `run_agent_turn`, both changes kept).

@@ -11,7 +11,7 @@ from agents.clarification.policy import owner_reason
 from agents.clarification import grounding, profile
 from agents.planning import data_patterns
 from agents.clarification.schemas import NO_VISITOR_ACTION, VISITOR_ACTION_FEATURES
-from agents import theming
+from agents import site_locale, theming
 from agents.clarification.slots import VISITOR_ACTION_LABELS, get_slot
 from agents.state import (
     BriefFeature, ClarificationState, ClarifiedBrief, CoveredRequest, HeardLine, Limits, UnsupportedItem,
@@ -366,6 +366,10 @@ def clarified_text(brief: ClarifiedBrief, c: ClarificationState) -> str:
         parts.append("It includes: " + ", ".join(names) + ".")
     if brief.theme:
         parts.append(f"Look: {brief.theme['label']}, with {brief.theme['fonts']['heading']} headings.")
+    loc = site_locale.effective(brief.locale)            # D-479: never asked in the chat, so the owner checks it here
+    said = ([f"phone numbers +{loc.country_code}"] if loc.country_code else []) + \
+           ([f"prices in {loc.currency}"] if loc.currency else []) + [f"times in {loc.time_zone}"]
+    parts.append("Location settings: " + ", ".join(said) + ". Tell FORGE if the business is elsewhere.")
     if brief.service_areas:                              # D-269
         parts.append("Areas you serve: " + ", ".join(brief.service_areas) + ".")   # delivery or home visits (D-308)
     if brief.covered:                                    # Day 3

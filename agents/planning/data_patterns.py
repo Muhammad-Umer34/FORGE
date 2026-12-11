@@ -190,11 +190,26 @@ def finish(entities: list[DataEntity]) -> None:
         e.links = list(dict.fromkeys([*(f.reference for f in e.fields if f.reference), *e.links]))
         for f in e.fields:
             f.hides_row = f.type == "boolean" and (f.hides_row or f.name in HIDES_ROW_NAMES)
+        drop_duplicate_rules(e)
         seen: dict[str, int] = {}
         for r in e.rules:
             seen[r.kind] = seen.get(r.kind, 0) + 1
             r.rule_id = f"{e.name}.{r.kind}" + (f".{seen[r.kind]}" if seen[r.kind] > 1 else "")
             r.label = describe(e, r, by_name)
+
+
+def drop_duplicate_rules(e: DataEntity) -> None:
+    """The same rule twice (same kind and settings, e.g. a recipe's and the planner's) is kept once: two copies make
+    two triggers, and the database gate sees the first copy refuse what the second copy's test expects (D-477).
+    The copy kept is on, or locked, when either copy was."""
+    kept: list[DataRule] = []
+    for r in e.rules:
+        twin = next((k for k in kept if k.kind == r.kind and k.params == r.params), None)
+        if twin is None:
+            kept.append(r)
+        else:
+            twin.enabled, twin.locked = twin.enabled or r.enabled, twin.locked or r.locked
+    e.rules = kept
 
 
 def prompt_view(recipe_id: str, locked: dict[str, str]) -> dict:
