@@ -731,6 +731,10 @@ def problems_in(entities: list[DataEntity]) -> list[str]:
                     and f.name != "status" and f.name not in _rule_filled(e)):
                 out.append(f"26: '{e.name}.{f.name}' is filled by the {f.filled_by}, so a visitor's row has no value: "
                            "make it optional, give it a default, or work it out with a rule")
+            if e.role == "submission" and f.unique and f.filled_by == "visitor" and not f.personal:      # D-484
+                out.append(f"26: visitors fill '{e.name}.{f.name}' and no two rows may share it, but a visitor cannot "
+                           "know what others sent; every row already gets its own code for finding it later. Drop the "
+                           "field, or let the owner fill it")
         for r in e.rules:
             out += [f"22: rule '{r.rule_id or r.kind}' on '{e.name}': {m}" for m in _rule_problems(e, r, fields, by_name)]
     out += _loops(entities)

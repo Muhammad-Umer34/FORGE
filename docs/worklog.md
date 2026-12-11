@@ -6,6 +6,13 @@ Dates are the commit dates in git.
 
 ---
 
+## 2026-12-11 · A unique visitor field no longer stops the build (D-483, D-484)
+
+A restaurant build stopped at "connecting your forms": the backend gate's test order copied the seeded order's
+`tracking_code`, a unique field, and was refused as already registered. The test order now gets fresh values for
+unique fields, and the planner may no longer give visitors a unique field to type (every row has its own code).
+Tests in `tests/test_go_drive_fixes.py` (2 more).
+
 ## 2026-12-11 · Go Drive chat and planner fixes (D-478 - D-482)
 
 Muhammad's Go Drive request showed three problems in the chat (made-up "Blue theme A/B/C" buttons, a "Is this

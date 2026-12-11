@@ -100,3 +100,29 @@ def test_custom_stored_data_is_no_prop_and_an_unlinked_one_is_refused():
     assert any("shows stored data (free_slots)" in x for x in checks._data(plan, Limits()))
     plan.custom_specs[0].reads = ["cars"]
     assert not any("shows stored data" in x for x in checks._data(plan, Limits()))
+
+
+# ---------------------------------------------------------------- the backend gate's test order (D-483, D-484)
+def _orders(**code):
+    from agents.state import DataEntity, DataField
+    return DataEntity(name="orders", role="submission", fields=[
+        DataField(name="customer_name", type="text", personal=True),
+        DataField(name="tracking_code", type="text", **code)])
+
+
+def test_the_test_order_gets_a_fresh_value_for_a_field_no_two_rows_may_share():
+    from agents.backend_generator.gate import sample_payload
+    plan = BuildPlan(data_entities=[_orders(unique=True)])
+    spec = {"table": "orders", "fields": [{"name": "customer_name", "kind": "text"},
+                                          {"name": "tracking_code", "kind": "text"}]}
+    seeded = {"orders": [{"customer_name": "Sample name 1", "tracking_code": "Sample tracking code 1"}]}
+    payload = sample_payload(spec, seeded, plan)
+    assert payload["tracking_code"] != "Sample tracking code 1"
+    assert payload["customer_name"] == "Sample name 1"                 # other fields stay the sample row's
+
+
+def test_a_unique_field_visitors_type_is_a_plan_problem():
+    from agents.planning.data_patterns import problems_in
+    assert any("visitor cannot know what others sent" in p for p in problems_in([_orders(unique=True)]))
+    assert not any("visitor cannot know" in p for p in problems_in([_orders(unique=True, filled_by="owner")]))
+    assert not any("visitor cannot know" in p for p in problems_in([_orders()]))

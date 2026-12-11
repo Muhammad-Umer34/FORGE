@@ -122,6 +122,8 @@ How to design (D-242):
   sentence when no rule from the menu can do it.
 - filled_by on a field: "visitor" (the default), "owner" (notes the owner adds later; make it optional) or "code"
   (worked out by a computed rule).
+- Every row already gets its own code, which visitor pages (track my order, cancel my booking) use to find it. Never
+  add a code, reference or tracking field for visitors to type.
 - entities: only for data no recipe can hold; at most {{max_custom}} such record types. Same field types; rules only
   from this menu, with the settings named: unique_together (fields: 1 to 5 fields, links included, that no two
   rows may share, e.g. slot and car so a car is booked once per slot; ignore_statuses), computed (target, op: sum,

@@ -28,10 +28,23 @@ def _json(value):
     return value
 
 
+def _fresh(kind: str, value):
+    """A value of the same kind that no sample row holds."""
+    if kind == "phone":
+        return "+92 300 9876543"
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        return value + 100000
+    return f"{value}-2"
+
+
 def sample_payload(spec: dict, rows: dict[str, list[dict]], plan: BuildPlan) -> dict:
     """A submission a visitor could send: a sample row's visitor fields, its times moved a week on so it does not
-    clash with the sample bookings, and a fresh email so a 'once per person' rule does not object."""
+    clash with the sample bookings, a fresh email so a 'once per person' rule does not object, and a fresh value for
+    any other field no two rows may share (D-483: a copied unique code was refused as "already registered")."""
     base = dict((rows.get(spec["table"]) or [{}])[-1])
+    unique = {f.name for e in plan.data_entities if e.name == spec["table"] for f in e.fields if f.unique}
     out = {}
     for f in spec["fields"]:
         value = base.get(f["name"])
@@ -39,6 +52,8 @@ def sample_payload(spec: dict, rows: dict[str, list[dict]], plan: BuildPlan) -> 
             value = value + timedelta(days=7)
         if f["kind"] == "email":
             value = "gate.check@example.com"
+        elif f["name"] in unique:
+            value = _fresh(f["kind"], value)
         if value is not None:
             out[f["name"]] = _json(value)
     if spec.get("items"):
@@ -119,7 +134,7 @@ _VISITOR = {"A": {"phone": "+92 300 1112223", "email": "gate.visitor.a@example.c
 
 def _as(who: str, kind: str, personal: bool, payload_value):
     """Visitor `who`'s value for one form field: their own phone or email; another personal field gets their letter
-    added, so A's and B's details always differ; anything else is the sample row's."""
+    added (so does a field no two rows may share), so A's and B's rows always differ; anything else is the sample row's."""
     if kind in _VISITOR[who]:
         return _VISITOR[who][kind]
     return f"{payload_value} {who}" if personal and isinstance(payload_value, str) else payload_value
@@ -138,13 +153,14 @@ def _isolation(site_data, storage, plan: BuildPlan, specs: dict[str, dict], rows
             continue
         cols = {c["name"]: c for c in table["columns"]}
         personal = {n for n, c in cols.items() if c.get("personal")}
+        unique = {f.name for e in plan.data_entities if e.name == recipe.get("table") for f in e.fields if f.unique}
         kinds = {f["name"]: f["kind"] for f in spec["fields"]}
         base = sample_payload(spec, rows, plan)
         made: dict[str, dict] = {}
         with conn.transaction(force_rollback=True):
             try:
                 for who in ("A", "B"):
-                    payload = {k: _as(who, kinds.get(k, ""), k in personal, v) for k, v in base.items()}
+                    payload = {k: _as(who, kinds.get(k, ""), k in personal or k in unique, v) for k, v in base.items()}
                     saved = site_data.submit(storage, recipe["table"], payload, conn)
                     made[who] = {"code": saved["code"], "payload": payload}
             except (site_data.SiteDataError, psycopg.Error):
