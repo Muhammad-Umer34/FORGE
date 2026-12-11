@@ -191,11 +191,24 @@ def finish(entities: list[DataEntity]) -> None:
         for f in e.fields:
             f.hides_row = f.type == "boolean" and (f.hides_row or f.name in HIDES_ROW_NAMES)
         drop_duplicate_rules(e)
+        relax_visitor_unique(e)
         seen: dict[str, int] = {}
         for r in e.rules:
             seen[r.kind] = seen.get(r.kind, 0) + 1
             r.rule_id = f"{e.name}.{r.kind}" + (f".{seen[r.kind]}" if seen[r.kind] > 1 else "")
             r.label = describe(e, r, by_name)
+
+
+def relax_visitor_unique(e: DataEntity) -> None:
+    """D-484: a field visitors type on a submission table cannot be one no two rows may share (a visitor cannot know
+    what others sent; every row already has its own code for visitor pages). Such a field stays, optional and not
+    unique, so the form never refuses a visitor for someone else's value. Their own contact details keep `unique`
+    (one sign-up per email)."""
+    if e.role != "submission":
+        return
+    for f in e.fields:
+        if f.unique and f.filled_by == "visitor" and not f.personal:
+            f.unique, f.required = False, False
 
 
 def drop_duplicate_rules(e: DataEntity) -> None:
@@ -731,10 +744,6 @@ def problems_in(entities: list[DataEntity]) -> list[str]:
                     and f.name != "status" and f.name not in _rule_filled(e)):
                 out.append(f"26: '{e.name}.{f.name}' is filled by the {f.filled_by}, so a visitor's row has no value: "
                            "make it optional, give it a default, or work it out with a rule")
-            if e.role == "submission" and f.unique and f.filled_by == "visitor" and not f.personal:      # D-484
-                out.append(f"26: visitors fill '{e.name}.{f.name}' and no two rows may share it, but a visitor cannot "
-                           "know what others sent; every row already gets its own code for finding it later. Drop the "
-                           "field, or let the owner fill it")
         for r in e.rules:
             out += [f"22: rule '{r.rule_id or r.kind}' on '{e.name}': {m}" for m in _rule_problems(e, r, fields, by_name)]
     out += _loops(entities)

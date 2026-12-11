@@ -121,8 +121,13 @@ def test_the_test_order_gets_a_fresh_value_for_a_field_no_two_rows_may_share():
     assert payload["customer_name"] == "Sample name 1"                 # other fields stay the sample row's
 
 
-def test_a_unique_field_visitors_type_is_a_plan_problem():
-    from agents.planning.data_patterns import problems_in
-    assert any("visitor cannot know what others sent" in p for p in problems_in([_orders(unique=True)]))
-    assert not any("visitor cannot know" in p for p in problems_in([_orders(unique=True, filled_by="owner")]))
-    assert not any("visitor cannot know" in p for p in problems_in([_orders()]))
+def test_a_unique_field_visitors_type_is_relaxed_and_contact_details_keep_theirs():
+    from agents.planning.data_patterns import finish
+    from agents.state import DataEntity, DataField
+    orders = _orders(unique=True)
+    signups = DataEntity(name="signups", role="submission",
+                         fields=[DataField(name="email", type="email", personal=True, unique=True)])
+    finish([orders, signups])
+    code = orders.fields[1]
+    assert not code.unique and not code.required
+    assert signups.fields[0].unique
