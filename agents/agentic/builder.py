@@ -1,0 +1,342 @@
+"""
+The Builder (plan components 4, 5 and 12): the only role that writes code. A tool loop that code keeps in hand,
+after bolt.diy's agent loop (app/lib/.server/llm/agent-loop.ts, MIT; the idea, our code):
+
+* no plan yet: only the reading tools and `plan` are offered;
+* `complete` is refused unless a check passed after the last edit (finish only with evidence);
+* after `check_failures` failed checks in a row the circuit breaker takes the tools away and the model must explain;
+* the loop guard stops repeated and alternating steps; the run's budget and a step limit stop the rest.
+
+The tools are our own, written against the sandbox: view (numbered lines), search, edit (search/replace through the
+edit engine), write, install, check (the Gate). Every step and tool call goes to the run log.
+"""
+import re
+from dataclasses import dataclass, field
+
+from pydantic import BaseModel, Field
+
+from agents import gateway
+from agents.agentic import gate, prompts
+from agents.agentic.config import TASKS, AgenticConfig
+from agents.agentic.edits import apply_edit
+from agents.agentic.loopguard import CircuitBreaker, LoopGuard
+from agents.agentic.runlog import RunLog
+from agents.agentic.sandbox import Sandbox, SandboxError
+from agents.gateway import AgentMessage, ToolResult, ToolSpec
+
+MAX_VIEW_LINES = 400
+MAX_SEARCH_HITS = 40
+_TEXT_FILES = (".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".json", ".md", ".yaml", ".yml", ".svg", ".txt", ".sql", ".toml")
+
+
+# ---------------------------------------------------------------- tool arguments
+class Criterion(BaseModel):
+    id: str = Field(description="short id, e.g. c1")
+    text: str = Field(description="what must be true when the work is done")
+
+
+class PlanArgs(BaseModel):
+    steps: list[str] = Field(description="what you will do, in order", min_length=1)
+    criteria: list[Criterion] = Field(description="success criteria, each with a unique id", min_length=1)
+
+
+class NoArgs(BaseModel):
+    pass
+
+
+class ViewArgs(BaseModel):
+    path: str
+    start: int | None = Field(None, description="first line, from 1")
+    end: int | None = Field(None, description="last line")
+
+
+class SearchArgs(BaseModel):
+    query: str = Field(description="text to find in the site's files (not a regular expression)")
+
+
+class EditArgs(BaseModel):
+    path: str
+    search: str = Field(description="lines copied exactly from the file; a line with only ... stands for lines left out")
+    replace: str = Field(description="what those lines become")
+
+
+class WriteArgs(BaseModel):
+    path: str
+    content: str = Field(description="the whole file")
+
+
+class InstallArgs(BaseModel):
+    packages: list[str] = Field(description="npm package names", min_length=1, max_length=5)
+
+
+class CompleteArgs(BaseModel):
+    summary: str = Field(description="what was built, in two or three sentences for the owner")
+    criteria_met: list[str] = Field(description="ids of the success criteria that are now true")
+
+
+class ExplainArgs(BaseModel):
+    explanation: str
+
+
+PLAN = ToolSpec("plan", "Write your plan and its success criteria. Must be called before any change.", PlanArgs)
+LIST = ToolSpec("list_files", "List every file of the site.", NoArgs)
+VIEW = ToolSpec("view", "Read a file with line numbers.", ViewArgs)
+SEARCH = ToolSpec("search", "Find text in the site's files; answers file:line: text.", SearchArgs)
+EDIT = ToolSpec("edit", "Change part of a file: `search` is replaced by `replace`. It must fit exactly one place.", EditArgs)
+WRITE = ToolSpec("write", "Create a file or replace a whole file.", WriteArgs)
+INSTALL = ToolSpec("install", "Install npm packages the site needs.", InstallArgs)
+CHECK = ToolSpec("check", "Run the type checker and the build on the site as it is now.", NoArgs)
+COMPLETE = ToolSpec("complete", "Finish. Accepted only when check passed after your last edit.", CompleteArgs)
+EXPLAIN = ToolSpec("explain", "Say what is going wrong and what you tried.", ExplainArgs)
+READ_TOOLS = [LIST, VIEW, SEARCH]
+ALL_TOOLS = [PLAN, *READ_TOOLS, EDIT, WRITE, INSTALL, CHECK, COMPLETE]
+
+
+@dataclass
+class BuildOutcome:
+    status: str                    # done | stuck | step_limit | budget | failed
+    summary: str = ""
+    steps: int = 0
+    checks: int = 0                # how many times the Gate ran (1 / checks rewards first-try success)
+    gate_ok: bool = False
+    criteria: list[dict] = field(default_factory=list)
+    reason: str = ""               # why it stopped, when not done
+
+
+class Toolbox:
+    """The tools' code and the loop's state for one Builder turn."""
+
+    def __init__(self, sandbox: Sandbox, runlog: RunLog, check_failures: int = 3, planned: bool = False):
+        self.sandbox, self.runlog = sandbox, runlog
+        self.planned = planned
+        self.criteria: list[dict] = []
+        self.edit_seq = 0                      # counts changes
+        self.passed_at = -1                    # edit_seq at the last passing check
+        self.checked_at = -1                   # edit_seq at the last check, passed or not
+        self.checks = 0
+        self.breaker = CircuitBreaker(check_failures)
+        self.done: CompleteArgs | None = None
+        self.explained = ""
+        self.edit_misses: dict[str, int] = {}
+
+    @property
+    def gate_ok(self) -> bool:
+        return self.passed_at == self.edit_seq
+
+    def offered(self) -> list[ToolSpec]:
+        if self.breaker.open:
+            return [EXPLAIN]
+        return ALL_TOOLS if self.planned else [PLAN, *READ_TOOLS]
+
+    def run(self, name: str, args: BaseModel) -> ToolResult:
+        try:
+            return getattr(self, f"_{name}")(args)
+        except SandboxError as error:
+            return ToolResult(f"Not done: {error}.")
+
+    # ------------------------------------------------------------ the tools
+    def _plan(self, args: PlanArgs) -> ToolResult:
+        ids = [c.id for c in args.criteria]
+        if len(set(ids)) != len(ids):
+            return ToolResult("Not saved: every criterion needs its own id.")
+        self.planned, self.criteria = True, [c.model_dump() for c in args.criteria]
+        return ToolResult("Plan saved. You can now edit files.")
+
+    def _list_files(self, _: NoArgs) -> ToolResult:
+        return ToolResult("\n".join(self.sandbox.list_files()))
+
+    def _view(self, args: ViewArgs) -> ToolResult:
+        lines = self.sandbox.read_file(args.path).split("\n")
+        start = max(1, args.start or 1)
+        end = min(len(lines), args.end or len(lines), start + MAX_VIEW_LINES - 1)
+        body = "\n".join(f"{n:>4}| {lines[n - 1]}" for n in range(start, end + 1))
+        more = f"\n(lines {end + 1} to {len(lines)} not shown: view them with start and end)" if end < len(lines) else ""
+        return ToolResult(f"{args.path} ({len(lines)} lines)\n{body}{more}")
+
+    def _search(self, args: SearchArgs) -> ToolResult:
+        return ToolResult("\n".join(search_files(self.sandbox, args.query)) or "No match.")
+
+    def _edit(self, args: EditArgs) -> ToolResult:
+        result = apply_edit(self.sandbox.read_file(args.path), args.search, args.replace)
+        if not result.ok:
+            misses = self.edit_misses[args.path] = self.edit_misses.get(args.path, 0) + 1
+            again = " This file has now refused several edits: view it and use write for the whole file." if misses >= 3 else ""
+            return ToolResult(f"Not changed. {result.problem}{again}")
+        self.sandbox.write_file(args.path, result.content)
+        self.edit_misses.pop(args.path, None)
+        self.edit_seq += 1
+        return ToolResult(f"Changed {args.path}.")
+
+    def _write(self, args: WriteArgs) -> ToolResult:
+        if not args.path.endswith(_TEXT_FILES):
+            return ToolResult("Not written: only text files (code, styles, JSON, SVG) can be written.")
+        self.sandbox.write_file(args.path, args.content)
+        self.edit_seq += 1
+        return ToolResult(f"Wrote {args.path} ({len(args.content.splitlines())} lines).")
+
+    def _install(self, args: InstallArgs) -> ToolResult:
+        bad = [p for p in args.packages if not gate._PACKAGE.match(p)]
+        if bad:
+            return ToolResult(f"Not installed: not a package name: {', '.join(bad)}.")
+        done = self.sandbox.install(args.packages)
+        self.edit_seq += 1
+        tail = (done.output.strip().splitlines() or [""])[-1][:300]
+        return ToolResult(f"Installed {', '.join(args.packages)}." if done.ok else f"Install failed: {tail}")
+
+    def _check(self, _: NoArgs) -> ToolResult:
+        with self.runlog.role("gate"):
+            result = gate.run_gate(self.sandbox)
+            self.checks += 1
+            self.runlog.add("gate", result.failed_step or "passed", ok=result.ok, installed=result.installed,
+                            steps=[{"name": s.name, "ok": s.ok, "seconds": s.seconds, "issues": len(s.issues)}
+                                   for s in result.steps],
+                            issues=[f"{i.file}:{i.line} {i.message}" for i in result.issues[:gate.MAX_ISSUES_SHOWN]])
+        self.breaker.record(result.ok)
+        self.checked_at = self.edit_seq
+        if result.ok:
+            self.passed_at = self.edit_seq
+        return ToolResult(gate.report(result))
+
+    def _complete(self, args: CompleteArgs) -> ToolResult:
+        if not self.gate_ok:
+            return ToolResult("Refused: check has not passed since your last change. Call check, fix what it "
+                              "reports, then call complete.")
+        known = {c["id"] for c in self.criteria}
+        missing = sorted(known - set(args.criteria_met))
+        if missing:
+            return ToolResult(f"Refused: these success criteria are not marked as met: {', '.join(missing)}. "
+                              "Finish them, or say they are met if they are.")
+        self.done = args
+        return ToolResult("Done.", ends_turn=True)
+
+    def _explain(self, args: ExplainArgs) -> ToolResult:
+        self.explained = args.explanation
+        return ToolResult("Noted.", ends_turn=True)
+
+
+def search_files(sandbox: Sandbox, query: str, limit: int = MAX_SEARCH_HITS) -> list[str]:
+    """`file:line: text` for every line of the site's text files that contains `query` (case ignored)."""
+    needle, hits = query.lower(), []
+    for rel in sandbox.list_files():
+        if not rel.endswith(_TEXT_FILES) or rel == "package-lock.json":
+            continue
+        for number, line in enumerate(sandbox.read_file(rel).split("\n"), 1):
+            if needle in line.lower():
+                hits.append(f"{rel}:{number}: {line.strip()[:160]}")
+                if len(hits) >= limit:
+                    return hits
+    return hits
+
+
+# ---------------------------------------------------------------- the conversation cap (component 12)
+def trim_history(messages: list[AgentMessage], cap_chars: int) -> list[AgentMessage]:
+    """Keep the conversation under `cap_chars` by dropping the oldest whole steps. A cut is made only where an
+    assistant message starts, so a tool call always stays with its results (VibeSDK's turn-boundary rule; a call
+    without its result makes providers reject the request). The task (first message) always stays. Half the cap is
+    dropped at once, so the cached prefix changes rarely."""
+    size = lambda m: len(m.content) + sum(len(str(c.arguments)) for c in m.tool_calls)
+    if sum(size(m) for m in messages) <= cap_chars or len(messages) < 4:
+        return messages
+    starts = [i for i, m in enumerate(messages) if m.role == "assistant" and i > 0]
+    kept_from = len(messages)
+    total = size(messages[0])
+    for start in reversed(starts):                       # walk back from the newest step while it still fits
+        step = sum(size(m) for m in messages[start:kept_from])
+        if total + step > cap_chars // 2 and kept_from < len(messages):
+            break
+        total, kept_from = total + step, start
+    if kept_from <= 1:
+        return messages
+    note = AgentMessage(role="user", content="[Earlier steps were removed to save space. The files are as you left "
+                                             "them: view a file again if you need it.]")
+    return [messages[0], note, *messages[kept_from:]]
+
+
+# ---------------------------------------------------------------- the loop
+def run_builder(sandbox: Sandbox, task: str, config: AgenticConfig, runlog: RunLog, system: str = prompts.BUILDER,
+                max_steps: int | None = None, planned: bool = False) -> BuildOutcome:
+    """One Builder turn on the project in `sandbox`. `planned`: a fix turn that needs no new plan."""
+    box = Toolbox(sandbox, runlog, config.limits.check_failures, planned)
+    guard, usage = LoopGuard(), gateway.CallUsage()
+    messages = [AgentMessage(role="user", content=task)]
+    max_steps = max_steps or config.limits.builder_steps
+    status, reason, step = "step_limit", f"it used all {max_steps} steps", 0
+    by_name = {t.name: t for t in [*ALL_TOOLS, EXPLAIN]}
+    explain_asked = False
+
+    with runlog.role("builder"):
+        runlog.add("turn_start", task=task, max_steps=max_steps)
+        for step in range(1, max_steps + 1):
+            if runlog.cost() >= config.limits.max_cost_usd:
+                status, reason = "budget", f"the run reached its spending limit of ${config.limits.max_cost_usd:.2f}"
+                break
+            if box.breaker.open and not explain_asked:
+                messages.append(AgentMessage(role="user", content=prompts.BUILDER_EXPLAIN))
+                explain_asked = True
+            offered = box.offered()
+            try:
+                reply = gateway._agent_step(system, trim_history(messages, config.limits.history_chars), offered,
+                                            TASKS["builder"], usage)
+            except gateway.ModelCallError as error:
+                status, reason = "failed", f"the model could not be reached: {str(error)[:200]}"
+                break
+            messages.append(AgentMessage(role="assistant", content=reply.text, tool_calls=reply.tool_calls, raw=reply.raw))
+            runlog.add("reply", step=step, text=reply.text, tools=[c.name for c in reply.tool_calls],
+                       offered=[t.name for t in offered])
+            if not reply.tool_calls:
+                if box.breaker.open:
+                    box.explained = reply.text
+                    break
+                guard.text_only()
+                messages.append(AgentMessage(role="user", content="Use a tool. When the work is finished and check "
+                                                                  "passes, call complete."))
+            ended = False
+            for call in reply.tool_calls:
+                if ended or call.name not in {t.name for t in offered}:
+                    answer = ToolResult("Not run: the turn had already ended." if ended else
+                                        f"{call.name} is not available now. Available: {', '.join(t.name for t in offered)}.")
+                else:
+                    answer = gateway._run_tool(by_name, box.run, call)
+                failed = answer.content.startswith(("Not ", "Refused", "FAILED", "Install failed", "The "))
+                guard.tool(call.name, call.arguments, answer.content, failed)
+                runlog.add("tool", call.name, ok=not failed, step=step, arguments=call.arguments, answer=answer.content)
+                messages.append(AgentMessage(role="tool", content=answer.content, tool_call_id=call.id, name=call.name))
+                ended = ended or answer.ends_turn
+            if box.done or box.explained:
+                break
+            if stuck := guard.stuck():
+                status, reason = "stuck", stuck
+                break
+        if box.done:
+            status, reason = "done", ""
+        elif box.explained:
+            status, reason = "stuck", "the check kept failing: " + box.explained[:600]
+        if box.checked_at != box.edit_seq and status != "done":        # unchecked edits: know what is left behind
+            box._check(NoArgs())
+        outcome = BuildOutcome(status, box.done.summary if box.done else "", step, box.checks, box.gate_ok,
+                               box.criteria, reason)
+        runlog.add("turn_end", status, ok=status == "done", steps=step, checks=box.checks, gate_ok=box.gate_ok,
+                   reason=reason, summary=outcome.summary)
+    return outcome
+
+
+def site_overview(sandbox: Sandbox) -> str:
+    """The file list the Builder starts from, so its first steps are not spent finding its way."""
+    return "The project's files:\n" + "\n".join(sandbox.list_files())
+
+
+_QUOTED = re.compile(r"""["'“”‘’]([^"'“”‘’]{3,80})["'“”‘’]""")
+
+
+def edit_targets(sandbox: Sandbox, message: str, limit: int = 8) -> list[str]:
+    """For an edit request: the places (file:line: text) that mention what the owner named, found by code before the
+    Builder starts (Open Lovable's "File / Line / Reason" idea, per project). Quoted words first, then longer words."""
+    words = _QUOTED.findall(message) or [w for w in re.findall(r"[A-Za-z][A-Za-z-]{4,}", message)
+                                         if w.lower() not in {"change", "please", "make", "should", "would", "could",
+                                                              "website", "section", "button", "colour", "color"}]
+    hits: list[str] = []
+    for word in words[:6]:
+        for hit in search_files(sandbox, word, 4):
+            if hit not in hits and hit.startswith("src/"):
+                hits.append(hit)
+    return hits[:limit]

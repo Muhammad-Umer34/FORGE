@@ -118,7 +118,10 @@ class BudgetExceededError(InvalidOutputError):
 
 # ---------------------------------------------------------------- one record per attempt (D-273)
 AGENT_OF_TASK = {"clarification": "clarification", "clarification_chat": "clarification", "planning": "planning", "planning_fix": "planning",
-                 "frontend_custom": "frontend", "frontend_fix": "frontend", "frontend_variant": "frontend"}
+                 "frontend_custom": "frontend", "frontend_fix": "frontend", "frontend_variant": "frontend",
+                 # the agentic pipeline (agents/agentic/config.py TASKS)
+                 "agentic_router": "router", "agentic_planner": "planner", "agentic_builder": "builder",
+                 "agentic_judge": "qa", "agentic_reviewer": "reviewer"}
 
 
 @dataclass
@@ -260,7 +263,24 @@ def _openrouter_task(task: str) -> tuple[str, str, str]:
     return OPENROUTER_TASKS.get(task, OPENROUTER_TASKS["planning"])
 
 
+# Models pinned for one run (agents/agentic/config.py): task -> model, and whether the fallback model may step in.
+# An evaluation arm pins every role and switches fallbacks off, so no call is quietly answered by another model.
+_PINNED: contextvars.ContextVar[tuple[dict[str, str], bool] | None] = contextvars.ContextVar("forge_pinned_models", default=None)
+
+
+@contextmanager
+def pinned_models(models: dict[str, str], fallbacks: bool = True) -> Iterator[None]:
+    token = _PINNED.set((dict(models), fallbacks))
+    try:
+        yield
+    finally:
+        _PINNED.reset(token)
+
+
 def model_for(task: str) -> str:
+    pinned = _PINNED.get()
+    if pinned and task in pinned[0]:
+        return pinned[0][task]
     if provider() == "openrouter":
         return os.getenv(f"OPENROUTER_{task.upper()}_MODEL") or _openrouter_task(task)[0]
     if provider() == "claude":
@@ -321,6 +341,9 @@ def _check_vertex_environment() -> None:
 
 
 def _fallback_model(task: str) -> str | None:
+    pinned = _PINNED.get()
+    if pinned and not pinned[1]:
+        return None
     if provider() == "openrouter":       # each task has its own: Luna falls back to Sonnet, Sonnet to Opus
         return os.getenv(f"OPENROUTER_{task.upper()}_FALLBACK") or _openrouter_task(task)[1]
     if provider() == "claude":
@@ -817,6 +840,28 @@ def call_structured(task: str, schema: type[T], system: str, user: str,
     if isinstance(result, BaseModel):
         _reply_put(key, result.model_dump(mode="json"))
     return result, usage
+
+
+def call_vision(task: str, schema: type[T], system: str, user: str, images: list[bytes],
+                budget_usd: float | None = None) -> tuple[T, CallUsage]:
+    """`call_structured` with PNG pictures after the text (the QA judge reads screenshots). The pictures go as data
+    URLs in the OpenAI message format, which OpenRouter and the Google clients accept.
+    shortcut: not for LLM_PROVIDER=claude (its request builder takes text only); add image blocks there when needed."""
+    import base64
+    if provider() == "claude":
+        raise ModelCallError("picture input is not set up for the Claude provider")
+    budget_usd = _left(budget_usd)
+    if budget_usd is not None and budget_usd <= 0:
+        raise _budget_blocked(task)
+    content: list = [{"type": "text", "text": user}]
+    content += [{"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(i).decode()}}
+                for i in images]
+    usage = CallUsage()
+    try:
+        return _invoke_with_retries(schema, [SystemMessage(content=system), HumanMessage(content=content)], task, usage)["parsed"], usage
+    except ModelCallError as error:
+        error.usage = usage
+        raise
 
 
 def _budget_blocked(task: str) -> BudgetExceededError:

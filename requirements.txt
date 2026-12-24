@@ -38,3 +38,7 @@ alembic==1.20.0
 pyjwt==2.15.1
 pwdlib[argon2]==0.3.1
 email-validator==2.3.0
+
+# Agentic pipeline (D-477): the acceptance tests file is YAML; the access replay calls the site's REST API
+pyyaml==6.0.4
+httpx==0.29.0

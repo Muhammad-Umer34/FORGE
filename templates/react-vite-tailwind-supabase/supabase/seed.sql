@@ -1,0 +1,14 @@
+-- Seed data for the access checks. The Builder fills this in; nothing here runs yet.
+--
+-- The checks sign in as two test users and try to reach each other's rows:
+--   User A: owns at least one row in every table.
+--   User B: owns at least one row in every table, and must never see or change A's rows
+--           unless the access matrix says so.
+--
+-- What to write below:
+--   1. Create user A and user B in auth.users, each with a fixed id and a test email.
+--   2. For every table, insert at least one row owned by A and one row owned by B
+--      (set the owner column to that user's id).
+--
+-- Without these rows the checks prove nothing: Row Level Security hides rows instead of
+-- raising errors, so an empty table looks "denied" to everyone.

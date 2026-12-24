@@ -1,0 +1,6 @@
+# Minimal local Supabase config. Replace project_id with this site's own id.
+project_id = "your-project-id"
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
