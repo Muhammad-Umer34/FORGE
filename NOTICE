@@ -1,0 +1,17 @@
+FORGE
+Copyright 2026 the FORGE authors
+
+The agentic pipeline in agents/agentic/ was designed after studying the open-source projects below. FORGE uses
+their ideas, not their code: every file in this repository was written for FORGE. Each project keeps its own
+licence, named here so readers can find the original work.
+
+  Aider            (Apache-2.0)  search/replace edit blocks and the fallback ladder for edits that do not match
+  bolt.diy         (MIT)         one sandbox per project with a live preview; packages added by the build itself
+  Chef (Convex)    (Apache-2.0)  a backend the model writes behind program checks, and rules given as prompts
+  Cloudflare VibeSDK (MIT)       build phases, and safety checks on generated React code before it runs
+  OpenHands        (MIT)         detection of an agent that is stuck, and the event log of everything an agent did
+  Open Lovable     (MIT)         choosing the files an edit request is about before the model is asked
+  WebGen-Agent     (research)    keeping the best of several rounds instead of the last one
+
+Packages FORGE depends on are listed, with their versions, in requirements.txt and in the package.json files; their
+licences are their own.

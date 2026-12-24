@@ -1544,3 +1544,19 @@ gate reasons and duplicate custom parts (D-474), one-page sites and de-duplicate
 links to missing pages, real row ids in the backend gate and an order's own `items` field (D-476). Report:
 `docs/eval-runs/acceptance-2026-12-11-final.md`. Average cost per site $0.013. Open: planning time (median 33.5 s),
 model requests per owner message (3.7), and the cost of the Sonnet fallback.
+
+## 2026-12-25 — the Final project plan: the agentic pipeline (D-477 to D-484)
+
+Branch `feat/final-plan`. Built the plan's six-role pipeline as `agents/agentic/` on LangGraph and the existing gateway
+(D-477): golden Vite template and sandboxes (D-478), the program Gate, edit engine and loop detection (D-479), QA with
+Playwright, axe and a vision judge plus a fresh-context Reviewer (D-480), the full run log in JSONL and in the new
+`run_events` table, with per-run configs that pin models (D-481), the API route with a build queue (D-482), the
+evaluation harness with 20 + 10 tasks and held-out tests (D-483), and the Phase 2 program checks, the static ones
+inside the Gate (D-484). Server files in `infra/`, `NOTICE`, and a CI workflow.
+
+Not done, and why: no evaluation run yet (the OpenRouter key in `.env` has expired; Google AI Studio answers but timed
+out often on 2026-12-25); Docker Desktop did not come up on the development machine, so `DockerSandbox`, the template's
+Dockerfile, `infra/` and the database tests (the new migration 0015 included) have not been run; no per-project
+database for Phase 2; no studio page, publish step, or pauses over the API for this flow. Details and the plan-to-code
+map: `agents/agentic/README.md`.
+
