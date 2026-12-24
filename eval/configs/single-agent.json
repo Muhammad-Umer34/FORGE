@@ -1,0 +1,8 @@
+{
+  "name": "single-agent",
+  "agents": {"router": false, "planner": false, "questions": false, "qa": false, "judge": false, "axe": false, "reviewer": false},
+  "models": {},
+  "fallbacks": false,
+  "sandbox": "local",
+  "approve": "auto"
+}

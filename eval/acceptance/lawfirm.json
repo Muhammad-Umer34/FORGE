@@ -1,0 +1,63 @@
+{
+  "routes": [
+    "/",
+    "/about",
+    "/practice-areas"
+  ],
+  "tests": [
+    {
+      "id": "lawfirm-practice_areas",
+      "name": "practice areas",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Khan and Associates"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Practice Areas"
+        },
+        {
+          "action": "expect_url",
+          "path": "/practice-areas"
+        },
+        {
+          "action": "expect_text",
+          "text": "Family Law"
+        },
+        {
+          "action": "expect_text",
+          "text": "Corporate Law"
+        }
+      ]
+    },
+    {
+      "id": "lawfirm-unknown_page",
+      "name": "unknown page",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/no-such-page"
+        },
+        {
+          "action": "expect_text",
+          "text": "Page not found"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Go home"
+        },
+        {
+          "action": "expect_url",
+          "path": "/"
+        }
+      ]
+    }
+  ]
+}

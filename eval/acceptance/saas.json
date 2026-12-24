@@ -1,0 +1,49 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "saas-price_switches",
+      "name": "price switches",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Tasklite"
+        },
+        {
+          "action": "expect_text",
+          "text": "$9"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Yearly"
+        },
+        {
+          "action": "expect_text",
+          "text": "$90"
+        }
+      ]
+    },
+    {
+      "id": "saas-has_call_to_action",
+      "name": "has call to action",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_role",
+          "role": "button",
+          "name": "Start free trial"
+        }
+      ]
+    }
+  ]
+}

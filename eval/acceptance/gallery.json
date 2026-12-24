@@ -1,0 +1,57 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "gallery-gallery_shows_all",
+      "name": "gallery shows all",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Lens and Light"
+        },
+        {
+          "action": "expect_text",
+          "text": "Wedding at Shalimar"
+        },
+        {
+          "action": "expect_text",
+          "text": "Portrait of Zara"
+        }
+      ]
+    },
+    {
+      "id": "gallery-filter_buttons_work",
+      "name": "filter buttons work",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Weddings"
+        },
+        {
+          "action": "expect_text",
+          "text": "Wedding at Shalimar"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Portraits"
+        },
+        {
+          "action": "expect_text",
+          "text": "Portrait of Zara"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "bakery-shows_name_and_menu",
+      "name": "shows name and menu",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Noor Bakery"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Menu"
+        },
+        {
+          "action": "expect_text",
+          "text": "Chicken Patties"
+        },
+        {
+          "action": "expect_text",
+          "text": "Rs 120"
+        }
+      ]
+    },
+    {
+      "id": "bakery-contact_form_thanks",
+      "name": "contact form thanks",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "fill",
+          "label": "Name",
+          "value": "Ayesha"
+        },
+        {
+          "action": "fill",
+          "label": "Phone",
+          "value": "03001234567"
+        },
+        {
+          "action": "fill",
+          "label": "Message",
+          "value": "One cake please"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Send"
+        },
+        {
+          "action": "expect_text",
+          "text": "Thank you, we will call you back"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,102 @@
+[
+  {
+    "id": "bakery",
+    "lang": "en",
+    "prompt": "A one-page site for Noor Bakery in Lahore. A hero with the name \"Noor Bakery\". A section with the heading \"Menu\" listing six items with prices in rupees, one of them \"Chicken Patties\" for \"Rs 120\". Opening hours. A contact form with fields labelled Name, Phone and Message and a button \"Send\"; after sending, show the text \"Thank you, we will call you back\"."
+  },
+  {
+    "id": "portfolio",
+    "lang": "en",
+    "prompt": "A portfolio site for Sara Malik, a frontend developer. Three pages with a navigation bar on every page: Home (/), Projects (/projects) and Contact (/contact). The Projects page shows three project cards titled \"Weather App\", \"Chess Clock\" and \"Recipe Box\". The Contact page shows the email sara@example.com."
+  },
+  {
+    "id": "restaurant",
+    "lang": "en",
+    "prompt": "A site for the restaurant Spice Route. Home page (/) with the name and a link \"Menu\". A menu page (/menu) with three headings: Starters, Mains and Desserts, each with dishes and prices. A page /reserve with a form: fields labelled Name and Guests, a button \"Book a table\", and after booking the text \"Your table is booked\"."
+  },
+  {
+    "id": "gym",
+    "lang": "en",
+    "prompt": "A landing page for the gym Iron Temple. A pricing section with three plans named Basic, Pro and Elite. A section headed \"Questions\" with at least three questions that open when clicked; one question is the button \"Can I cancel anytime?\" and its answer, hidden until the question is clicked, is \"Yes, you can cancel at any time\"."
+  },
+  {
+    "id": "saas",
+    "lang": "en",
+    "prompt": "A landing page for Tasklite, a to-do app for small teams. A features section with three features. A pricing section with two buttons, \"Monthly\" and \"Yearly\": Monthly is chosen at first and the price shown is \"$9\"; after clicking \"Yearly\" the price shown is \"$90\". A button \"Start free trial\"."
+  },
+  {
+    "id": "todo",
+    "lang": "en",
+    "prompt": "A to-do list app on one page with the heading \"My Tasks\". A field labelled \"New task\" and a button \"Add\". Added tasks appear in a list, each with a checkbox. Below the list, show how many are not done, as \"1 task left\" or \"2 tasks left\"."
+  },
+  {
+    "id": "tip",
+    "lang": "en",
+    "prompt": "A tip calculator on one page with the heading \"Tip Calculator\". Fields labelled \"Bill amount\" and \"Tip percent\", a button \"Calculate\", and the results shown as \"Tip: 15.00\" and \"Total: 115.00\" for a bill of 100 and a tip of 15."
+  },
+  {
+    "id": "blog",
+    "lang": "en",
+    "prompt": "A travel blog called Slow Travel. The home page lists three posts as links: \"A Week in Hunza\", \"Trains of Sri Lanka\" and \"Lisbon on Foot\". Each post has its own page; \"A Week in Hunza\" is at /posts/hunza and shows its title as the heading and at least two paragraphs. Every post page has a link \"Back to all posts\"."
+  },
+  {
+    "id": "dentist",
+    "lang": "en",
+    "prompt": "A site for the dental clinic BrightSmile. Home page with a section headed \"Our Services\" listing Cleaning, Braces and Whitening. A page /appointment with a form: fields labelled Name and Phone, a button \"Request appointment\", and after sending the text \"We will call you to confirm\"."
+  },
+  {
+    "id": "gallery",
+    "lang": "en",
+    "prompt": "A photography site called Lens and Light. A gallery section with filter buttons \"All\", \"Weddings\" and \"Portraits\". Each photo is a card with a caption; use coloured placeholder blocks, not real photos. Captions include \"Wedding at Shalimar\" (a wedding) and \"Portrait of Zara\" (a portrait). Clicking a filter shows only that kind."
+  },
+  {
+    "id": "academy-ur",
+    "lang": "ur",
+    "prompt": "علم اکیڈمی کے لیے ایک صفحے کی ویب سائٹ بنائیں، پوری اردو میں اور دائیں سے بائیں۔ سب سے اوپر سرخی \"علم اکیڈمی\"۔ ایک حصہ جس کی سرخی \"ہمارے کورسز\" ہو اور اس میں ریاضی، انگریزی اور سائنس ہوں۔ ایک داخلہ فارم جس میں \"نام\" اور \"فون\" کے خانے ہوں اور بٹن \"داخلہ لیں\" ہو؛ بھیجنے کے بعد \"شکریہ، ہم آپ سے رابطہ کریں گے\" دکھائیں۔"
+  },
+  {
+    "id": "coffee-ar",
+    "lang": "ar",
+    "prompt": "أنشئ موقعًا من صفحة واحدة لمقهى اسمه \"قهوة الصباح\"، باللغة العربية ومن اليمين إلى اليسار. عنوان رئيسي \"قهوة الصباح\". قسم بعنوان \"قائمة المشروبات\" فيه قهوة عربية وكابتشينو وشاي بالنعناع مع الأسعار. زر \"اطلب الآن\" وعند الضغط عليه يظهر النص \"تم استلام طلبك\"."
+  },
+  {
+    "id": "yoga-es",
+    "lang": "es",
+    "prompt": "Crea un sitio de una página para el estudio de yoga \"Estudio Luna\", todo en español. Una sección con el título \"Clases\" con Hatha, Vinyasa y Yin. Una sección \"Horarios\". Un formulario con los campos \"Nombre\" y \"Correo\" y el botón \"Enviar\"; después de enviar, muestra \"Gracias, te escribiremos pronto\"."
+  },
+  {
+    "id": "bookshop-fr",
+    "lang": "fr",
+    "prompt": "Crée un site en français pour la librairie « Librairie du Coin », avec une barre de navigation sur chaque page : Accueil (/), Catalogue (/catalogue) et Contact (/contact). La page Catalogue présente quatre livres dont « Le Petit Prince ». La page Contact affiche l'adresse « 12 rue des Lilas »."
+  },
+  {
+    "id": "conference",
+    "lang": "en",
+    "prompt": "A site for the conference DevFest Lahore 2027. A schedule section with two buttons, \"Day 1\" and \"Day 2\". Day 1 is shown first and includes the session \"Opening Keynote\"; clicking \"Day 2\" shows the session \"Closing Keynote\". A registration form with a field labelled Email and a button \"Register\"; after registering show \"You are registered\"."
+  },
+  {
+    "id": "estate",
+    "lang": "en",
+    "prompt": "A property listings page for Green Acres Estates. Show four property cards, among them \"Model Town Villa\" and \"Gulberg Apartment\", each with a price and an area. Above the cards a field labelled \"Search\" that filters the cards by name as the visitor types. When nothing matches show \"No properties found\"."
+  },
+  {
+    "id": "charity",
+    "lang": "en",
+    "prompt": "A page for the charity Clean Rivers. A section \"Our Work\" with three projects. A donation box: three amount buttons \"Rs 500\", \"Rs 1000\" and \"Rs 5000\", and a button \"Donate\". After choosing Rs 1000 and clicking Donate show \"Thank you for donating Rs 1000\". No real payment."
+  },
+  {
+    "id": "quiz",
+    "lang": "en",
+    "prompt": "A quiz app called Capital Quiz with three questions about capital cities, each with four answer buttons. The first screen has a button \"Start quiz\". During the quiz show \"Question 1 of 3\", then 2 and 3. The first question is \"What is the capital of Pakistan?\" with the answers Karachi, Lahore, Islamabad and Peshawar. After the last question show \"You scored\" and the score, and a button \"Play again\"."
+  },
+  {
+    "id": "dashboard",
+    "lang": "en",
+    "prompt": "An admin dashboard called ShopStats with a sidebar of links on every page: Overview (/), Orders (/orders) and Customers (/customers). Overview shows three number cards: Revenue, Orders and Customers. The Orders page has the heading \"Orders\" and a table of five sample orders, one of them numbered \"#1001\". The Customers page has the heading \"Customers\" and a table of customers."
+  },
+  {
+    "id": "lawfirm",
+    "lang": "en",
+    "prompt": "A site for the law firm Khan and Associates with a navigation bar on every page: Home (/), About (/about) and Practice Areas (/practice-areas). The Practice Areas page lists Family Law, Property Law and Corporate Law. Any other address shows a page with the text \"Page not found\" and a link \"Go home\"."
+  }
+]

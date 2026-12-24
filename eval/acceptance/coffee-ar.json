@@ -1,0 +1,50 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "coffee-ar-shows_drinks",
+      "name": "shows drinks",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "قهوة الصباح"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "قائمة المشروبات"
+        },
+        {
+          "action": "expect_text",
+          "text": "كابتشينو"
+        }
+      ]
+    },
+    {
+      "id": "coffee-ar-order_button",
+      "name": "order button",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "اطلب الآن"
+        },
+        {
+          "action": "expect_text",
+          "text": "تم استلام طلبك"
+        }
+      ]
+    }
+  ]
+}

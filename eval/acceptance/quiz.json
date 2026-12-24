@@ -1,0 +1,58 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "quiz-quiz_starts",
+      "name": "quiz starts",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Capital Quiz"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Start quiz"
+        },
+        {
+          "action": "expect_text",
+          "text": "Question 1 of 3"
+        },
+        {
+          "action": "expect_text",
+          "text": "What is the capital of Pakistan?"
+        }
+      ]
+    },
+    {
+      "id": "quiz-answer_moves_on",
+      "name": "answer moves on",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Start quiz"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Islamabad"
+        },
+        {
+          "action": "expect_text",
+          "text": "Question 2 of 3"
+        }
+      ]
+    }
+  ]
+}

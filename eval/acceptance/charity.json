@@ -1,0 +1,50 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "charity-shows_work",
+      "name": "shows work",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Clean Rivers"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Our Work"
+        }
+      ]
+    },
+    {
+      "id": "charity-donation_thanks",
+      "name": "donation thanks",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Rs 1000"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Donate"
+        },
+        {
+          "action": "expect_text",
+          "text": "Thank you for donating Rs 1000"
+        }
+      ]
+    }
+  ]
+}

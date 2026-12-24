@@ -1,0 +1,68 @@
+{
+  "routes": [
+    "/",
+    "/appointment"
+  ],
+  "tests": [
+    {
+      "id": "dentist-services_listed",
+      "name": "services listed",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "BrightSmile"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Our Services"
+        },
+        {
+          "action": "expect_text",
+          "text": "Cleaning"
+        },
+        {
+          "action": "expect_text",
+          "text": "Braces"
+        },
+        {
+          "action": "expect_text",
+          "text": "Whitening"
+        }
+      ]
+    },
+    {
+      "id": "dentist-appointment_request",
+      "name": "appointment request",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/appointment"
+        },
+        {
+          "action": "fill",
+          "label": "Name",
+          "value": "Hina"
+        },
+        {
+          "action": "fill",
+          "label": "Phone",
+          "value": "03211234567"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Request appointment"
+        },
+        {
+          "action": "expect_text",
+          "text": "We will call you to confirm"
+        }
+      ]
+    }
+  ]
+}

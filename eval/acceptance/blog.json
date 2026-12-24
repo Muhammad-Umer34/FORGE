@@ -1,0 +1,70 @@
+{
+  "routes": [
+    "/",
+    "/posts/hunza"
+  ],
+  "tests": [
+    {
+      "id": "blog-home_lists_posts",
+      "name": "home lists posts",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Slow Travel"
+        },
+        {
+          "action": "expect_role",
+          "role": "link",
+          "name": "A Week in Hunza"
+        },
+        {
+          "action": "expect_role",
+          "role": "link",
+          "name": "Trains of Sri Lanka"
+        },
+        {
+          "action": "expect_role",
+          "role": "link",
+          "name": "Lisbon on Foot"
+        }
+      ]
+    },
+    {
+      "id": "blog-post_opens_and_returns",
+      "name": "post opens and returns",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "A Week in Hunza"
+        },
+        {
+          "action": "expect_url",
+          "path": "/posts/hunza"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "A Week in Hunza"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Back to all posts"
+        },
+        {
+          "action": "expect_url",
+          "path": "/"
+        }
+      ]
+    }
+  ]
+}

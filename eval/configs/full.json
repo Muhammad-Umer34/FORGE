@@ -1,0 +1,8 @@
+{
+  "name": "full",
+  "agents": {"router": true, "planner": true, "questions": false, "qa": true, "judge": true, "axe": true, "reviewer": true},
+  "models": {},
+  "fallbacks": false,
+  "sandbox": "local",
+  "approve": "auto"
+}

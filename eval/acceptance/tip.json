@@ -1,0 +1,78 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "tip-calculates",
+      "name": "calculates",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Tip Calculator"
+        },
+        {
+          "action": "fill",
+          "label": "Bill amount",
+          "value": "100"
+        },
+        {
+          "action": "fill",
+          "label": "Tip percent",
+          "value": "15"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Calculate"
+        },
+        {
+          "action": "expect_text",
+          "text": "Tip: 15.00"
+        },
+        {
+          "action": "expect_text",
+          "text": "Total: 115.00"
+        }
+      ]
+    },
+    {
+      "id": "tip-calculates_again",
+      "name": "calculates again",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "fill",
+          "label": "Bill amount",
+          "value": "250"
+        },
+        {
+          "action": "fill",
+          "label": "Tip percent",
+          "value": "10"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Calculate"
+        },
+        {
+          "action": "expect_text",
+          "text": "Tip: 25.00"
+        },
+        {
+          "action": "expect_text",
+          "text": "Total: 275.00"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "routes": [
+    "/",
+    "/projects",
+    "/contact"
+  ],
+  "tests": [
+    {
+      "id": "portfolio-nav_reaches_projects",
+      "name": "nav reaches projects",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Sara Malik"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Projects"
+        },
+        {
+          "action": "expect_url",
+          "path": "/projects"
+        },
+        {
+          "action": "expect_text",
+          "text": "Weather App"
+        },
+        {
+          "action": "expect_text",
+          "text": "Chess Clock"
+        },
+        {
+          "action": "expect_text",
+          "text": "Recipe Box"
+        }
+      ]
+    },
+    {
+      "id": "portfolio-contact_page",
+      "name": "contact page",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/contact"
+        },
+        {
+          "action": "expect_text",
+          "text": "sara@example.com"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Home"
+        },
+        {
+          "action": "expect_url",
+          "path": "/"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,79 @@
+{
+  "routes": [
+    "/",
+    "/orders",
+    "/customers"
+  ],
+  "tests": [
+    {
+      "id": "dashboard-overview_cards",
+      "name": "overview cards",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "ShopStats"
+        },
+        {
+          "action": "expect_text",
+          "text": "Revenue"
+        }
+      ]
+    },
+    {
+      "id": "dashboard-orders_table",
+      "name": "orders table",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Orders"
+        },
+        {
+          "action": "expect_url",
+          "path": "/orders"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Orders"
+        },
+        {
+          "action": "expect_text",
+          "text": "#1001"
+        }
+      ]
+    },
+    {
+      "id": "dashboard-customers_page",
+      "name": "customers page",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/orders"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Customers"
+        },
+        {
+          "action": "expect_url",
+          "path": "/customers"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Customers"
+        }
+      ]
+    }
+  ]
+}

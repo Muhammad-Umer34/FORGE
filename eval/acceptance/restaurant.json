@@ -1,0 +1,72 @@
+{
+  "routes": [
+    "/",
+    "/menu",
+    "/reserve"
+  ],
+  "tests": [
+    {
+      "id": "restaurant-menu_has_three_courses",
+      "name": "menu has three courses",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Menu"
+        },
+        {
+          "action": "expect_url",
+          "path": "/menu"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Starters"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Mains"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Desserts"
+        }
+      ]
+    },
+    {
+      "id": "restaurant-booking_confirms",
+      "name": "booking confirms",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/reserve"
+        },
+        {
+          "action": "fill",
+          "label": "Name",
+          "value": "Bilal"
+        },
+        {
+          "action": "fill",
+          "label": "Guests",
+          "value": "4"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Book a table"
+        },
+        {
+          "action": "expect_text",
+          "text": "Your table is booked"
+        }
+      ]
+    }
+  ]
+}

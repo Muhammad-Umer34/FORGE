@@ -1,0 +1,64 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "yoga-es-muestra_clases",
+      "name": "muestra clases",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Estudio Luna"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Clases"
+        },
+        {
+          "action": "expect_text",
+          "text": "Vinyasa"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Horarios"
+        }
+      ]
+    },
+    {
+      "id": "yoga-es-formulario",
+      "name": "formulario",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "fill",
+          "label": "Nombre",
+          "value": "Lucía"
+        },
+        {
+          "action": "fill",
+          "label": "Correo",
+          "value": "lucia@example.com"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Enviar"
+        },
+        {
+          "action": "expect_text",
+          "text": "Gracias, te escribiremos pronto"
+        }
+      ]
+    }
+  ]
+}

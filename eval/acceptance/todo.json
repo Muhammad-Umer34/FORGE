@@ -1,0 +1,54 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "todo-adds_tasks_and_counts",
+      "name": "adds tasks and counts",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "My Tasks"
+        },
+        {
+          "action": "fill",
+          "label": "New task",
+          "value": "Buy milk"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Add"
+        },
+        {
+          "action": "expect_text",
+          "text": "Buy milk"
+        },
+        {
+          "action": "expect_text",
+          "text": "1 task left"
+        },
+        {
+          "action": "fill",
+          "label": "New task",
+          "value": "Call Ammi"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Add"
+        },
+        {
+          "action": "expect_text",
+          "text": "2 tasks left"
+        }
+      ]
+    }
+  ]
+}

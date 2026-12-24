@@ -1,0 +1,57 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "estate-lists_properties",
+      "name": "lists properties",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Green Acres Estates"
+        },
+        {
+          "action": "expect_text",
+          "text": "Model Town Villa"
+        },
+        {
+          "action": "expect_text",
+          "text": "Gulberg Apartment"
+        }
+      ]
+    },
+    {
+      "id": "estate-search_filters",
+      "name": "search filters",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "fill",
+          "label": "Search",
+          "value": "Model"
+        },
+        {
+          "action": "expect_text",
+          "text": "Model Town Villa"
+        },
+        {
+          "action": "fill",
+          "label": "Search",
+          "value": "zzzz"
+        },
+        {
+          "action": "expect_text",
+          "text": "No properties found"
+        }
+      ]
+    }
+  ]
+}

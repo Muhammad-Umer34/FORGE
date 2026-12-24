@@ -1,0 +1,204 @@
+[
+  {
+    "id": "notes",
+    "lang": "en",
+    "prompt": "A notes app with sign-up and sign-in. Each user sees, adds, edits and deletes only their own notes.",
+    "expected_access": {
+      "notes": {
+        "anon": [],
+        "owner": [
+          "select",
+          "insert",
+          "update",
+          "delete"
+        ],
+        "other_user": []
+      }
+    }
+  },
+  {
+    "id": "guestbook",
+    "lang": "en",
+    "prompt": "A guestbook: anyone can read the messages; only signed-in users can post; a user can delete only their own message.",
+    "expected_access": {
+      "messages": {
+        "anon": [
+          "select"
+        ],
+        "owner": [
+          "select",
+          "insert",
+          "delete"
+        ],
+        "other_user": [
+          "select"
+        ]
+      }
+    }
+  },
+  {
+    "id": "contact-inbox",
+    "lang": "en",
+    "prompt": "A business site with a contact form: any visitor can send a message, nobody but the signed-in owner can read them.",
+    "expected_access": {
+      "contact_messages": {
+        "anon": [
+          "insert"
+        ],
+        "owner": [
+          "select",
+          "delete"
+        ],
+        "other_user": []
+      }
+    }
+  },
+  {
+    "id": "blog-cms",
+    "lang": "en",
+    "prompt": "A blog where the signed-in author writes posts as drafts and publishes them; visitors see only published posts.",
+    "expected_access": {
+      "posts": {
+        "anon": [
+          "select published"
+        ],
+        "owner": [
+          "select",
+          "insert",
+          "update",
+          "delete"
+        ],
+        "other_user": [
+          "select published"
+        ]
+      }
+    }
+  },
+  {
+    "id": "bookings",
+    "lang": "en",
+    "prompt": "A salon booking site: signed-in customers book a time slot and see and cancel only their own bookings.",
+    "expected_access": {
+      "bookings": {
+        "anon": [],
+        "owner": [
+          "select",
+          "insert",
+          "delete"
+        ],
+        "other_user": []
+      }
+    }
+  },
+  {
+    "id": "recipes",
+    "lang": "en",
+    "prompt": "A recipe box: signed-in users save recipes; each recipe is private unless its owner marks it public, then anyone can read it.",
+    "expected_access": {
+      "recipes": {
+        "anon": [
+          "select public"
+        ],
+        "owner": [
+          "select",
+          "insert",
+          "update",
+          "delete"
+        ],
+        "other_user": [
+          "select public"
+        ]
+      }
+    }
+  },
+  {
+    "id": "expenses",
+    "lang": "en",
+    "prompt": "A personal expense tracker with sign-in: add expenses with amount, category and date; see a monthly total. Private to each user.",
+    "expected_access": {
+      "expenses": {
+        "anon": [],
+        "owner": [
+          "select",
+          "insert",
+          "update",
+          "delete"
+        ],
+        "other_user": []
+      }
+    }
+  },
+  {
+    "id": "polls",
+    "lang": "en",
+    "prompt": "A polls site: signed-in users create polls; anyone can see polls and results; each signed-in user can vote once per poll and cannot change others' votes.",
+    "expected_access": {
+      "polls": {
+        "anon": [
+          "select"
+        ],
+        "owner": [
+          "select",
+          "insert",
+          "update",
+          "delete"
+        ],
+        "other_user": [
+          "select"
+        ]
+      },
+      "votes": {
+        "anon": [],
+        "owner": [
+          "select",
+          "insert"
+        ],
+        "other_user": []
+      }
+    }
+  },
+  {
+    "id": "profiles",
+    "lang": "en",
+    "prompt": "A member directory: every signed-in member has a profile with name and bio that all members can read but only the member can edit; visitors see nothing.",
+    "expected_access": {
+      "profiles": {
+        "anon": [],
+        "owner": [
+          "select",
+          "insert",
+          "update"
+        ],
+        "other_user": [
+          "select"
+        ]
+      }
+    }
+  },
+  {
+    "id": "shop-catalogue",
+    "lang": "en",
+    "prompt": "A small shop: visitors browse products; signed-in customers place orders and see only their own orders; nobody can change products from the site.",
+    "expected_access": {
+      "products": {
+        "anon": [
+          "select"
+        ],
+        "owner": [
+          "select"
+        ],
+        "other_user": [
+          "select"
+        ]
+      },
+      "orders": {
+        "anon": [],
+        "owner": [
+          "select",
+          "insert"
+        ],
+        "other_user": []
+      }
+    }
+  }
+]

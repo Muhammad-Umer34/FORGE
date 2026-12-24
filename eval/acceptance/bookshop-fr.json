@@ -1,0 +1,59 @@
+{
+  "routes": [
+    "/",
+    "/catalogue",
+    "/contact"
+  ],
+  "tests": [
+    {
+      "id": "bookshop-fr-navigation",
+      "name": "navigation",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Librairie du Coin"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Catalogue"
+        },
+        {
+          "action": "expect_url",
+          "path": "/catalogue"
+        },
+        {
+          "action": "expect_text",
+          "text": "Le Petit Prince"
+        }
+      ]
+    },
+    {
+      "id": "bookshop-fr-contact",
+      "name": "contact",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "click",
+          "role": "link",
+          "name": "Contact"
+        },
+        {
+          "action": "expect_url",
+          "path": "/contact"
+        },
+        {
+          "action": "expect_text",
+          "text": "12 rue des Lilas"
+        }
+      ]
+    }
+  ]
+}

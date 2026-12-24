@@ -1,0 +1,58 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "conference-schedule_switches_days",
+      "name": "schedule switches days",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "DevFest Lahore 2027"
+        },
+        {
+          "action": "expect_text",
+          "text": "Opening Keynote"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Day 2"
+        },
+        {
+          "action": "expect_text",
+          "text": "Closing Keynote"
+        }
+      ]
+    },
+    {
+      "id": "conference-registration",
+      "name": "registration",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "fill",
+          "label": "Email",
+          "value": "ali@example.com"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Register"
+        },
+        {
+          "action": "expect_text",
+          "text": "You are registered"
+        }
+      ]
+    }
+  ]
+}

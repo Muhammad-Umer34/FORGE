@@ -1,0 +1,55 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "gym-plans_are_listed",
+      "name": "plans are listed",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_text",
+          "text": "Iron Temple"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Basic"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Pro"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "Elite"
+        }
+      ]
+    },
+    {
+      "id": "gym-question_opens",
+      "name": "question opens",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "Can I cancel anytime?"
+        },
+        {
+          "action": "expect_text",
+          "text": "Yes, you can cancel at any time"
+        }
+      ]
+    }
+  ]
+}

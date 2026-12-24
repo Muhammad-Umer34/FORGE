@@ -1,0 +1,64 @@
+{
+  "routes": [
+    "/"
+  ],
+  "tests": [
+    {
+      "id": "academy-ur-shows_courses",
+      "name": "shows courses",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "علم اکیڈمی"
+        },
+        {
+          "action": "expect_role",
+          "role": "heading",
+          "name": "ہمارے کورسز"
+        },
+        {
+          "action": "expect_text",
+          "text": "ریاضی"
+        },
+        {
+          "action": "expect_text",
+          "text": "سائنس"
+        }
+      ]
+    },
+    {
+      "id": "academy-ur-admission_form",
+      "name": "admission form",
+      "steps": [
+        {
+          "action": "goto",
+          "path": "/"
+        },
+        {
+          "action": "fill",
+          "label": "نام",
+          "value": "احمد"
+        },
+        {
+          "action": "fill",
+          "label": "فون",
+          "value": "03001234567"
+        },
+        {
+          "action": "click",
+          "role": "button",
+          "name": "داخلہ لیں"
+        },
+        {
+          "action": "expect_text",
+          "text": "شکریہ، ہم آپ سے رابطہ کریں گے"
+        }
+      ]
+    }
+  ]
+}
