@@ -14,6 +14,7 @@ from backend.db.checkpoints import open_checkpointer
 from backend.db.session import app_sessionmaker
 from backend.routes import auth_router, health_router, projects_router, requests_router
 from backend.routes.requests import repair_statuses
+from backend.routes.agentic import router as agentic_router
 from backend.routes.owner_data import router as owner_data_router
 from backend.routes.business_details import router as business_details_router
 from backend.routes.site_data import router as site_data_router
@@ -66,6 +67,7 @@ app.include_router(requests_router)
 app.include_router(site_data_router)
 app.include_router(owner_data_router)
 app.include_router(business_details_router)
+app.include_router(agentic_router)
 
 if __name__ == "__main__":
     # psycopg (the checkpointer) cannot run on Windows' default ProactorEventLoop

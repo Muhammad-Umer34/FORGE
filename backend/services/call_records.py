@@ -45,7 +45,9 @@ class CallRecorder:
         self.written = 0
 
     def __call__(self, record: CallRecord) -> None:
-        coro = self._write(row_of(record, self.request_id, self.project_id, self.user_id))
+        self._submit(self._write(row_of(record, self.request_id, self.project_id, self.user_id)))
+
+    def _submit(self, coro) -> None:
         try:
             here = asyncio.get_running_loop()
         except RuntimeError:
