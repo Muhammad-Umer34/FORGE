@@ -1,0 +1,7 @@
+.env
+.venv/
+data/
+__pycache__/
+node_modules/
+dist/
+eval/results/*/logs/

@@ -1,0 +1,214 @@
+"""The whole agentic run on fakes: a scripted Builder, a scripted sandbox, a planner and a browser that answer what
+the test says. What is checked is the flow: which roles run, the QA rounds, keeping the best round, the review fix,
+the two pauses, and that an evaluation arm is only a config."""
+import json
+import pytest
+from lib.models import gateway
+from lib.agents import planner, qa
+from lib.models.config import AgenticConfig, Agents, single_agent
+from lib.orchestrator.run import Context, advance, run_once
+from lib.orchestrator.runlog import RunLog
+from fakes import ScriptedModel, say
+from test_core import PLAN, ScriptedSandbox
+
+SPEC = planner.Spec(
+    sitemap=[planner.Page(route="/", title="Home", purpose="Welcome visitors.",
+                          sections=[planner.Section(name="Hero", shows="The bakery's name")])],
+    design_tokens=planner.Tokens(primary="#7c2d12", secondary="#fed7aa", accent="#ea580c", background="#fffbeb",
+                                 foreground="#1c1917", muted="#f5f5f4", heading_font="Georgia, serif",
+                                 body_font="system-ui, sans-serif", tone="warm"),
+    acceptance=[planner.Test(id="t1", name="Home shows the name",
+                             steps=[planner.Step(action="goto", path="/"),
+                                    planner.Step(action="expect_text", text="Sweet Crumbs")])])
+
+
+def write(n):
+    return say("", ("write", {"path": "src/pages/Home.tsx",
+                              "content": f"export default function Home() {{ return <main><h1>Sweet Crumbs {n}</h1></main> }}\n"}))
+
+
+CHECK = say("", ("check", {}))
+DONE = say("", ("complete", {"summary": "A bakery page.", "criteria_met": ["c1"]}))
+TURN = [say("", PLAN), write(0), CHECK, DONE]
+
+
+def fix_turn(n):
+    return [write(n), CHECK, say("", ("complete", {"summary": "Fixed.", "criteria_met": []}))]
+
+
+def report(passed: bool, score: int = 4) -> qa.QaReport:
+    result = qa.TestResult("t1", "Home shows the name", passed, 2 if passed else 1, 2, "" if passed else "step 2: not found")
+    return qa.QaReport(tests=[result], judge_score=score)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """A context plus the knobs the tests turn."""
+    class World:
+        box = ScriptedSandbox(tmp_path / "site").create()
+        log = RunLog("run1")
+        reports: list = []
+        reviews: list = []
+        route = planner.Route(kind="new_site")
+        structured: list = []
+
+        def ctx(self, config=None, has_site=False):
+            return Context(self.box, self.log, config or AgenticConfig(), has_site)
+
+        def model(self, *script):
+            scripted = ScriptedModel(*script)
+            monkeypatch.setattr(gateway, "_agent_once", scripted)
+            return scripted
+
+    w = World()
+    w.box.start_preview = lambda: "http://site"
+
+    def structured(task, schema, system, user, budget_usd=None):
+        w.structured.append(schema.__name__)
+        if schema is planner.Route:
+            return w.route, gateway.CallUsage()
+        if schema is planner.Spec:
+            return SPEC, gateway.CallUsage()
+        if schema is planner.Questions:
+            return planner.Questions(questions=[planner.Question(text="Which pages?", options=["Home", "Menu"])]), gateway.CallUsage()
+        if schema is qa.Review:
+            return (w.reviews.pop(0) if w.reviews else qa.Review()), gateway.CallUsage()
+        raise AssertionError(schema)
+
+    monkeypatch.setattr(gateway, "call_structured", structured)
+    monkeypatch.setattr(qa, "browse", lambda base, tests, routes, axe="": (w.reports.pop(0), [b"png"]))
+    monkeypatch.setattr(qa, "judge", lambda request, shots, budget_usd=None: qa.Verdict(score=4))
+    return w
+
+
+def kinds(log):
+    return [e["kind"] for e in log.events if e["role"] != "builder" and e["kind"] not in ("model_call", "gate")]
+
+
+def test_full_run_passes_first_time(world):
+    world.model(*TURN)
+    world.reports = [report(True)]
+    state = run_once("A page for my bakery Sweet Crumbs", world.ctx())
+    assert state["status"] == "done" and state["summary"] == "A bakery page."
+    assert kinds(world.log) == ["run_start", "route", "plan", "qa_round", "review", "finished"]
+    assert world.box.read_file("spec/acceptance.yaml").count("expect_text") == 1
+    assert '"steps_passed": 2' in world.box.read_file("qa/report.json")
+    messages = world.box.git("log", "--format=%s").output.split("\n")
+    assert messages[:4] == ["Run finished", "QA round 0", "Builder: done", "Planner: spec"]
+
+
+def test_qa_failures_go_back_to_the_builder_and_the_best_round_is_kept(world):
+    model = world.model(*TURN, *fix_turn(1), *fix_turn(2))
+    better = report(True)
+    better.console_errors = ["Failed to load /logo.png"]                        # passes its tests, one ticket left
+    world.reports = [report(False), better, report(False)]                      # round 1 is the best; round 2 got worse
+    state = run_once("A page for my bakery", world.ctx())
+    assert state["status"] == "done" and state["round"] == 3 and state["best"]["round"] == 1
+    assert "Sweet Crumbs 1" in world.box.read_file("src/pages/Home.tsx")          # not round 2's "Sweet Crumbs 2"
+    assert "keep_best" in kinds(world.log)
+    ticket_turn = model.seen[4][0][1]
+    assert 'Acceptance test "Home shows the name" failed: step 2: not found' in ticket_turn
+    assert model.offered[4][0] == "plan" and "edit" in model.offered[4]           # a fix turn needs no new plan
+
+
+def test_single_agent_config_runs_only_builder_and_gate(world):
+    world.model(*TURN)
+    state = run_once("A page for my bakery", world.ctx(single_agent()))
+    assert state["status"] == "done" and world.structured == []
+    assert kinds(world.log) == ["run_start", "route", "finished"]
+    assert not (world.box.root / "spec").exists()
+
+
+def test_a_blocking_review_gets_one_fix(world):
+    world.model(*TURN, *fix_turn(1))
+    world.reports = [report(True), report(True)]
+    world.reviews = [qa.Review(findings=[qa.Finding(file="src/pages/Home.tsx", blocking=True, issue="An API key is in the code."),
+                                         qa.Finding(blocking=False, issue="Could be prettier.")])]
+    state = run_once("A page for my bakery", world.ctx())
+    assert state["status"] == "done" and state["review_rounds"] == 1
+    assert kinds(world.log).count("review") == 1 and kinds(world.log).count("qa_round") == 2   # the fix is tested too
+    assert "Sweet Crumbs 1" in world.box.read_file("src/pages/Home.tsx")
+
+
+def test_a_review_fix_that_breaks_a_test_is_undone(world):
+    world.model(*TURN, *fix_turn(1))
+    world.reports = [report(True), report(False)]
+    world.reviews = [qa.Review(findings=[qa.Finding(blocking=True, issue="An API key is in the code.")])]
+    state = run_once("A page for my bakery", world.ctx())
+    assert state["status"] == "done" and kinds(world.log).count("review") == 1
+    assert "Sweet Crumbs 1" not in world.box.read_file("src/pages/Home.tsx") and "keep_best" in kinds(world.log)
+
+
+def test_a_fix_that_breaks_the_build_is_undone(tmp_path, world):
+    world.box.checks = [True, "src/pages/Home.tsx(1,1): error TS1005: broken", "x(1,1): error TS1: still", "x(1,1): error TS1: still"]
+    broken = [write(9), CHECK, write(8), CHECK, write(7), CHECK, say("", ("explain", {"explanation": "It will not compile."}))]
+    world.model(*TURN, *broken)
+    world.reports = [report(True)]
+    world.reviews = [qa.Review(findings=[qa.Finding(blocking=True, issue="Unfinished.")])]
+    state = run_once("A page for my bakery", world.ctx())
+    assert state["status"] == "done" and "restored" in kinds(world.log)
+    assert "Sweet Crumbs 0" in world.box.read_file("src/pages/Home.tsx")
+
+
+def test_a_site_that_never_builds_fails_plainly(world):
+    world.box.checks = ["src/a.ts(1,1): error TS1: no"] * 4
+    world.model(say("", PLAN), write(0), CHECK, write(1), CHECK, write(2), CHECK, say("It will not compile."))
+    state = run_once("A page", world.ctx(single_agent()))
+    assert state["status"] == "failed" and "does not build" in state["failure"]
+
+
+def test_edit_skips_planner_and_qa_and_question_gets_an_answer(world, monkeypatch):
+    world.route = planner.Route(kind="edit")
+    world.model(*TURN)
+    state = run_once('Change "Home" to say hello', world.ctx(has_site=True))
+    assert state["status"] == "done" and "Spec" not in world.structured and "qa_round" not in kinds(world.log)
+    world.route = planner.Route(kind="question")
+    monkeypatch.setattr(gateway, "call_text", lambda task, system, user, budget_usd=None: ("It has one page.", gateway.CallUsage()))
+    assert run_once("How many pages?", world.ctx(has_site=True)) ["summary"] == "It has one page."
+
+
+def test_pasted_keys_never_reach_a_model(world):
+    model = world.model(*TURN)
+    world.reports = [report(True)]
+    state = run_once("A bakery page. My key is sk-" + "a" * 40, world.ctx())
+    assert "sk-aaa" not in state["message"] and "sk-aaa" not in str(model.seen)
+    assert next(e for e in world.log.events if e["kind"] == "route")["payload"]["keys_removed"] == ["openai_key"]
+
+
+def test_run_pauses_for_answers_and_plan_approval(world):
+    world.model(*TURN)
+    world.reports = [report(True)]
+    config = AgenticConfig(agents=Agents(questions=True, reviewer=False), approve="ask")
+    saved = []
+    ctx = world.ctx(config)
+    state = advance({"message": "A bakery page"}, ctx, lambda s: saved.append(json.loads(json.dumps(s))))
+    assert state["waiting"] == "questions" and state["questions"][0]["text"] == "Which pages?"
+    state = advance({**saved[-1], "reply": ["Home only"]}, ctx)            # from the saved copy, as after a restart
+    assert state["waiting"] == "plan" and "1 page(s)" in state["plan"]
+    state = advance({**state, "reply": {"approved": False, "change": "Make it green"}}, ctx)
+    assert state["waiting"] == "plan"
+    final = advance({**state, "reply": {"approved": True}}, ctx)
+    assert final["next"] == "end" and not final["waiting"]
+    assert final["status"] == "done" and final["answers"].endswith("Which pages? Home only")
+    assert world.structured.count("Questions") == 1 and world.structured.count("Spec") == 2
+
+
+def test_spec_problems_are_plain_sentences():
+    bad = SPEC.model_copy(deep=True)
+    bad.sitemap[0].route = "/home"
+    bad.acceptance[0].steps = [planner.Step(action="click", role="button"), planner.Step(action="goto", path="/nope")]
+    problems = planner.spec_problems(bad)
+    assert any("no home page" in p for p in problems) and any("needs: name" in p for p in problems)
+    assert any("must start with a goto" in p for p in problems) and any('"/nope", which is not a page' in p for p in problems)
+    assert planner.spec_problems(SPEC) == []
+
+
+def test_qa_rank_and_tickets():
+    good, bad = report(True, 5), report(False, 5)
+    assert good.rank() > bad.rank()
+    bad.axe = [{"id": "label", "impact": "critical", "help": "Form elements must have labels", "nodes": 2, "target": "input"},
+               {"id": "region", "impact": "moderate", "help": "x", "nodes": 1, "target": "div"}]
+    bad.console_errors, bad.judge_score, bad.judge_fixes = ["boom"], 2, ["Stack the hero on phones"]
+    tickets = bad.tickets()
+    assert tickets[0].startswith("Acceptance test") and any("Accessibility (critical)" in t for t in tickets)
+    assert not any("moderate" in t for t in tickets) and tickets[-1].startswith("Look (scored 2/5)")

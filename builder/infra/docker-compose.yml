@@ -1,0 +1,93 @@
+# The builder on one server. NOT yet run anywhere: the AWS step is postponed, so this file is written from the plan
+# and still has to be tried on a real machine (docs/server.md lists what to check first).
+#
+#   docker build -t builder-site:latest ../templates/react-vite-tailwind
+#   docker compose -f infra/docker-compose.yml --env-file .env up -d --build
+#
+# What talks to what:
+#   internet -> traefik -> web (the studio)            https://<BUILDER_DOMAIN>
+#                       -> api (/api on the same host)
+#                       -> api:8100 (previews)         https://p-<project>.<BUILDER_PREVIEW_DOMAIN>, another site, so a
+#                                                      generated page never gets the studio's cookie
+#   api -> socket-proxy -> Docker                      the API starts site containers, and can do nothing else
+#   site containers -> egress (npm registry only)      the "builder_sites" network has no other way out
+services:
+  traefik:
+    image: traefik:v3.2
+    command:
+      - --providers.docker=true
+      - --providers.docker.endpoint=tcp://socket-proxy:2375
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+    ports: ["80:80"]
+    networks: [edge, control]
+    depends_on: [socket-proxy]
+    restart: unless-stopped
+
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3
+    environment:
+      CONTAINERS: 1       # list, start, stop, remove
+      IMAGES: 1
+      NETWORKS: 1
+      EXEC: 1             # the Gate runs commands inside a site container
+      POST: 1
+      VOLUMES: 0
+      SWARM: 0
+      SYSTEM: 0
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    networks: [control]
+    restart: unless-stopped
+
+  api:
+    build: {context: .., dockerfile: infra/Dockerfile.api}
+    env_file: ../.env
+    environment:
+      DOCKER_HOST: tcp://socket-proxy:2375
+      BUILDER_SANDBOX: docker
+      BUILDER_SITE_NETWORK: builder_sites
+      BUILDER_SITE_PROXY: http://egress:3128
+      BUILDER_SITE_RUNTIME: ${BUILDER_SITE_RUNTIME:-}        # runsc once gVisor is installed on the host
+      BUILDER_API_HOST: 0.0.0.0
+      BUILDER_WEB_ORIGIN: http://${BUILDER_DOMAIN:?set BUILDER_DOMAIN in .env}
+      BUILDER_PREVIEW_DOMAIN: ${BUILDER_PREVIEW_DOMAIN:?set BUILDER_PREVIEW_DOMAIN in .env}
+    volumes: ["data:/app/data"]                              # the database and every project: keep this volume
+    networks: [edge, control]
+    depends_on: [socket-proxy]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.api.rule=Host(`${BUILDER_DOMAIN}`) && PathPrefix(`/api`)
+      - traefik.http.routers.api.service=api
+      - traefik.http.services.api.loadbalancer.server.port=8000
+      - traefik.http.routers.preview.rule=HostRegexp(`^p-[a-z0-9]+\.${BUILDER_PREVIEW_DOMAIN}$$`)
+      - traefik.http.routers.preview.service=preview
+      - traefik.http.services.preview.loadbalancer.server.port=8100
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../app
+      dockerfile: ../infra/Dockerfile.web
+      args: {NEXT_PUBLIC_API_URL: "http://${BUILDER_DOMAIN}"}
+    networks: [edge]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.web.rule=Host(`${BUILDER_DOMAIN}`)
+      - traefik.http.services.web.loadbalancer.server.port=3000
+    restart: unless-stopped
+
+  egress:
+    image: ubuntu/squid:6.6-24.04_edge
+    volumes: ["./squid.conf:/etc/squid/squid.conf:ro"]
+    networks: [builder_sites, edge]
+    restart: unless-stopped
+
+networks:
+  edge: {}
+  control: {internal: true}
+  builder_sites:
+    name: builder_sites
+    internal: true            # site containers reach the internet only through `egress`
+
+volumes:
+  data: {}

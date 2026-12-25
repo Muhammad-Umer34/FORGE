@@ -84,29 +84,6 @@ npm run dev --prefix frontend
 The four switches in `.env` (`FORGE_CHAT_AGENT`, `FORGE_PREVIEW`, `FORGE_BUILD_GATE`, `FORGE_DATABASE`) are all `on`
 in the example. With any of them off you lose part of the product: the chat, the preview, custom parts, or stored form data.
 
-## The agentic pipeline (Final project plan)
-
-A second way to build a site, next to the catalogue pipeline above: six roles (Router, Planner, Builder, Gate, QA,
-Reviewer) that write a React + Vite + Tailwind site from a prompt, in a sandbox, with every step logged. Map of the
-plan to the code, and what is not built yet: [agents/agentic/README.md](agents/agentic/README.md).
-
-```powershell
-.venv\Scripts\python.exe scripts/run_agentic.py "A one-page site for a bakery with a menu and a contact form" --config eval/configs/full.json
-```
-
-```powershell
-.venv\Scripts\python.exe scripts/show_run.py
-```
-
-```powershell
-.venv\Scripts\python.exe eval/run.py --configs eval/configs/single-agent.json eval/configs/full.json
-```
-
-The first builds one site into `builds/agentic/`, the second prints the newest run's log step by step, the third runs
-the evaluation (20 tasks x 2 configs: real model calls, real money). Once, before the first run:
-`npm ci --prefix templates/react-vite-tailwind`, and either `python -m playwright install chromium` or
-`FORGE_QA_BROWSER=msedge` in `.env`.
-
 ## Tests
 
 ```powershell

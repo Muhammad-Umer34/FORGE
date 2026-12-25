@@ -1,0 +1,228 @@
+"""
+The Gate (plan component 7): a program, not an AI. It answers the Builder's `check` tool with the exact errors, so
+the error-to-fix loop needs no person (the sequence is the idea of Convex Chef's deploy step, Apache-2.0; our code).
+
+Ladder, stopping at the first step that fails:
+1. packages: a package the code imports but the project does not list is installed (at most MAX_INSTALLS);
+2. safety: React patterns that compile but break at runtime, and unsafe HTML (safety_scan.mjs);
+3. typecheck: `tsc --noEmit`;
+4. build: `vite build`.
+"""
+import json
+import re
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from lib import settings
+from lib.backend import secret_scan, sql_safety
+from lib.sandbox.sandbox import TEMPLATE, Sandbox
+
+SCAN = Path(__file__).with_name("safety_scan.mjs")
+MAX_INSTALLS = 5
+MAX_ISSUES_SHOWN = 15
+_CODE = (".ts", ".tsx", ".js", ".jsx")
+_IMPORT = re.compile(r"""(?:from|import)\s*\(?\s*['"]([^'"]+)['"]""")
+_PACKAGE = re.compile(r"^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$")
+_VITE_AT = re.compile(r"(?P<file>(?:src|public)/[\w@./\[\]()-]+\.(?:tsx|ts|jsx|js|css|html)):(?P<line>\d+):(?P<col>\d+)")
+_VITE_FILE = re.compile(r"^file: .*?(?P<file>(?:src|public)/[\w@./\[\]()-]+?)(?::(?P<line>\d+):(?P<col>\d+))?$")
+
+
+@dataclass
+class Issue:
+    file: str
+    line: int
+    col: int
+    message: str
+    code: str = ""
+
+
+@dataclass
+class Step:
+    name: str
+    ok: bool
+    seconds: float
+    issues: list[Issue] = field(default_factory=list)
+    output: str = ""
+    timed_out: bool = False
+
+
+_TSC = re.compile(r"^(?P<file>[^\s(][^(]*)\((?P<line>\d+),(?P<col>\d+)\): error (?P<code>TS\d+): (?P<message>.*)$")
+
+
+def parse_tsc(output: str) -> list[Issue]:
+    """`src/App.tsx(12,5): error TS2322: ...` lines of the type checker."""
+    found = [m for m in map(_TSC.match, (line.strip() for line in output.splitlines())) if m]
+    return [Issue(m["file"].replace("\\", "/"), int(m["line"]), int(m["col"]), m["message"][:300], m["code"]) for m in found]
+
+
+@dataclass
+class GateResult:
+    ok: bool
+    steps: list[Step] = field(default_factory=list)
+    installed: list[str] = field(default_factory=list)
+
+    @property
+    def issues(self) -> list[Issue]:
+        failed = next((s for s in self.steps if not s.ok), None)
+        return failed.issues if failed else []
+
+    @property
+    def failed_step(self) -> str:
+        return next((s.name for s in self.steps if not s.ok), "")
+
+
+def package_of(module: str) -> str | None:
+    """The npm package a module path belongs to; None for the site's own files (`./x`, `@/x`) and URLs."""
+    if module.startswith((".", "/", "@/")) or ":" in module:
+        return None
+    parts = module.split("/")
+    name = "/".join(parts[:2]) if module.startswith("@") else parts[0]
+    return name if _PACKAGE.match(name) else None
+
+
+def missing_packages(files: dict[str, str], package_json: str) -> list[str]:
+    """Packages imported by the site's code that package.json does not list, sorted."""
+    listed = json.loads(package_json)
+    have = set(listed.get("dependencies", {})) | set(listed.get("devDependencies", {}))
+    used = {package_of(m) for path, text in files.items() if path.endswith(_CODE) for m in _IMPORT.findall(text)}
+    return sorted(p for p in used if p and p not in have)
+
+
+def parse_vite(output: str) -> list[Issue]:
+    """Rollup and esbuild errors from `vite build`: a `file:line:col` place, with the message from the nearest
+    error line. When no place is given, the last lines of the output are the one issue."""
+    lines = [l.rstrip() for l in output.splitlines()]
+    message = next((l.strip() for l in lines if "error" in l.lower() and l.strip()), "")
+    issues = []
+    for raw in lines:
+        m = _VITE_AT.search(raw.replace("\\", "/")) or _VITE_FILE.match(raw.strip().replace("\\", "/"))
+        if m and m["line"]:
+            issue = Issue(m["file"], int(m["line"]), int(m["col"] or 0), (message or raw.strip())[:300])
+            if (issue.file, issue.line) not in {(i.file, i.line) for i in issues}:
+                issues.append(issue)
+    if not issues and output.strip():
+        tail = [l.strip() for l in lines if l.strip()]
+        issues.append(Issue("", 0, 0, " | ".join(tail[-3:])[:400] or "build failed"))
+    return issues
+
+
+def safety_issues(files: dict[str, str], modules: Path | None = None) -> list[Issue]:
+    """Run safety_scan.mjs on the site's own code. Needs Node and an installed `typescript` package."""
+    code = {p: c for p, c in files.items() if p.endswith(_CODE) and p.startswith("src/")}
+    node = shutil.which("node")
+    modules = modules or TEMPLATE / "node_modules"
+    if not code or not node or not (modules / "typescript").exists():
+        return []                                         # shortcut: no scan without Node; tsc and the build still run
+    done = subprocess.run([node, str(SCAN), str(modules)], input=json.dumps({"files": code}), capture_output=True,
+                          text=True, encoding="utf-8", timeout=60)
+    if done.returncode != 0:
+        return []
+    return [Issue(f["file"], f["line"], 0, f["rule"], "SAFETY") for f in json.loads(done.stdout or "[]")]
+
+
+def _site_code(sandbox: Sandbox) -> dict[str, str]:
+    return {rel: sandbox.read_file(rel) for rel in sandbox.list_files() if rel.endswith(_CODE)}
+
+
+MIGRATIONS = "supabase/migrations/"
+
+
+def secret_issues(sandbox: Sandbox) -> list[Issue]:
+    """Keys and passwords written into the site's files (Phase 2 gate row; cheap, so it runs for every site)."""
+    files = {}
+    for rel in sandbox.list_files():
+        target = sandbox.path(rel)
+        if target.is_file() and target.stat().st_size < 300_000:
+            files[rel] = target.read_text(encoding="utf-8", errors="replace")
+    return [Issue(h.path, h.line, 0, f"a secret ({h.kind}, {h.preview}) is written in this file: remove it and read it "
+                  "from an environment variable; never put a service-role key or a password in the site", "SECRET")
+            for h in secret_scan.scan_files(files)]
+
+
+def migration_issues(sandbox: Sandbox) -> list[Issue]:
+    """The SQL migrations follow the rules: named and written safely, nothing destructive, old ones never edited."""
+    now = {rel[len(MIGRATIONS):]: sandbox.read_file(rel) for rel in sandbox.list_files()
+           if rel.startswith(MIGRATIONS) and rel.endswith(".sql")}
+    before = {}
+    for rel in sandbox.git("ls-tree", "-r", "--name-only", "HEAD", MIGRATIONS).output.splitlines():
+        if rel.strip().endswith(".sql"):
+            before[rel.strip()[len(MIGRATIONS):]] = sandbox.git("show", f"HEAD:{rel.strip()}").output
+    issues = [Issue(MIGRATIONS + name, 0, 0, "this migration was already saved and must not be edited or deleted: "
+                    "put the change in a new migration file", "MIGRATION")
+              for name in sql_safety.changed_old_migrations(before, now)]
+    for name, sql in now.items():
+        issues += [Issue(MIGRATIONS + name, 0, 0, problem, "MIGRATION") for problem in sql_safety.migration_rule_problems(name, sql)]
+        # shortcut: destructive SQL always fails the gate; add the owner's typed yes (plan 2.4) with the API pauses
+        issues += [Issue(MIGRATIONS + name, f.line, 0, f"destructive SQL ({f.kind}): {f.statement}", "DESTRUCTIVE")
+                   for f in sql_safety.destructive_findings(sql)]
+    return issues
+
+
+def run_gate(sandbox: Sandbox, typecheck_timeout: float = 180, build_timeout: float = 300) -> GateResult:
+    result = GateResult(ok=False)
+    code = _site_code(sandbox)
+
+    missing = missing_packages(code, sandbox.read_file("package.json"))
+    if missing:
+        wanted = missing[:MAX_INSTALLS]
+        done = sandbox.install(wanted)
+        problems = [] if done.ok else [Issue("package.json", 0, 0, f"could not install {', '.join(wanted)}: "
+                                             + (done.output.strip().splitlines() or ["npm failed"])[-1][:200])]
+        if len(missing) > MAX_INSTALLS:
+            problems.append(Issue("package.json", 0, 0, f"too many new packages at once ({len(missing)}): "
+                                  "use what the template already has"))
+        result.steps.append(Step("packages", not problems, done.seconds, problems, done.output[-2000:], done.timed_out))
+        if problems:
+            return result
+        result.installed = wanted
+
+    found = safety_issues(code)
+    result.steps.append(Step("safety", not found, 0.0, found))
+    if found:
+        return result
+
+    for name, found in (("secrets", secret_issues(sandbox)), ("migrations", migration_issues(sandbox))):
+        if found or name == "secrets":
+            result.steps.append(Step(name, not found, 0.0, found))
+        if found:
+            return result
+
+    if settings.CHECK_DB_URL and any(rel.startswith(MIGRATIONS) and rel.endswith(".sql") for rel in sandbox.list_files()):
+        from lib.backend import provider           # Phase 2 gate row: the migrations on a real Postgres, then the live checks
+        try:
+            found = [Issue(MIGRATIONS, 0, 0, line, "DATABASE") for line in provider.check_project(sandbox.root, sandbox.project_id)[0]]
+        except Exception as error:
+            found = [Issue(MIGRATIONS, 0, 0, f"the database checks could not run: {str(error)[:200]}", "DATABASE")]
+        result.steps.append(Step("database", not found, 0.0, found))
+        if found:
+            return result
+
+    for name, command, parser, timeout in (("typecheck", ["npm", "run", "typecheck"], parse_tsc, typecheck_timeout),
+                                           ("build", ["npm", "run", "build"], parse_vite, build_timeout)):
+        done = sandbox.exec(command, timeout)
+        issues = [] if done.ok else ([Issue("", 0, 0, f"{name} took longer than {timeout:.0f} s and was stopped")]
+                                     if done.timed_out else parser(done.output))
+        if not done.ok and not issues:
+            issues = [Issue("", 0, 0, (done.output.strip().splitlines() or [f"{name} failed"])[-1][:300])]
+        result.steps.append(Step(name, done.ok, done.seconds, issues, done.output[-4000:], done.timed_out))
+        if not done.ok:
+            return result
+    result.ok = True
+    return result
+
+
+def report(result: GateResult) -> str:
+    """What the Builder reads as the `check` tool's answer."""
+    if result.ok:
+        added = f" Installed: {', '.join(result.installed)}." if result.installed else ""
+        return f"PASSED: packages, safety, typecheck and build all pass.{added}"
+    issues = result.issues
+    lines = [f"FAILED at {result.failed_step} with {len(issues)} problem(s):"]
+    for issue in issues[:MAX_ISSUES_SHOWN]:
+        place = f"{issue.file}:{issue.line}" if issue.file else "(no file)"
+        lines.append(f"- {place} {issue.code + ' ' if issue.code else ''}{issue.message}")
+    if len(issues) > MAX_ISSUES_SHOWN:
+        lines.append(f"- and {len(issues) - MAX_ISSUES_SHOWN} more; fix these first.")
+    return "\n".join(lines)

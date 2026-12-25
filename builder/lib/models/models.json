@@ -1,0 +1,18 @@
+{
+  "providers": {
+    "openrouter": {"base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY"},
+    "deepseek": {"base_url": "https://api.deepseek.com", "key_env": "DEEPSEEK_API_KEY"},
+    "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "key_env": "GEMINI_API_KEY"},
+    "ollama": {"base_url": "http://localhost:11434/v1", "key_env": ""}
+  },
+  "roles": {
+    "router":   {"model": "openai/gpt-6-luna", "fallback": "anthropic/claude-haiku-5.5", "max_tokens": 2000},
+    "planner":  {"model": "openai/gpt-6-luna", "fallback": "anthropic/claude-sonnet-5.5", "max_tokens": 12000},
+    "builder":  {"model": "openai/gpt-6-luna", "fallback": "anthropic/claude-sonnet-5.5", "max_tokens": 16000},
+    "judge":    {"model": "anthropic/claude-haiku-5.5", "fallback": "openai/gpt-6-luna", "max_tokens": 2000},
+    "reviewer": {"model": "anthropic/claude-haiku-5.5", "fallback": "openai/gpt-6-luna", "max_tokens": 6000}
+  },
+  "prices_usd_per_million": {
+    "_note": "[input, output]. Used only when the provider does not report the cost of a call itself."
+  }
+}

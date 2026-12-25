@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+@theme {
+  --color-paper: #faf8f5;
+  --color-ink: #1c1917;
+  --color-muted: #6b635c;
+  --color-line: #e7e1da;
+  --color-ember: #e4572e;
+  /* Buttons use the deeper ember so white text on them meets AA contrast. */
+  --color-ember-deep: #c8431d;
+  --color-ember-dark: #a83616;
+  --color-ember-soft: #fcefe9;
+  --color-ok: #15803d;
+  --color-ok-soft: #ecf7ef;
+  --color-warn: #b45309;
+  --color-warn-soft: #fef6e7;
+  --color-bad: #b91c1c;
+  --color-bad-soft: #fdeeee;
+  --shadow-card: 0 1px 2px rgb(28 25 23 / 0.04);
+}
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ember-deep);
+  outline-offset: 2px;
+}
+
+button:not(:disabled),
+summary {
+  cursor: pointer;
+}
+
+@layer components {
+  .card {
+    @apply rounded-xl border border-line bg-white shadow-card;
+  }
+  .field {
+    @apply w-full rounded-lg border border-line bg-white px-3 py-2.5 text-[15px] text-ink placeholder:text-muted disabled:bg-paper disabled:text-muted;
+  }
+  .hint {
+    @apply text-sm text-muted;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

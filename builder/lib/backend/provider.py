@@ -1,0 +1,224 @@
+"""
+Where a project's database lives while it is built and checked (plan: lib/backend, "one database per project").
+
+    create / reset        an empty database for the project, with Supabase's roles and auth schema in place
+    apply_migrations      run supabase/migrations/*.sql and seed.sql; returns the SQL errors as plain lines
+    advisors              the live checks (RLS on, grants, views, definer functions) from db_checks
+    replay                the access matrix replayed as a visitor, as user A and as user B
+    query_readonly        one read-only query, for looking at the data
+    stop                  drop the database (it is rebuilt from the migrations when needed again)
+
+LocalPostgres is the one provider built: one database per project inside a Postgres the builder may create
+databases in (BUILDER_CHECK_DB_URL). It gives the database the roles Supabase gives (anon, authenticated,
+service_role) and `auth.uid()`, and acts as each user the way Supabase's API does: `SET ROLE` plus the request's
+JWT claims. So Row Level Security and grants are tested for real.
+
+shortcut: no Supabase API in front of it, so the generated app's own sign-in does not run against this database.
+          The plan's spike (slim Supabase stack or Neon, measured on the demo server) decides that part; the checks
+          here do not change when it is chosen, because they talk to Postgres.
+"""
+import re
+from contextlib import contextmanager
+
+import psycopg
+from psycopg import sql
+
+from lib import settings
+from lib.backend import db_checks
+from lib.backend.access_matrix import AccessMatrix, DataModel, ReplayCase, replay_cases
+from lib.backend.authz_replay import ReplayResult, failures
+
+SHIM = """
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN BYPASSRLS; END IF;
+END $$;
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE TABLE IF NOT EXISTS auth.users (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), instance_id uuid, aud text, role text, email text UNIQUE,
+  encrypted_password text, email_confirmed_at timestamptz, confirmed_at timestamptz, last_sign_in_at timestamptz,
+  raw_app_meta_data jsonb, raw_user_meta_data jsonb, is_super_admin boolean, phone text,
+  created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
+CREATE OR REPLACE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS
+  $f$ SELECT coalesce(nullif(current_setting('request.jwt.claims', true), '')::jsonb, '{}'::jsonb) $f$;
+CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $f$ SELECT nullif(auth.jwt() ->> 'sub', '')::uuid $f$;
+CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $f$ SELECT coalesce(auth.jwt() ->> 'role', 'anon') $f$;
+GRANT USAGE ON SCHEMA public, auth TO anon, authenticated, service_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA auth TO anon, authenticated, service_role;
+"""
+_DENIED = "42501"                      # insufficient privilege: no grant, or a row the policies refuse
+_NAME = re.compile(r"[^a-z0-9_]")
+
+
+class BackendError(Exception):
+    """The check database cannot be used; the message says what to do."""
+
+
+def available() -> str:
+    """Empty when the check database can be reached, else why not, in plain words."""
+    if not settings.CHECK_DB_URL:
+        return "No check database is set (BUILDER_CHECK_DB_URL), so sites are built without a database."
+    try:
+        psycopg.connect(settings.CHECK_DB_URL, connect_timeout=4).close()
+    except psycopg.Error as error:
+        return f"The check database cannot be reached: {str(error).strip().splitlines()[0][:160]}"
+    return ""
+
+
+class LocalPostgres:
+    def __init__(self, project_id: str, url: str | None = None):
+        self.url = url or settings.CHECK_DB_URL
+        if not self.url:
+            raise BackendError("BUILDER_CHECK_DB_URL is not set")
+        self.name = "site_" + _NAME.sub("_", project_id.lower())[:50]
+
+    def _admin(self):
+        return psycopg.connect(self.url, autocommit=True, connect_timeout=5)
+
+    @contextmanager
+    def connect(self):
+        """A connection to the project's own database, as its owner."""
+        conn = psycopg.connect(self.url, dbname=self.name, connect_timeout=5, prepare_threshold=None)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def stop(self) -> None:
+        with self._admin() as conn:
+            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(self.name)))
+
+    def create(self) -> None:
+        with self._admin() as conn:
+            if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (self.name,)).fetchone():
+                conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(self.name)))
+        with self.connect() as conn:
+            conn.execute(SHIM)
+            conn.commit()
+
+    def reset(self) -> None:
+        self.stop()
+        self.create()
+
+    def apply_migrations(self, migrations: dict[str, str], seed: str = "") -> list[str]:
+        """Run every migration in name order, each in its own transaction, then the seed. Stops at the first file
+        that fails. Returns "file: what Postgres said" lines; empty when everything ran."""
+        with self.connect() as conn:
+            for name, text in [*sorted(migrations.items()), *([("seed.sql", seed)] if seed.strip() else [])]:
+                try:
+                    conn.execute(text)
+                    conn.commit()
+                except psycopg.Error as error:
+                    conn.rollback()
+                    return [f"{name}: {str(error).strip().splitlines()[0][:300]}"]
+        return []
+
+    def advisors(self, matrix: AccessMatrix | None = None) -> list[db_checks.Problem]:
+        with self.connect() as conn:
+            return db_checks.run_all(conn, "public", matrix)
+
+    def query_readonly(self, query: str, limit: int = 50) -> list[tuple]:
+        with self.connect() as conn:
+            conn.execute("SET TRANSACTION READ ONLY")
+            try:
+                return conn.execute(query).fetchmany(limit)
+            finally:
+                conn.rollback()
+
+    # ------------------------------------------------------------ the access replay
+    def replay(self, matrix: AccessMatrix, model: DataModel) -> list[ReplayResult]:
+        """Every case of the matrix, done for real and rolled back: a visitor, user A on A's own rows, user B on
+        A's rows. RLS hides rows without an error, so "allowed" means a row was really read, added, changed or
+        deleted. Needs the seed's rows: a table with no row owned by A cannot be judged and fails saying so."""
+        owner_of = {t.name: t.owner_column for t in model.tables}
+        with self.connect() as conn:
+            return [self._case(conn, case, owner_of.get(case.table)) for case in replay_cases(matrix)]
+
+    def _case(self, conn, case: ReplayCase, owner_column: str | None) -> ReplayResult:
+        def result(allowed: bool | None, detail: str) -> ReplayResult:
+            passed = allowed is not None and allowed == (case.expect == "allow")
+            return ReplayResult(case, 0, bool(allowed), passed, detail)
+
+        table = sql.Identifier("public", case.table)
+        try:
+            columns = conn.execute("SELECT column_name, column_default IS NOT NULL OR is_identity = 'YES' FROM "
+                                   "information_schema.columns WHERE table_schema = 'public' AND table_name = %s "
+                                   "ORDER BY ordinal_position", (case.table,)).fetchall()
+            if not columns:
+                return result(None, "the table does not exist in the database")
+            if owner_column and owner_column not in [c[0] for c in columns]:
+                return result(None, f"the table has no column {owner_column}")
+            owner = sql.Identifier(owner_column) if owner_column else None
+            if owner:
+                found = conn.execute(sql.SQL("SELECT {o}::text FROM {t} WHERE {o} IS NOT NULL LIMIT 1").format(o=owner, t=table)).fetchone()
+            else:
+                found = conn.execute(sql.SQL("SELECT 1 FROM {} LIMIT 1").format(table)).fetchone()
+            if not found:
+                return result(None, "seed.sql gives this table no row to test with")
+            user_a = found[0] if owner else None
+            other = conn.execute("SELECT id::text FROM auth.users WHERE id::text IS DISTINCT FROM %s LIMIT 1", (user_a,)).fetchone()
+            if case.actor != "anon" and not other and case.actor == "user_b_on_a":
+                return result(None, "seed.sql creates no second user")
+            mine = sql.SQL("{} = {}").format(owner, sql.Literal(user_a)) if owner else sql.SQL("true")
+            first = sql.Identifier(columns[0][0])
+            copied = [sql.Identifier(c) for c, generated in columns if not generated or c == owner_column]
+            conn.execute(sql.SQL("CREATE TEMP TABLE _replay_row ON COMMIT DROP AS SELECT * FROM {} WHERE {} LIMIT 1").format(table, mine))
+            conn.execute("GRANT SELECT ON _replay_row TO PUBLIC")
+            statement = {
+                "select": sql.SQL("SELECT 1 FROM {} WHERE {} LIMIT 1").format(table, mine),
+                "update": sql.SQL("UPDATE {} SET {c} = {c} WHERE {}").format(table, mine, c=first),
+                "delete": sql.SQL("DELETE FROM {} WHERE {}").format(table, mine),
+                "insert": (sql.SQL("INSERT INTO {} ({c}) SELECT {c} FROM _replay_row").format(table, c=sql.SQL(", ").join(copied))
+                           if copied else sql.SQL("INSERT INTO {} DEFAULT VALUES").format(table)),
+            }[case.op]
+            if case.actor == "anon":
+                role, claims = "anon", '{"role": "anon"}'
+            else:
+                who = user_a if case.actor == "user_a_own" else other[0]
+                role, claims = "authenticated", f'{{"role": "authenticated", "sub": "{who}"}}'
+            conn.execute("SELECT set_config('request.jwt.claims', %s, true)", (claims,))
+            conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role)))
+            try:
+                done = conn.execute(statement)
+                touched = done.rowcount if case.op != "select" else len(done.fetchall())
+                return result(touched > 0, "it worked" if touched > 0 else "no row was touched")
+            except psycopg.errors.UniqueViolation:
+                return result(True, "the database accepted the row (it only clashed with an existing one)")
+            except psycopg.Error as error:
+                if error.sqlstate == _DENIED:
+                    return result(False, "the database refused")
+                return result(None, str(error).strip().splitlines()[0][:200])
+        except psycopg.Error as error:
+            return result(None, str(error).strip().splitlines()[0][:200])
+        finally:
+            conn.rollback()
+
+
+def check_project(root, project_id: str) -> tuple[list[str], list[str]]:
+    """Everything the database checks say about the project in `root`: (problems that fail the Gate, access-rule
+    failures for QA). Builds the database fresh from the migrations and the seed each time."""
+    import json
+
+    from lib.backend.access_matrix import load_matrix
+    folder = root / "supabase"
+    migrations = {p.name: p.read_text(encoding="utf-8") for p in sorted((folder / "migrations").glob("*.sql"))}
+    if not migrations:
+        return [], []
+    seed = (folder / "seed.sql").read_text(encoding="utf-8") if (folder / "seed.sql").is_file() else ""
+    matrix = model = None
+    if (root / "spec" / "access-matrix.yaml").is_file():
+        matrix = load_matrix((root / "spec" / "access-matrix.yaml").read_text(encoding="utf-8"))
+    if (root / "spec" / "data-model.json").is_file():
+        model = DataModel.model_validate(json.loads((root / "spec" / "data-model.json").read_text(encoding="utf-8")))
+    database = LocalPostgres(project_id)
+    try:
+        database.reset()
+        if errors := database.apply_migrations(migrations, seed):
+            return [f"the database refused {e}" for e in errors], []
+        problems = [p.message for p in database.advisors(matrix) if p.level == "error"]
+        access = failures(database.replay(matrix, model)) if matrix and model and not problems else []
+        return problems, access
+    finally:
+        database.stop()                # nothing is left running between checks (idle stop)

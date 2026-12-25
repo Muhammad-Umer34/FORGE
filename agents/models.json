@@ -109,36 +109,6 @@
       "effort": "medium",
       "max_tokens": 8000,
       "thinking_off": false
-    },
-    "agentic_router": {
-      "model": "claude-sonnet-5-5",
-      "effort": "low",
-      "max_tokens": 4000,
-      "thinking_off": true
-    },
-    "agentic_planner": {
-      "model": "claude-sonnet-5-5",
-      "effort": "medium",
-      "max_tokens": 16000,
-      "thinking_off": false
-    },
-    "agentic_builder": {
-      "model": "claude-sonnet-5-5",
-      "effort": "medium",
-      "max_tokens": 16000,
-      "thinking_off": false
-    },
-    "agentic_judge": {
-      "model": "claude-sonnet-5-5",
-      "effort": "low",
-      "max_tokens": 4000,
-      "thinking_off": true
-    },
-    "agentic_reviewer": {
-      "model": "claude-sonnet-5-5",
-      "effort": "medium",
-      "max_tokens": 8000,
-      "thinking_off": false
     }
   },
   "openrouter_tasks": {
@@ -175,31 +145,6 @@
     "frontend_variant": {
       "model": "openai/gpt-6-luna",
       "fallback": "anthropic/claude-sonnet-5.5",
-      "effort": "medium"
-    },
-    "agentic_router": {
-      "model": "openai/gpt-6-luna",
-      "fallback": "anthropic/claude-haiku-5.5",
-      "effort": "low"
-    },
-    "agentic_planner": {
-      "model": "openai/gpt-6-luna",
-      "fallback": "anthropic/claude-sonnet-5.5",
-      "effort": "medium"
-    },
-    "agentic_builder": {
-      "model": "openai/gpt-6-luna",
-      "fallback": "anthropic/claude-sonnet-5.5",
-      "effort": "medium"
-    },
-    "agentic_judge": {
-      "model": "anthropic/claude-haiku-5.5",
-      "fallback": "openai/gpt-6-luna",
-      "effort": "low"
-    },
-    "agentic_reviewer": {
-      "model": "anthropic/claude-haiku-5.5",
-      "fallback": "openai/gpt-6-luna",
       "effort": "medium"
     }
   },

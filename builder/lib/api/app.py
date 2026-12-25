@@ -1,0 +1,416 @@
+"""
+The studio's API. Every route but sign-in needs the session cookie, and every project and run is looked up together
+with its owner, so one user never sees another's work.
+
+A build is a run: POST makes it and puts it in the queue, the events stream shows it live, and when the run waits
+(questions, plan approval) the owner's answer is posted and the run is queued again.
+"""
+import io
+import json
+import time
+import uuid
+import zipfile
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from lib import db, settings
+from lib.api import activity, publish
+from lib.auth import service as auth
+from lib.backend import provider
+from lib.models import gateway
+from lib.models.config import AgenticConfig, Agents, single_agent
+from lib.queue import worker
+from lib.sandbox.sandbox import safe_rel
+
+MAX_MESSAGE = 4000
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    worker.start()
+    yield
+
+
+app = FastAPI(title="Builder API", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=[settings.WEB_ORIGIN], allow_credentials=True,
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+def fail(status: int, message: str) -> HTTPException:
+    return HTTPException(status, message)
+
+
+# ---------------------------------------------------------------- who is asking
+def current_user(request: Request) -> dict:
+    user = auth.user_of(request.cookies.get(auth.COOKIE))
+    if not user:
+        raise fail(401, "Please sign in.")
+    return user
+
+
+def _own_project(project_id: str, user: dict) -> dict:
+    project = db.one("SELECT * FROM projects WHERE id = ? AND user_id = ?", project_id, user["id"])
+    if not project:
+        raise fail(404, "There is no such project.")
+    return project
+
+
+def _own_run(run_id: str, user: dict) -> dict:
+    run = db.one("SELECT * FROM runs WHERE id = ? AND user_id = ?", run_id, user["id"])
+    if not run:
+        raise fail(404, "There is no such build.")
+    return run
+
+
+# ---------------------------------------------------------------- sign-in
+class RegisterBody(BaseModel):
+    email: str = Field(max_length=200)
+    name: str = Field(max_length=80)
+    password: str = Field(max_length=200)
+    invite: str = Field("", max_length=100)
+
+
+class LoginBody(BaseModel):
+    email: str = Field(max_length=200)
+    password: str = Field(max_length=200)
+
+
+def _signed_in(response: Response, user: dict) -> dict:
+    response.set_cookie(auth.COOKIE, auth.start_session(user["id"]), max_age=settings.SESSION_DAYS * 86400,
+                        httponly=True, samesite="lax", secure=settings.WEB_ORIGIN.startswith("https"))
+    return me(user)
+
+
+def _slow_down(request: Request, what: str) -> None:
+    if auth.too_many(f"{what}:{request.client.host if request.client else ''}", 10):
+        raise fail(429, "Too many tries. Wait a minute and try again.")
+
+
+@app.get("/api/health")
+def health() -> dict:
+    """What the sign-in pages and the studio need before anyone is signed in."""
+    template = (settings.TEMPLATE / "node_modules" / "vite").is_dir()
+    return {"ok": True, "invite_needed": bool(settings.INVITE_CODE), "model_problem": gateway.key_problem(),
+            "template_problem": "" if template else "The site template's packages are not installed. Run setup again.",
+            "first_account": db.one("SELECT 1 FROM users") is None,
+            "database_builds": bool(settings.CHECK_DB_URL)}
+
+
+@app.post("/api/auth/register")
+def register(body: RegisterBody, request: Request, response: Response) -> dict:
+    _slow_down(request, "register")
+    try:
+        return _signed_in(response, auth.register(body.email, body.name, body.password, body.invite))
+    except auth.AuthError as error:
+        raise fail(400, str(error)) from None
+
+
+@app.post("/api/auth/login")
+def login(body: LoginBody, request: Request, response: Response) -> dict:
+    _slow_down(request, "login")
+    try:
+        return _signed_in(response, auth.login(body.email, body.password))
+    except auth.AuthError as error:
+        raise fail(400, str(error)) from None
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response) -> dict:
+    if token := request.cookies.get(auth.COOKIE):
+        auth.end_session(token)
+    response.delete_cookie(auth.COOKIE)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(user: dict = Depends(current_user)) -> dict:
+    return {**auth.public(user), "builds_left_today": auth.builds_left(user), "builds_per_day": settings.BUILDS_PER_DAY,
+            "can_publish": bool(user["is_team"])}
+
+
+# ---------------------------------------------------------------- projects
+def _run_view(run: dict) -> dict:
+    state = json.loads(run["state"] or "{}")
+    view = {k: run[k] for k in ("id", "project_id", "message", "status", "waiting", "summary", "failure", "requests",
+                                "tokens", "cost_usd", "seconds", "created_at", "finished_at")}
+    view["mode"] = json.loads(run["config"]).get("name", "full")
+    view["kind"] = state.get("kind", "")
+    view["queue_position"] = worker.position(run["id"]) if run["status"] == "queued" else 0
+    view["questions"] = state.get("questions", []) if run["waiting"] == "questions" else []
+    view["plan"] = state.get("plan_view") if run["waiting"] == "plan" or state.get("plan_view") else None
+    view["plan_text"] = state.get("plan", "")
+    view["plan_changes_left"] = max(0, 2 - state.get("plans", 0))
+    qa = state.get("qa") or {}
+    view["result"] = {"tests_passed": qa.get("steps_passed"), "tests_total": qa.get("steps_total"),
+                      "look_score": qa.get("judge_score"), "qa_rounds": state.get("round", 0),
+                      "accessibility_serious": sum(1 for v in qa.get("axe") or [] if v.get("impact") in ("serious", "critical"))
+                      } if qa else None
+    return view
+
+
+def _project_view(project: dict) -> dict:
+    return {"id": project["id"], "name": project["name"], "built": bool(project["built"]),
+            "published_url": project["published_url"], "created_at": project["created_at"],
+            "updated_at": project["updated_at"],
+            "preview_url": settings.preview_url(project["id"]) if project["built"] else ""}
+
+
+class RunBody(BaseModel):
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE)
+    mode: str = Field("full", pattern="^(full|quick)$")
+    questions: bool = True             # full mode: may the Planner ask before planning
+
+
+class ProjectBody(RunBody):
+    pass
+
+
+class RenameBody(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+def _config(body: RunBody) -> AgenticConfig:
+    """The studio's two modes are two run configs, the same two the evaluation compares."""
+    if body.mode == "quick":
+        config = single_agent()
+    else:
+        config = AgenticConfig(name="full", agents=Agents(questions=body.questions), approve="ask")
+    config.sandbox = settings.SANDBOX
+    config.backend = bool(settings.CHECK_DB_URL) and not provider.available()    # Phase 2: on when the check database answers
+    return config
+
+
+def _start_run(project_id: str, user: dict, body: RunBody) -> dict:
+    if problem := gateway.key_problem():
+        raise fail(503, problem)
+    if auth.too_many(f"run:{user['id']}", settings.RUNS_PER_MINUTE):
+        raise fail(429, "You are starting builds very fast. Wait a minute and try again.")
+    if auth.builds_left(user) == 0:
+        raise fail(429, f"You have used today's {settings.BUILDS_PER_DAY} builds. The count resets at midnight UTC.")
+    if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting')", project_id):
+        raise fail(409, "This project already has a build in progress. Wait for it to finish, or stop it.")
+    run_id, now = uuid.uuid4().hex[:12], db.now()
+    db.run("INSERT INTO runs (id, project_id, user_id, message, status, config, created_at, queued_at) VALUES (?,?,?,?,?,?,?,?)",
+           run_id, project_id, user["id"], body.message.strip(), "queued", _config(body).model_dump_json(), now, now)
+    db.run("UPDATE projects SET updated_at = ? WHERE id = ?", now, project_id)
+    worker.enqueue(run_id)
+    return _run_view(db.one("SELECT * FROM runs WHERE id = ?", run_id))
+
+
+@app.get("/api/projects")
+def list_projects(user: dict = Depends(current_user)) -> list[dict]:
+    found = db.rows("SELECT p.*, (SELECT status FROM runs r WHERE r.project_id = p.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS last_status "
+                    "FROM projects p WHERE user_id = ? ORDER BY updated_at DESC", user["id"])
+    return [{**_project_view(p), "last_status": p["last_status"] or ""} for p in found]
+
+
+@app.post("/api/projects")
+def create_project(body: ProjectBody, user: dict = Depends(current_user)) -> dict:
+    """A new project and its first build, from one description."""
+    project_id, now = "s" + uuid.uuid4().hex[:11], db.now()
+    words = " ".join(body.message.split())
+    name = words[:48].rsplit(" ", 1)[0] if len(words) > 48 else words
+    db.run("INSERT INTO projects (id, user_id, name, created_at, updated_at) VALUES (?,?,?,?,?)", project_id, user["id"],
+           name or "New site", now, now)
+    try:
+        run = _start_run(project_id, user, body)
+    except HTTPException:
+        db.run("DELETE FROM projects WHERE id = ?", project_id)
+        raise
+    return {"project": _project_view(db.one("SELECT * FROM projects WHERE id = ?", project_id)), "run": run}
+
+
+@app.get("/api/projects/{project_id}")
+def get_project(project_id: str, user: dict = Depends(current_user)) -> dict:
+    project = _own_project(project_id, user)
+    runs = db.rows("SELECT * FROM runs WHERE project_id = ? ORDER BY created_at, rowid", project_id)
+    return {"project": _project_view(project), "runs": [_run_view(r) for r in runs]}
+
+
+@app.patch("/api/projects/{project_id}")
+def rename_project(project_id: str, body: RenameBody, user: dict = Depends(current_user)) -> dict:
+    _own_project(project_id, user)
+    db.run("UPDATE projects SET name = ? WHERE id = ?", body.name.strip(), project_id)
+    return _project_view(db.one("SELECT * FROM projects WHERE id = ?", project_id))
+
+
+@app.delete("/api/projects/{project_id}")
+def delete_project(project_id: str, user: dict = Depends(current_user)) -> dict:
+    """Removes the project from the studio. shortcut: its folder stays under data/projects until someone deletes it
+    by hand, so a mistaken delete can still be rescued; add a cleanup job when disk space matters."""
+    _own_project(project_id, user)
+    if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status = 'running'", project_id):
+        raise fail(409, "Stop the build that is running before you delete the project.")
+    db.run("DELETE FROM projects WHERE id = ?", project_id)
+    return {"ok": True}
+
+
+@app.post("/api/projects/{project_id}/runs")
+def start_run(project_id: str, body: RunBody, user: dict = Depends(current_user)) -> dict:
+    _own_project(project_id, user)
+    return _start_run(project_id, user, body)
+
+
+def _site_files(project_id: str) -> list[str]:
+    root = settings.PROJECTS / project_id
+    skip = {"node_modules", "dist", ".git", "qa"}
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*")
+                  if p.is_file() and not skip & set(p.relative_to(root).parts))
+
+
+@app.get("/api/projects/{project_id}/files")
+def list_files(project_id: str, user: dict = Depends(current_user)) -> list[str]:
+    _own_project(project_id, user)
+    return _site_files(project_id)
+
+
+@app.get("/api/projects/{project_id}/file")
+def read_file(project_id: str, path: str, user: dict = Depends(current_user)) -> dict:
+    _own_project(project_id, user)
+    try:
+        target = settings.PROJECTS / project_id / safe_rel(path)
+    except Exception:
+        raise fail(400, "That is not a file of this site.") from None
+    if not target.is_file() or target.stat().st_size > 400_000:
+        raise fail(404, "That file cannot be shown.")
+    return {"path": path, "content": target.read_text(encoding="utf-8", errors="replace")}
+
+
+@app.get("/api/projects/{project_id}/zip")
+def download_zip(project_id: str, user: dict = Depends(current_user)) -> Response:
+    """The site's source, ready for `npm install` and `npm run dev` anywhere."""
+    project = _own_project(project_id, user)
+    root, buffer = settings.PROJECTS / project_id, io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for rel in _site_files(project_id):
+            archive.write(root / rel, rel)
+    name = "".join(c if c.isalnum() else "-" for c in project["name"].lower()).strip("-")[:40] or "site"
+    return Response(buffer.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
+
+
+@app.post("/api/projects/{project_id}/publish")
+def publish_project(project_id: str, user: dict = Depends(current_user)) -> dict:
+    project = _own_project(project_id, user)
+    if not user["is_team"]:
+        raise fail(403, "Only team members can publish a site to the public web. You can download it as a zip.")
+    if not project["built"]:
+        raise fail(409, "Build the site before publishing it.")
+    try:
+        url = publish.publish(project_id)
+    except publish.PublishError as error:
+        raise fail(503, str(error)) from None
+    db.run("UPDATE projects SET published_url = ? WHERE id = ?", url, project_id)
+    return {"published_url": url}
+
+
+# ---------------------------------------------------------------- runs
+class AnswersBody(BaseModel):
+    answers: list[str] = Field(max_length=10)
+
+
+class PlanBody(BaseModel):
+    approved: bool
+    change: str = Field("", max_length=2000)
+
+
+def _reply(run: dict, waiting: str, reply) -> dict:
+    """Give a waiting run the owner's answer and queue it again."""
+    if run["status"] != "waiting" or run["waiting"] != waiting:
+        raise fail(409, "This build is not waiting for that any more.")
+    state = {**json.loads(run["state"]), "reply": reply}
+    db.run("UPDATE runs SET state = ? WHERE id = ?", json.dumps(state, ensure_ascii=False), run["id"])
+    worker.enqueue(run["id"])
+    return _run_view(db.one("SELECT * FROM runs WHERE id = ?", run["id"]))
+
+
+@app.get("/api/runs/{run_id}")
+def get_run(run_id: str, user: dict = Depends(current_user)) -> dict:
+    return _run_view(_own_run(run_id, user))
+
+
+@app.post("/api/runs/{run_id}/answers")
+def answer_questions(run_id: str, body: AnswersBody, user: dict = Depends(current_user)) -> dict:
+    return _reply(_own_run(run_id, user), "questions", [a[:500] for a in body.answers])
+
+
+@app.post("/api/runs/{run_id}/plan")
+def decide_plan(run_id: str, body: PlanBody, user: dict = Depends(current_user)) -> dict:
+    if not body.approved and not body.change.strip():
+        raise fail(400, "Say what should change in the plan.")
+    return _reply(_own_run(run_id, user), "plan", {"approved": body.approved, "change": body.change.strip()})
+
+
+@app.post("/api/runs/{run_id}/cancel")
+def cancel_run(run_id: str, user: dict = Depends(current_user)) -> dict:
+    run = _own_run(run_id, user)
+    if run["status"] in worker.ENDED:
+        return _run_view(run)
+    if run["status"] == "waiting":
+        db.run("UPDATE runs SET status = 'cancelled', waiting = '', summary = 'You stopped this build.', finished_at = ? WHERE id = ?", db.now(), run_id)
+    else:                                  # queued or running: the worker stops it at the next step
+        db.run("UPDATE runs SET cancel = 1 WHERE id = ?", run_id)
+    return _run_view(db.one("SELECT * FROM runs WHERE id = ?", run_id))
+
+
+@app.get("/api/runs/{run_id}/activity")
+def run_activity(run_id: str, after: int = 0, user: dict = Depends(current_user)) -> dict:
+    """What happened so far, in plain sentences (the same items the stream sends)."""
+    run = _own_run(run_id, user)
+    return {"run": _run_view(run), "items": activity.feed(db.events_of(run_id, after))}
+
+
+@app.get("/api/runs/{run_id}/stream")
+def stream_run(run_id: str, after: int = 0, user: dict = Depends(current_user)) -> StreamingResponse:
+    """Server-sent events: `activity` for each new line, `run` whenever the run's state changes, `end` when the run
+    is over or waits for the owner. `after` is the last seq the page already has, so a reload misses nothing."""
+    _own_run(run_id, user)
+
+    def send(name: str, data) -> str:
+        return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+    def events():
+        seen, last, quiet = after, None, 0.0
+        while True:
+            for item in activity.feed(db.events_of(run_id, seen)):
+                yield send("activity", item)
+            newest = db.one("SELECT MAX(seq) AS n FROM events WHERE run_id = ?", run_id)["n"] or seen
+            seen = max(seen, newest)
+            run = db.one("SELECT * FROM runs WHERE id = ?", run_id)
+            if not run:
+                return
+            view = _run_view(run)
+            if view != last:
+                yield send("run", view)
+                last, quiet = view, 0.0
+            if run["status"] in worker.ENDED or run["status"] == "waiting":
+                yield send("end", {"status": run["status"]})
+                return
+            time.sleep(0.7)
+            quiet += 0.7
+            if quiet >= 15:                # keeps proxies from closing a quiet connection
+                yield ": waiting\n\n"
+                quiet = 0.0
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/runs/{run_id}/log")
+def run_log(run_id: str, user: dict = Depends(current_user)) -> list[dict]:
+    """The full run log: every step, tool call and model call with tokens and cost (the research record)."""
+    _own_run(run_id, user)
+    return db.events_of(run_id)
+
+
+@app.get("/api/runs/{run_id}/cost")
+def run_cost(run_id: str, user: dict = Depends(current_user)) -> list[dict]:
+    """Requests, tokens and dollars per role for one build."""
+    _own_run(run_id, user)
+    return db.rows("SELECT role, COUNT(*) AS requests, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, "
+                   "ROUND(SUM(cost_usd), 6) AS cost_usd FROM model_calls WHERE run_id = ? AND status != 'budget_blocked' "
+                   "GROUP BY role ORDER BY MIN(id)", run_id)

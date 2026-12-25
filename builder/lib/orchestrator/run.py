@@ -1,0 +1,380 @@
+"""
+One run of the agentic pipeline, as a small state machine of our own (the plan's flow):
+
+    route -> questions -> answers -> plan -> approve -> build -> qa <-> fix (at most qa_rounds) -> keep the best round -> review -> finish
+
+Only the Builder writes code; the Gate, QA and the Reviewer check it. Small edits skip the Planner and QA. Every
+role's switch and model comes from the run's AgenticConfig, so an evaluation arm is only a different config.
+
+The state holds small facts only, and is plain JSON: `advance` hands it to `save` after every step, so a server that
+restarts carries on from the step it was at. The work itself is on disk in the project's git repository (the spec,
+the site, qa/report.json): the roles talk through files. The live objects (sandbox, run log, config) travel in a
+Context and are never saved. The two pauses (the Planner's questions, plan approval) are steps that return Wait: the
+run stops with `waiting` set, and goes on when the owner's `reply` is put in the state.
+"""
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TypedDict
+
+from lib.agents import builder, planner, prompts, qa
+from lib.backend.prompts import BUILDER_BACKEND_RULES
+from lib.models import gateway
+from lib.models.config import TASKS, AgenticConfig
+from lib.orchestrator.runlog import RunLog
+from lib.sandbox.sandbox import TEMPLATE, Sandbox
+
+
+@dataclass
+class Wait:
+    """A step's answer when the run must stop for the owner."""
+    kind: str                          # questions | plan
+
+
+@dataclass
+class Context:
+    sandbox: Sandbox
+    runlog: RunLog
+    config: AgenticConfig
+    has_site: bool = False             # the project already had a built site before this run
+
+    def left(self) -> float:
+        """What the run may still spend."""
+        return self.config.limits.max_cost_usd - self.runlog.cost()
+
+
+class RunState(TypedDict, total=False):
+    message: str                       # the owner's message, without pasted keys
+    kind: str                          # new_site | edit | question
+    needs_backend: bool
+    questions: list[dict]
+    answers: str
+    plan: str                          # the plan card, in plain words
+    plan_view: dict                    # the same plan as data, for the studio's plan card
+    plans: int                         # plans written (the owner may ask for one change)
+    change: str                        # the change the owner asked for when refusing the plan
+    good: str                          # the last commit whose check passed
+    routes: list[str]
+    base: str                          # the commit the run started from
+    build: dict                        # the last Builder turn's outcome
+    round: int                         # QA rounds done
+    best: dict                         # {"sha", "rank", "round"} of the best QA round so far
+    tickets: list[str]
+    qa: dict                           # the last QA report
+    review: dict
+    review_rounds: int
+    status: str                        # done | failed | answered | cancelled
+    next: str                          # the step to run next ("end" when the run is over)
+    waiting: str                       # "" | questions | plan: the run waits for the owner
+    reply: object                      # the owner's answer to that wait, until the step has used it
+    summary: str
+    failure: str
+
+
+def _fail(ctx: Context, why: str) -> dict:
+    ctx.runlog.add("failed", role="run", ok=False, reason=why)
+    return {"status": "failed", "failure": why}
+
+
+# ---------------------------------------------------------------- the steps
+def route(state: RunState, ctx: Context) -> dict:
+    with ctx.runlog.role("router"):
+        try:
+            found, clean, removed = planner.route_message(state["message"], ctx.has_site, ctx.config.agents.router, ctx.left())
+        except gateway.ModelCallError as error:
+            return _fail(ctx, f"The request could not be read: {str(error)[:200]}")
+        ctx.runlog.add("route", found.kind, ok=True, needs_backend=found.needs_backend, reason=found.reason,
+                       keys_removed=removed)
+    return {"message": clean, "kind": found.kind, "needs_backend": found.needs_backend, "base": ctx.sandbox.head(),
+            "round": 0, "review_rounds": 0}
+
+
+def answer(state: RunState, ctx: Context) -> dict:
+    """A question gets an answer, not a build."""
+    with ctx.runlog.role("router"):
+        try:
+            text, _ = gateway.call_text(TASKS["router"], "Answer the owner's question about their website in a few "
+                                        "plain sentences. You cannot change the site in this answer.",
+                                        f"{builder.site_overview(ctx.sandbox)}\n\nThe question:\n{state['message']}", ctx.left())
+        except gateway.ModelCallError as error:
+            return _fail(ctx, f"The question could not be answered: {str(error)[:200]}")
+    return {"status": "answered", "summary": text.strip()}
+
+
+def questions(state: RunState, ctx: Context) -> dict:
+    if not (ctx.config.agents.planner and ctx.config.agents.questions):
+        return {}
+    with ctx.runlog.role("planner"):
+        try:
+            asked = [q.model_dump() for q in planner.ask_questions(state["message"], ctx.left())]
+        except gateway.ModelCallError:
+            asked = []                                    # questions are a help, never a reason to stop
+        if asked:
+            ctx.runlog.add("questions", ok=True, questions=asked)
+    return {"questions": asked}
+
+
+def answers(state: RunState, ctx: Context) -> dict:
+    """The pause for the owner's answers. A step of its own: a resumed step runs again from its top, and the
+    questions must not be asked of the model twice."""
+    if not state.get("questions"):
+        return {}
+    if state.get("reply") is None:
+        return Wait("questions")
+    text = planner.answers_text(state["questions"], list(state["reply"] or []))
+    ctx.runlog.add("answers", role="planner", ok=True, answers=text)
+    return {"answers": text, "reply": None}
+
+
+def plan(state: RunState, ctx: Context) -> dict:
+    if not ctx.config.agents.planner:
+        return {}
+    with ctx.runlog.role("planner"):
+        try:
+            spec = planner.write_plan(state["message"], state.get("answers", ""), state.get("change", ""), ctx.left())
+        except (gateway.ModelCallError, ValueError) as error:
+            return _fail(ctx, f"The site could not be planned: {str(error)[:300]}")
+        card = planner.plan_card(spec)
+        ctx.runlog.add("plan", ok=True, pages=len(spec.sitemap), tests=len(spec.acceptance), card=card)
+        planner.save_spec(ctx.sandbox, spec)
+        view = planner.plan_view(spec)
+        if state.get("needs_backend") and ctx.config.backend:           # Phase 2: who may see and change what
+            try:
+                view["data"] = planner.write_backend_plan(ctx.sandbox, state["message"], state.get("answers", ""), ctx.left())
+            except (gateway.ModelCallError, ValueError) as error:
+                return _fail(ctx, f"The site's data could not be planned: {str(error)[:300]}")
+            card += "\nData:\n" + "\n".join(f"- {line}" for line in view["data"])
+        ctx.sandbox.commit("Planner: spec")
+    return {"plan": card, "plan_view": view, "routes": [p.route for p in spec.sitemap],
+            "plans": state.get("plans", 0) + 1}
+
+
+def approve(state: RunState, ctx: Context) -> dict:
+    """The pause for plan approval (its own step, so the approved plan is the one on disk). The owner may ask for
+    one change; a second refusal cancels the run."""
+    if ctx.config.approve != "ask" or not state.get("plan"):
+        return {"change": ""}
+    if state.get("reply") is None:
+        return Wait("plan")
+    decision = state["reply"]
+    if decision.get("approved", True):
+        ctx.runlog.add("approved", role="planner", ok=True)
+        return {"change": "", "reply": None}
+    change = str(decision.get("change") or "").strip()
+    if not change or state.get("plans", 0) >= 2:
+        ctx.runlog.add("cancelled", role="planner", ok=False)
+        return {"status": "cancelled", "summary": "The plan was not approved.", "change": "", "reply": None}
+    ctx.runlog.add("change_asked", role="planner", ok=True, change=change)
+    return {"change": change, "reply": None}
+
+
+def build(state: RunState, ctx: Context) -> dict:
+    overview = builder.site_overview(ctx.sandbox)
+    if state["kind"] == "edit":
+        targets = builder.edit_targets(ctx.sandbox, state["message"])
+        where = "\n\nPlaces that mention what the owner named:\n" + "\n".join(targets) if targets else ""
+        task = f"The owner wants this change to the existing site:\n{state['message']}{where}\n\n{overview}"
+    else:
+        spec_written = (ctx.sandbox.root / "spec" / "sitemap.json").is_file()
+        task = planner.builder_task(state["message"], state.get("answers", ""), spec_written or None, overview)
+    if state.get("needs_backend") and ctx.config.backend:              # Phase 2: the Supabase files and the rules
+        added = ctx.sandbox.overlay(TEMPLATE.with_name(TEMPLATE.name + "-supabase"))
+        ctx.runlog.add("backend_overlay", role="run", ok=True, files=added)
+        task += ("\n\n" + BUILDER_BACKEND_RULES + "\nThe data model is in spec/data-model.json and the access matrix in "
+                 "spec/access-matrix.yaml: build exactly those tables and rules. The check runs your migrations and "
+                 "seed.sql on a real Postgres and then tries every rule of the matrix as a visitor and as two users. "
+                 "The site must still open when VITE_SUPABASE_URL is not set: show its pages and one clear notice that "
+                 "sign-in needs the database connection.")
+    elif state.get("needs_backend"):
+        task += ("\n\nThere is no database in this build. Keep any data in the browser (localStorage), make the site "
+                 "work fully with that, and say in your summary that data stays on the visitor's device.")
+    outcome = builder.run_builder(ctx.sandbox, task, ctx.config, ctx.runlog)
+    sha = ctx.sandbox.commit(f"Builder: {outcome.status}")
+    return {"build": outcome.__dict__, "summary": outcome.summary, **({"good": sha} if outcome.gate_ok else {})}
+
+
+def check_qa(state: RunState, ctx: Context) -> dict:
+    with ctx.runlog.role("qa"):
+        report = qa.run_qa(ctx.sandbox, planner.load_tests(ctx.sandbox), state.get("routes") or ["/"], state["message"],
+                           ctx.config.agents.judge, ctx.config.agents.axe, ctx.left())
+        if state.get("needs_backend") and ctx.config.backend and state["build"]["gate_ok"]:
+            from lib.backend import provider
+            try:
+                report.access = provider.check_project(ctx.sandbox.root, ctx.sandbox.project_id)[1]
+            except Exception as error:                    # the check database went away: say so, never pass silently
+                report.access = [f"the access rules could not be checked: {str(error)[:200]}"]
+        sha = ctx.sandbox.commit(f"QA round {state['round']}")
+        rank = list(report.rank())
+        ctx.runlog.add("qa_round", ok=not report.tickets() and not report.problem, round=state["round"], sha=sha,
+                       report=report.as_dict())
+    best = state.get("best")
+    reviewed = state.get("review") is not None            # a review fix stays unless it broke a test (the judge is noisy)
+    if state["build"]["gate_ok"] and (not best or rank > best["rank"] or (reviewed and rank[0] >= best["rank"][0])):
+        best = {"sha": sha, "rank": rank, "round": state["round"]}
+    return {"qa": report.as_dict(), "best": best, "tickets": report.tickets(), "round": state["round"] + 1}
+
+
+def fix(state: RunState, ctx: Context) -> dict:
+    """A Builder turn on a ticket list (from QA or from the Reviewer)."""
+    tickets = "\n".join(f"{n}. {t}" for n, t in enumerate(state["tickets"], 1))
+    task = f"The owner's request, for context:\n{state['message']}\n\nTickets:\n{tickets}\n\n{builder.site_overview(ctx.sandbox)}"
+    outcome = builder.run_builder(ctx.sandbox, task, ctx.config, ctx.runlog, prompts.BUILDER + "\n\n" + prompts.BUILDER_FIX,
+                                  ctx.config.limits.fix_steps, planned=True)
+    sha = ctx.sandbox.commit(f"Builder fix: {outcome.status}")
+    return {"build": {**outcome.__dict__, "summary": state["build"].get("summary", "")},
+            **({"good": sha} if outcome.gate_ok else {})}
+
+
+def keep_best(state: RunState, ctx: Context) -> dict:
+    """After the QA rounds, the site is the best round, not the last one."""
+    best = state.get("best")
+    if best and best["sha"] != ctx.sandbox.head():
+        sha = ctx.sandbox.restore(best["sha"], f"Keep the best QA round ({best['round']})")
+        ctx.runlog.add("keep_best", role="qa", ok=True, round=best["round"], sha=best["sha"])
+        return {"build": {**state["build"], "gate_ok": True}, "good": sha}
+    return {}
+
+
+def check_review(state: RunState, ctx: Context) -> dict:
+    with ctx.runlog.role("reviewer"):
+        try:
+            result = qa.review(ctx.sandbox, state["base"], state["message"], True, ctx.left())
+        except gateway.ModelCallError:
+            result = qa.Review(findings=qa.program_findings(ctx.sandbox, state["base"]))   # the program checks still count
+        tickets = qa.review_tickets(result)
+        ctx.runlog.add("review", ok=not tickets, findings=[f.model_dump() for f in result.findings])
+    return {"review": result.model_dump(), "tickets": tickets, "review_rounds": state["review_rounds"] + 1}
+
+
+def finish(state: RunState, ctx: Context) -> dict:
+    built = state.get("build") or {}
+    if not built.get("gate_ok") and state.get("good"):    # a fix broke a site that built: the owner gets the good one
+        ctx.sandbox.commit("Fix that did not build")
+        ctx.sandbox.restore(state["good"], "Back to the last version that builds")
+        ctx.runlog.add("restored", role="run", ok=True, sha=state["good"])
+        built = {**built, "gate_ok": True}
+    ctx.sandbox.commit("Run finished")
+    if built.get("gate_ok"):
+        result = {"status": "done", "summary": state.get("summary") or "The site was built."}
+    else:
+        result = {"status": "failed", "failure": "The site does not build: " + (built.get("reason") or "the check did not pass")}
+    ctx.runlog.add("finished", role="run", ok=result["status"] == "done", **result, totals=ctx.runlog.totals())
+    return result
+
+
+# ---------------------------------------------------------------- what comes after each step
+def _after_route(state: RunState, ctx: Context) -> str:
+    if state.get("status"):
+        return "end"
+    return {"question": "answer", "edit": "build"}.get(state["kind"], "questions")
+
+
+def _after_plan(state: RunState, ctx: Context) -> str:
+    return "end" if state.get("status") else "approve"
+
+
+def _after_approve(state: RunState, ctx: Context) -> str:
+    if state.get("status"):
+        return "end"
+    return "plan" if state.get("change") else "build"
+
+
+def _after_build(state: RunState, ctx: Context) -> str:
+    cfg = ctx.config
+    if state["kind"] == "new_site" and cfg.agents.qa and state["build"]["gate_ok"]:
+        return "check_qa"
+    return "check_review" if cfg.agents.reviewer and state["build"]["gate_ok"] else "finish"
+
+
+def _after_qa(state: RunState, ctx: Context) -> str:
+    cfg = ctx.config
+    if state.get("review") is None and state["tickets"] and state["round"] < cfg.limits.qa_rounds and not state["qa"].get("problem") and ctx.left() > 0:
+        return "fix"
+    return "keep_best"
+
+
+def _after_fix(state: RunState, ctx: Context) -> str:
+    if state.get("review") is not None:                   # a fix after the review: QA once more, no more fixes
+        tested = state["build"]["gate_ok"] and state.get("qa") and ctx.left() > 0
+        return "check_qa" if tested else "finish"
+    return "check_qa" if state["build"]["gate_ok"] else "keep_best"
+
+
+def _after_best(state: RunState, ctx: Context) -> str:
+    if state.get("review") is not None:
+        return "finish"
+    return "check_review" if ctx.config.agents.reviewer and state["build"]["gate_ok"] else "finish"
+
+
+def _after_review(state: RunState, ctx: Context) -> str:
+    cfg = ctx.config
+    return "fix" if state["tickets"] and state["review_rounds"] <= cfg.limits.review_rounds and ctx.left() > 0 else "finish"
+
+
+STEPS = {"route": (route, _after_route), "answer": (answer, lambda s, c: "end"),
+         "questions": (questions, lambda s, c: "answers"), "answers": (answers, lambda s, c: "plan"),
+         "plan": (plan, _after_plan), "approve": (approve, _after_approve), "build": (build, _after_build),
+         "check_qa": (check_qa, _after_qa), "fix": (fix, _after_fix), "keep_best": (keep_best, _after_best),
+         "check_review": (check_review, _after_review), "finish": (finish, lambda s, c: "end")}
+MAX_STEPS = 60                         # a guard only: the longest real path is about 20 steps
+
+
+def advance(state: RunState, ctx: Context, save: Callable[[RunState], None] = lambda state: None) -> RunState:
+    """Run steps from state["next"] until the run ends or waits for the owner. `save` gets the state after every
+    step. Models are pinned as the config says, and every model call goes to the run log."""
+    state.setdefault("next", "route")
+    state["waiting"] = ""
+    with gateway.pinned_models(ctx.config.pinned(), ctx.config.fallbacks), ctx.runlog.recording():
+        for _ in range(MAX_STEPS):
+            if state["next"] == "end":
+                break
+            step, after = STEPS[state["next"]]
+            update = step(state, ctx)
+            if isinstance(update, Wait):
+                state["waiting"] = update.kind
+                ctx.runlog.add("waiting", update.kind, role="run")
+                save(state)
+                return state
+            state.update(update)
+            state["next"] = after(state, ctx)
+            save(state)
+        else:
+            state.update(_fail(ctx, "The run took too many steps and was stopped."), next="end")
+            save(state)
+    return state
+
+
+def run_once(message: str, ctx: Context, thread_id: str = "run") -> RunState:
+    """Run to the end with nobody to ask (the CLI and the evaluation): questions get no answers and the plan is
+    approved as written."""
+    ctx.runlog.add("run_start", role="run", message=message, config=ctx.config.model_dump())
+    state = advance({"message": message}, ctx)
+    while state.get("waiting"):
+        state["reply"] = [] if state["waiting"] == "questions" else {"approved": True}
+        state = advance(state, ctx)
+    return state
+
+
+def run_project(prompt: str, config, project: str | None = None, run_id: str | None = None, *sinks,
+                log_dir=None) -> dict:
+    """Build `prompt` into `project` (a new one when not given) and stop its sandbox afterwards. The log goes to
+    data/runs/<run>.jsonl and to every extra sink. Returns the result, the totals and where things are."""
+    import uuid
+
+    from lib import settings
+    from lib.orchestrator.runlog import jsonl_sink
+    from lib.sandbox.sandbox import PROJECTS, open_sandbox
+    run_id = run_id or uuid.uuid4().hex[:12]
+    project = project or f"p-{run_id}"
+    has_site = (PROJECTS / project / "package.json").is_file()
+    sandbox = open_sandbox(config.sandbox, project)
+    log_path = (log_dir or settings.RUNS) / f"{run_id}.jsonl"
+    log = RunLog(run_id, jsonl_sink(log_path), *sinks)
+    try:
+        state = run_once(prompt, Context(sandbox, log, config, has_site), run_id)
+    finally:
+        sandbox.stop()                      # nothing keeps running once the run is over (idle shutdown)
+    return {"run_id": run_id, "project": project, "config": config.name, "status": state.get("status"),
+            "summary": state.get("summary", ""), "failure": state.get("failure", ""),
+            "checks": (state.get("build") or {}).get("checks", 0), "qa_rounds": state.get("round", 0),
+            "site": str(sandbox.root), "log": str(log_path), **log.totals()}
+

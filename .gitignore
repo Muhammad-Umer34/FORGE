@@ -46,6 +46,3 @@ builds/
 
 # Sharing a local studio (scripts/share.py)
 .forge_share.json
-
-# Evaluation runs (eval/run.py): the scores are kept, the full run logs are not
-eval/results/*/logs/
