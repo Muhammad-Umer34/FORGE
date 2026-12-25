@@ -31,7 +31,7 @@ route -> questions -> (answers) -> plan -> (approve) -> build -> check_qa <-> fi
 
 ## Not built or not verified (2026-12-25)
 
-- **No evaluation numbers.** `eval/run.py` is ready; it has not been run (model keys, see `docs/worklog.md`).
+- **Only a small evaluation.** `eval/run.py` ran on 3 of the 20 frontend tasks with both configs (`docs/worklog.md`, `eval/results/`); the full run, the backend tasks and Lighthouse have not been run.
 - **Docker path unverified**: `DockerSandbox`, the template's `Dockerfile` and everything in `infra/` were written
   without a running Docker daemon. The AWS server is not set up.
 - **Migration 0015 and the database tests** were not run (no database on the development machine that day).

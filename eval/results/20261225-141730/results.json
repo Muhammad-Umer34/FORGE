@@ -1,0 +1,170 @@
+[
+  {
+    "task": "bakery",
+    "lang": "en",
+    "config": "full",
+    "project": "eval-20261225-141730-full-bakery",
+    "status": "done",
+    "failure": "",
+    "checks": 2,
+    "qa_rounds": 1,
+    "requests": 14,
+    "tokens": 87356,
+    "cost_usd": 0.007443,
+    "seconds": 85.3,
+    "roles": {
+      "router": {
+        "requests": 1,
+        "input_tokens": 315,
+        "output_tokens": 40,
+        "cost_usd": 5.1e-05
+      },
+      "planner": {
+        "requests": 1,
+        "input_tokens": 1049,
+        "output_tokens": 1591,
+        "cost_usd": 0.000927
+      },
+      "builder": {
+        "requests": 10,
+        "input_tokens": 64119,
+        "output_tokens": 4568,
+        "cost_usd": 0.004091
+      },
+      "qa": {
+        "requests": 1,
+        "input_tokens": 5558,
+        "output_tokens": 308,
+        "cost_usd": 0.00071
+      },
+      "reviewer": {
+        "requests": 1,
+        "input_tokens": 8099,
+        "output_tokens": 1709,
+        "cost_usd": 0.001664
+      }
+    },
+    "tests_passed": 2,
+    "tests_total": 2,
+    "steps_passed": 11,
+    "steps_total": 11,
+    "failed_tests": [],
+    "axe_violations": 0,
+    "axe_serious": 0,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {}
+  },
+  {
+    "task": "todo",
+    "lang": "en",
+    "config": "full",
+    "project": "eval-20261225-141730-full-todo",
+    "status": "done",
+    "failure": "",
+    "checks": 1,
+    "qa_rounds": 1,
+    "requests": 10,
+    "tokens": 35401,
+    "cost_usd": 0.004047,
+    "seconds": 51.2,
+    "roles": {
+      "router": {
+        "requests": 1,
+        "input_tokens": 291,
+        "output_tokens": 39,
+        "cost_usd": 4.9e-05
+      },
+      "planner": {
+        "requests": 1,
+        "input_tokens": 1025,
+        "output_tokens": 1367,
+        "cost_usd": 0.000786
+      },
+      "builder": {
+        "requests": 6,
+        "input_tokens": 22439,
+        "output_tokens": 2141,
+        "cost_usd": 0.00194
+      },
+      "qa": {
+        "requests": 1,
+        "input_tokens": 2220,
+        "output_tokens": 145,
+        "cost_usd": 0.000295
+      },
+      "reviewer": {
+        "requests": 1,
+        "input_tokens": 4726,
+        "output_tokens": 1008,
+        "cost_usd": 0.000977
+      }
+    },
+    "tests_passed": 1,
+    "tests_total": 1,
+    "steps_passed": 9,
+    "steps_total": 9,
+    "failed_tests": [],
+    "axe_violations": 0,
+    "axe_serious": 0,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {}
+  },
+  {
+    "task": "academy-ur",
+    "lang": "ur",
+    "config": "full",
+    "project": "eval-20261225-141730-full-academy-ur",
+    "status": "done",
+    "failure": "",
+    "checks": 1,
+    "qa_rounds": 1,
+    "requests": 12,
+    "tokens": 55851,
+    "cost_usd": 0.005811,
+    "seconds": 73.8,
+    "roles": {
+      "router": {
+        "requests": 1,
+        "input_tokens": 348,
+        "output_tokens": 83,
+        "cost_usd": 7.6e-05
+      },
+      "planner": {
+        "requests": 1,
+        "input_tokens": 1082,
+        "output_tokens": 1217,
+        "cost_usd": 0.000744
+      },
+      "builder": {
+        "requests": 8,
+        "input_tokens": 36820,
+        "output_tokens": 3229,
+        "cost_usd": 0.002833
+      },
+      "qa": {
+        "requests": 1,
+        "input_tokens": 4425,
+        "output_tokens": 481,
+        "cost_usd": 0.000683
+      },
+      "reviewer": {
+        "requests": 1,
+        "input_tokens": 6521,
+        "output_tokens": 1645,
+        "cost_usd": 0.001475
+      }
+    },
+    "tests_passed": 2,
+    "tests_total": 2,
+    "steps_passed": 10,
+    "steps_total": 10,
+    "failed_tests": [],
+    "axe_violations": 0,
+    "axe_serious": 0,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {}
+  }
+]

@@ -123,12 +123,22 @@ def test_single_agent_config_runs_only_builder_and_gate(world):
 
 def test_a_blocking_review_gets_one_fix(world):
     world.model(*TURN, *fix_turn(1))
-    world.reports = [report(True)]
+    world.reports = [report(True), report(True)]
     world.reviews = [qa.Review(findings=[qa.Finding(file="src/pages/Home.tsx", blocking=True, issue="An API key is in the code."),
                                          qa.Finding(blocking=False, issue="Could be prettier.")])]
     state = run_once("A page for my bakery", world.ctx())
     assert state["status"] == "done" and state["review_rounds"] == 1
-    assert kinds(world.log).count("review") == 1 and kinds(world.log).count("qa_round") == 1
+    assert kinds(world.log).count("review") == 1 and kinds(world.log).count("qa_round") == 2   # the fix is tested too
+    assert "Sweet Crumbs 1" in world.box.read_file("src/pages/Home.tsx")
+
+
+def test_a_review_fix_that_breaks_a_test_is_undone(world):
+    world.model(*TURN, *fix_turn(1))
+    world.reports = [report(True), report(False)]
+    world.reviews = [qa.Review(findings=[qa.Finding(blocking=True, issue="An API key is in the code.")])]
+    state = run_once("A page for my bakery", world.ctx())
+    assert state["status"] == "done" and kinds(world.log).count("review") == 1
+    assert "Sweet Crumbs 1" not in world.box.read_file("src/pages/Home.tsx") and "keep_best" in kinds(world.log)
 
 
 def test_a_fix_that_breaks_the_build_is_undone(tmp_path, world):

@@ -1554,9 +1554,15 @@ Playwright, axe and a vision judge plus a fresh-context Reviewer (D-480), the fu
 evaluation harness with 20 + 10 tasks and held-out tests (D-483), and the Phase 2 program checks, the static ones
 inside the Gate (D-484). Server files in `infra/`, `NOTICE`, and a CI workflow.
 
-Not done, and why: no evaluation run yet (the OpenRouter key in `.env` has expired; Google AI Studio answers but timed
-out often on 2026-12-25); Docker Desktop did not come up on the development machine, so `DockerSandbox`, the template's
+Not done, and why: no full evaluation run yet (at first the OpenRouter key had expired and Google AI Studio timed
+out often); Docker Desktop did not come up on the development machine, so `DockerSandbox`, the template's
 Dockerfile, `infra/` and the database tests (the new migration 0015 included) have not been run; no per-project
 database for Phase 2; no studio page, publish step, or pauses over the API for this flow. Details and the plan-to-code
 map: `agents/agentic/README.md`.
 
+
+First real builds (2026-12-25, OpenRouter key renewed): the bakery site built end to end in 112 s for $0.009, and
+showed the review-fix problem fixed in D-485. Small evaluation, 3 tasks (bakery, todo, academy-ur), held-out tests:
+full 3/3 built, all tests pass, 0 serious axe findings, $0.0058 and 70 s per task; single-agent 3/3 built, all tests
+pass, 0.33 serious axe findings per task, $0.0032 and 42 s per task. Three tasks is too few to compare the two;
+the results are in `eval/results/`. The full 20-task run and Lighthouse are still to do.

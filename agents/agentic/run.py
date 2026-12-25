@@ -188,7 +188,8 @@ def check_qa(state: RunState, config: RunnableConfig) -> dict:
         ctx.runlog.add("qa_round", ok=not report.tickets() and not report.problem, round=state["round"], sha=sha,
                        report=report.as_dict())
     best = state.get("best")
-    if state["build"]["gate_ok"] and (not best or rank > best["rank"]):
+    reviewed = state.get("review") is not None            # a review fix stays unless it broke a test (the judge is noisy)
+    if state["build"]["gate_ok"] and (not best or rank > best["rank"] or (reviewed and rank[0] >= best["rank"][0])):
         best = {"sha": sha, "rank": rank, "round": state["round"]}
     return {"qa": report.as_dict(), "best": best, "tickets": report.tickets(), "round": state["round"] + 1}
 
@@ -270,18 +271,21 @@ def _after_build(state: RunState, config: RunnableConfig) -> str:
 
 def _after_qa(state: RunState, config: RunnableConfig) -> str:
     cfg = _ctx(config).config
-    if state["tickets"] and state["round"] < cfg.limits.qa_rounds and not state["qa"].get("problem") and _ctx(config).left() > 0:
+    if state.get("review") is None and state["tickets"] and state["round"] < cfg.limits.qa_rounds and not state["qa"].get("problem") and _ctx(config).left() > 0:
         return "fix"
     return "keep_best"
 
 
 def _after_fix(state: RunState, config: RunnableConfig) -> str:
-    if state.get("review") is not None:                   # a fix after the review: no second QA
-        return "finish"
+    if state.get("review") is not None:                   # a fix after the review: QA once more, no more fixes
+        tested = state["build"]["gate_ok"] and state.get("qa") and _ctx(config).left() > 0
+        return "check_qa" if tested else "finish"
     return "check_qa" if state["build"]["gate_ok"] else "keep_best"
 
 
 def _after_best(state: RunState, config: RunnableConfig) -> str:
+    if state.get("review") is not None:
+        return "finish"
     return "check_review" if _ctx(config).config.agents.reviewer and state["build"]["gate_ok"] else "finish"
 
 

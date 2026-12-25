@@ -1,0 +1,98 @@
+[
+  {
+    "task": "bakery",
+    "lang": "en",
+    "config": "single-agent",
+    "project": "eval-20261225-142133-single-agent-bakery",
+    "status": "done",
+    "failure": "",
+    "checks": 1,
+    "qa_rounds": 0,
+    "requests": 8,
+    "tokens": 47554,
+    "cost_usd": 0.003758,
+    "seconds": 47.8,
+    "roles": {
+      "builder": {
+        "requests": 8,
+        "input_tokens": 42831,
+        "output_tokens": 4723,
+        "cost_usd": 0.003758
+      }
+    },
+    "tests_passed": 2,
+    "tests_total": 2,
+    "steps_passed": 11,
+    "steps_total": 11,
+    "failed_tests": [],
+    "axe_violations": 1,
+    "axe_serious": 1,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {}
+  },
+  {
+    "task": "todo",
+    "lang": "en",
+    "config": "single-agent",
+    "project": "eval-20261225-142133-single-agent-todo",
+    "status": "done",
+    "failure": "",
+    "checks": 1,
+    "qa_rounds": 0,
+    "requests": 7,
+    "tokens": 27187,
+    "cost_usd": 0.001819,
+    "seconds": 26.5,
+    "roles": {
+      "builder": {
+        "requests": 7,
+        "input_tokens": 25176,
+        "output_tokens": 2011,
+        "cost_usd": 0.001819
+      }
+    },
+    "tests_passed": 1,
+    "tests_total": 1,
+    "steps_passed": 9,
+    "steps_total": 9,
+    "failed_tests": [],
+    "axe_violations": 0,
+    "axe_serious": 0,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {}
+  },
+  {
+    "task": "academy-ur",
+    "lang": "ur",
+    "config": "single-agent",
+    "project": "eval-20261225-142133-single-agent-academy-ur",
+    "status": "done",
+    "failure": "",
+    "checks": 1,
+    "qa_rounds": 0,
+    "requests": 9,
+    "tokens": 56756,
+    "cost_usd": 0.003925,
+    "seconds": 51.0,
+    "roles": {
+      "builder": {
+        "requests": 9,
+        "input_tokens": 51772,
+        "output_tokens": 4984,
+        "cost_usd": 0.003925
+      }
+    },
+    "tests_passed": 2,
+    "tests_total": 2,
+    "steps_passed": 10,
+    "steps_total": 10,
+    "failed_tests": [],
+    "axe_violations": 0,
+    "axe_serious": 0,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {}
+  }
+]
