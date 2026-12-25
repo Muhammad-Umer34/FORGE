@@ -88,13 +88,29 @@ def route(state: RunState, ctx: Context) -> dict:
             "round": 0, "review_rounds": 0}
 
 
+def _pages_text(sandbox, limit: int = 24000) -> str:
+    """The site's plan and page code, so a question is answered from what the site really contains.
+    shortcut: cut at `limit` characters, pages first; a very large site is answered from its first pages only."""
+    wanted = [f for f in sandbox.list_files() if f == "spec/sitemap.json" or f == "src/App.tsx" or f.startswith("src/pages/")]
+    parts, used = [], 0
+    for rel in sorted(wanted, key=lambda f: (not f.startswith("spec/"), f)):
+        text = sandbox.read_file(rel)[: max(0, limit - used)]
+        if not text:
+            break
+        parts.append(f"--- {rel} ---\n{text}")
+        used += len(text)
+    return "\n\n".join(parts)
+
+
 def answer(state: RunState, ctx: Context) -> dict:
     """A question gets an answer, not a build."""
     with ctx.runlog.role("router"):
         try:
             text, _ = gateway.call_text(TASKS["router"], "Answer the owner's question about their website in a few "
-                                        "plain sentences. You cannot change the site in this answer.",
-                                        f"{builder.site_overview(ctx.sandbox)}\n\nThe question:\n{state['message']}", ctx.left())
+                                        "plain sentences. You cannot change the site in this answer. Write plain text: "
+                                        "no Markdown, no asterisks, no code, no file names.",
+                                        f"{builder.site_overview(ctx.sandbox)}\n\n{_pages_text(ctx.sandbox)}\n\n"
+                                        f"The question:\n{state['message']}", ctx.left())
         except gateway.ModelCallError as error:
             return _fail(ctx, f"The question could not be answered: {str(error)[:200]}")
     return {"status": "answered", "summary": text.strip()}
@@ -254,7 +270,9 @@ def finish(state: RunState, ctx: Context) -> dict:
         built = {**built, "gate_ok": True}
     ctx.sandbox.commit("Run finished")
     if built.get("gate_ok"):
-        result = {"status": "done", "summary": state.get("summary") or "The site was built."}
+        early = (f"The site builds, but the builder stopped early ({built['reason']}), so the request may be only "
+                 "partly done. Check the preview and ask again for anything that is missing.")
+        result = {"status": "done", "summary": state.get("summary") or (early if built.get("reason") else "The site was built.")}
     else:
         result = {"status": "failed", "failure": "The site does not build: " + (built.get("reason") or "the check did not pass")}
     ctx.runlog.add("finished", role="run", ok=result["status"] == "done", **result, totals=ctx.runlog.totals())

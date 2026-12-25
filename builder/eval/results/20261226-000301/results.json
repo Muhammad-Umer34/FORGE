@@ -1,0 +1,234 @@
+[
+  {
+    "task": "bakery",
+    "lang": "en",
+    "config": "single-agent",
+    "project": "eval-20261226-000301-single-agent-bakery",
+    "run_id": "cdf16c69a521",
+    "status": "done",
+    "failure": "",
+    "checks": 1,
+    "qa_rounds": 0,
+    "requests": 11,
+    "tokens": 70570,
+    "cost_usd": 0.004127,
+    "seconds": 65.7,
+    "roles": {
+      "builder": {
+        "requests": 11,
+        "input_tokens": 65581,
+        "output_tokens": 4989,
+        "cost_usd": 0.004127
+      }
+    },
+    "tests_passed": 2,
+    "tests_total": 2,
+    "steps_passed": 11,
+    "steps_total": 11,
+    "failed_tests": [],
+    "axe_violations": 1,
+    "axe_serious": 1,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {
+      "mobile": {
+        "performance": 100,
+        "accessibility": 95,
+        "best-practices": 100,
+        "seo": 91
+      },
+      "desktop": {
+        "performance": 100,
+        "accessibility": 95,
+        "best-practices": 100,
+        "seo": 91
+      }
+    }
+  },
+  {
+    "task": "bakery",
+    "lang": "en",
+    "config": "full",
+    "project": "eval-20261226-000301-full-bakery",
+    "run_id": "3077b48dea4e",
+    "status": "done",
+    "failure": "",
+    "checks": 1,
+    "qa_rounds": 3,
+    "requests": 30,
+    "tokens": 186016,
+    "cost_usd": 0.013411,
+    "seconds": 228.7,
+    "roles": {
+      "router": {
+        "requests": 1,
+        "input_tokens": 359,
+        "output_tokens": 77,
+        "cost_usd": 7.4e-05
+      },
+      "planner": {
+        "requests": 1,
+        "input_tokens": 1373,
+        "output_tokens": 1515,
+        "cost_usd": 0.000929
+      },
+      "builder": {
+        "requests": 24,
+        "input_tokens": 145920,
+        "output_tokens": 8110,
+        "cost_usd": 0.008187
+      },
+      "qa": {
+        "requests": 3,
+        "input_tokens": 16254,
+        "output_tokens": 1645,
+        "cost_usd": 0.002448
+      },
+      "reviewer": {
+        "requests": 1,
+        "input_tokens": 9021,
+        "output_tokens": 1742,
+        "cost_usd": 0.001773
+      }
+    },
+    "tests_passed": 2,
+    "tests_total": 2,
+    "steps_passed": 11,
+    "steps_total": 11,
+    "failed_tests": [],
+    "axe_violations": 0,
+    "axe_serious": 0,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {
+      "mobile": {
+        "performance": 100,
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 91
+      },
+      "desktop": {
+        "performance": 100,
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 91
+      }
+    }
+  },
+  {
+    "task": "todo",
+    "lang": "en",
+    "config": "single-agent",
+    "project": "eval-20261226-000301-single-agent-todo",
+    "run_id": "8991da7187a3",
+    "status": "done",
+    "failure": "",
+    "checks": 1,
+    "qa_rounds": 0,
+    "requests": 6,
+    "tokens": 22715,
+    "cost_usd": 0.001772,
+    "seconds": 27.9,
+    "roles": {
+      "builder": {
+        "requests": 6,
+        "input_tokens": 20812,
+        "output_tokens": 1903,
+        "cost_usd": 0.001772
+      }
+    },
+    "tests_passed": 1,
+    "tests_total": 1,
+    "steps_passed": 9,
+    "steps_total": 9,
+    "failed_tests": [],
+    "axe_violations": 0,
+    "axe_serious": 0,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {
+      "mobile": {
+        "performance": 100,
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 91
+      },
+      "desktop": {
+        "performance": 100,
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 91
+      }
+    }
+  },
+  {
+    "task": "todo",
+    "lang": "en",
+    "config": "full",
+    "project": "eval-20261226-000301-full-todo",
+    "run_id": "d27b5dcd7b8b",
+    "status": "done",
+    "failure": "",
+    "checks": 1,
+    "qa_rounds": 1,
+    "requests": 12,
+    "tokens": 50022,
+    "cost_usd": 0.004521,
+    "seconds": 69.1,
+    "roles": {
+      "router": {
+        "requests": 1,
+        "input_tokens": 335,
+        "output_tokens": 169,
+        "cost_usd": 0.000118
+      },
+      "planner": {
+        "requests": 1,
+        "input_tokens": 1349,
+        "output_tokens": 1492,
+        "cost_usd": 0.000768
+      },
+      "builder": {
+        "requests": 8,
+        "input_tokens": 35986,
+        "output_tokens": 2305,
+        "cost_usd": 0.002249
+      },
+      "qa": {
+        "requests": 1,
+        "input_tokens": 2218,
+        "output_tokens": 314,
+        "cost_usd": 0.000379
+      },
+      "reviewer": {
+        "requests": 1,
+        "input_tokens": 4801,
+        "output_tokens": 1053,
+        "cost_usd": 0.001007
+      }
+    },
+    "tests_passed": 1,
+    "tests_total": 1,
+    "steps_passed": 9,
+    "steps_total": 9,
+    "failed_tests": [],
+    "axe_violations": 0,
+    "axe_serious": 0,
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {
+      "mobile": {
+        "performance": 100,
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 91
+      },
+      "desktop": {
+        "performance": 100,
+        "accessibility": 100,
+        "best-practices": 100,
+        "seo": 91
+      }
+    }
+  }
+]

@@ -1,0 +1,5 @@
+project,task,config,judge,rater_1,rater_2
+eval-20261226-000301-single-agent-bakery,bakery,single-agent,,,
+eval-20261226-000301-full-bakery,bakery,full,4,,
+eval-20261226-000301-single-agent-todo,todo,single-agent,,,
+eval-20261226-000301-full-todo,todo,full,4,,

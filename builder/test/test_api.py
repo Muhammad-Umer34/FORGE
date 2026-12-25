@@ -172,3 +172,11 @@ def test_too_many_sign_in_tries_are_slowed(studio):
     for _ in range(10):
         studio.post("/api/auth/login", json={"email": "x@example.com", "password": "nope-nope"})
     assert studio.post("/api/auth/login", json={"email": "x@example.com", "password": "nope-nope"}).status_code == 429
+
+
+def test_quick_mode_uses_the_router_only_once_a_site_exists():
+    """So "which pages do I have?" on a quick-built site is answered, and the first build stays the plain baseline."""
+    from lib.api.app import RunBody, _config
+    body = RunBody(message="Which pages does my site have?", mode="quick")
+    assert _config(body, has_site=True).agents.router and not _config(body, has_site=False).agents.router
+    assert not _config(body, has_site=True).agents.planner

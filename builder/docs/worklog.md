@@ -28,6 +28,20 @@ Tests: 173 server tests pass (with the check database on), 21 studio tests pass.
 Not done: the AWS server (postponed), a real publish (no token), the Supabase/Neon spike, hand scores by two people,
 hidden exploit tests written by someone else, a re-run of the 20-task evaluation on this standalone code.
 
+## 2026-12-26: tried everything that was only written
+
+| what | result |
+|---|---|
+| `cli/run.py`, one site, single agent | done, 100 s, $0.0055 |
+| Docker sandbox (`builder-site` image built, one site built and checked in a container) | done, 59 s, $0.0031 |
+| `eval/run.py --only bakery,todo --lighthouse`, both configs interleaved | 4 of 4 built, all held-out tests pass; Lighthouse phone and desktop: performance 100, accessibility 95 to 100 |
+| `eval/agreement.py sheet` | sheet written with the judge's scores |
+| studio: quick build, question, rename, Code tab, delete, phone size, sign-in kept after restart | work |
+
+Fixed from these: a question on a quick-built site was treated as a change (the Router is now on once a site
+exists); answers now read the page code and come as plain text; the search step showed an empty term; a build that
+ran out of steps now says so instead of "The site was built."
+
 ## Earlier entries
 
 

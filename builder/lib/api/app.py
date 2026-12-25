@@ -173,10 +173,11 @@ class RenameBody(BaseModel):
     name: str = Field(min_length=1, max_length=80)
 
 
-def _config(body: RunBody) -> AgenticConfig:
+def _config(body: RunBody, has_site: bool = False) -> AgenticConfig:
     """The studio's two modes are two run configs, the same two the evaluation compares."""
     if body.mode == "quick":
         config = single_agent()
+        config.agents.router = has_site      # so a question about a built site is answered, not treated as a change
     else:
         config = AgenticConfig(name="full", agents=Agents(questions=body.questions), approve="ask")
     config.sandbox = settings.SANDBOX
@@ -195,7 +196,8 @@ def _start_run(project_id: str, user: dict, body: RunBody) -> dict:
         raise fail(409, "This project already has a build in progress. Wait for it to finish, or stop it.")
     run_id, now = uuid.uuid4().hex[:12], db.now()
     db.run("INSERT INTO runs (id, project_id, user_id, message, status, config, created_at, queued_at) VALUES (?,?,?,?,?,?,?,?)",
-           run_id, project_id, user["id"], body.message.strip(), "queued", _config(body).model_dump_json(), now, now)
+           run_id, project_id, user["id"], body.message.strip(), "queued",
+           _config(body, (settings.PROJECTS / project_id / "dist").is_dir()).model_dump_json(), now, now)
     db.run("UPDATE projects SET updated_at = ? WHERE id = ?", now, project_id)
     worker.enqueue(run_id)
     return _run_view(db.one("SELECT * FROM runs WHERE id = ?", run_id))

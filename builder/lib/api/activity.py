@@ -1,7 +1,7 @@
 """Run-log events as short plain sentences for the studio's activity list. An event with no line here is detail the
 owner does not need (single model calls, the Builder's own notes); it stays in the full log."""
 
-_TOOL = {"view": "Read {path}", "search": "Searched the code for \u201c{pattern}\u201d", "edit": "Edited {path}",
+_TOOL = {"view": "Read {path}", "search": "Searched the code for \u201c{query}\u201d", "edit": "Edited {path}",
          "write": "Wrote {path}", "install": "Added packages", "plan": "Wrote its to-do list",
          "list_files": "Looked at the file list", "complete": "Said the work is finished"}
 STAGES = ("understand", "plan", "build", "test", "review")       # the steps shown at the top of a run

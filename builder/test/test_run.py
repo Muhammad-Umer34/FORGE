@@ -163,8 +163,10 @@ def test_edit_skips_planner_and_qa_and_question_gets_an_answer(world, monkeypatc
     state = run_once('Change "Home" to say hello', world.ctx(has_site=True))
     assert state["status"] == "done" and "Spec" not in world.structured and "qa_round" not in kinds(world.log)
     world.route = planner.Route(kind="question")
-    monkeypatch.setattr(gateway, "call_text", lambda task, system, user, budget_usd=None: ("It has one page.", gateway.CallUsage()))
+    asked = []
+    monkeypatch.setattr(gateway, "call_text", lambda task, system, user, budget_usd=None: (asked.append(user), ("It has one page.", gateway.CallUsage()))[1])
     assert run_once("How many pages?", world.ctx(has_site=True)) ["summary"] == "It has one page."
+    assert "--- src/pages/Home.tsx ---" in asked[0]          # answered from the page code, not the file list alone
 
 
 def test_pasted_keys_never_reach_a_model(world):
