@@ -1566,3 +1566,14 @@ showed the review-fix problem fixed in D-485. Small evaluation, 3 tasks (bakery,
 full 3/3 built, all tests pass, 0 serious axe findings, $0.0058 and 70 s per task; single-agent 3/3 built, all tests
 pass, 0.33 serious axe findings per task, $0.0032 and 42 s per task. Three tasks is too few to compare the two;
 the results are in `eval/results/`. The full 20-task run and Lighthouse are still to do.
+
+Full frontend evaluation (2026-12-25, `eval/results/20261225-151140/`, 20 tasks, held-out tests, one pinned model per
+role, one build per task and config):
+
+| config | built | all tests pass | test pass rate | serious axe findings per task | cost per task | seconds per task |
+|---|---|---|---|---|---|---|
+| single-agent | 20/20 | 16/20 | 0.85 | 1.05 | $0.0036 | 46 |
+| full | 20/20 | 20/20 | 1.00 | 0.10 | $0.0112 | 155 |
+
+The four single-agent misses (tip, blog, gallery, quiz) are exact-wording or link-name misses against the held-out
+tests. One build per cell, so no variance estimate; Lighthouse and the 10 backend tasks were not run.
