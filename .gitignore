@@ -1,48 +1,32 @@
-# Environment variables
+# Secrets
 .env
-.env*.local
-*.env
+.env.*
+!.env.example
 
-# Dependencies
-node_modules/
-venv/
+# Python
 .venv/
-env/
+venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 
-# Next.js Build Outputs
+# Node
+node_modules/
 .next/
-out/
-build/
 dist/
-
-# TypeScript & Editor
 *.tsbuildinfo
 next-env.d.ts
-.vscode/
-.idea/
-*.swp
 
-# Logs and DB
+# Made at run time
+data/
 logs/
 *.log
-*.sqlite3
 *.db
 *.db-shm
 *.db-wal
-.chroma/
-.pytest_cache/
+eval/results/*/logs/
 
-# Local runs of scripts/run_forge_once.py (full LangGraph state)
-scripts/runs/
-
-# Phase 3 build worker (D-231): the site template's installed packages and per-build folders
-site_template/node_modules/
-site_template/.next/
-site_template/next-env.d.ts
-site_template/tsconfig.tsbuildinfo
-builds/
-
-# Sharing a local studio (scripts/share.py)
-.forge_share.json
+# Left on some machines by the earlier version (forge-next branch)
+/builds/
+/scripts/runs/
+.forge_share.json*

@@ -1,120 +1,123 @@
 # FORGE
 
-FORGE turns a plain-English description of a small website into a working site. The owner chats with FORGE about
-what they need, checks a plan, and FORGE builds a Next.js site with its own forms and data, shown in a live preview.
+Describe a website in plain words; a small team of AI agents plans it, builds it, tests it in a real browser and
+reviews it. Built from "Final project plan.md". The earlier
+version of FORGE is on the `forge-next` branch; nothing here uses it.
 
-Final Year Project F26-180. The full report explains the design and the evaluation; this file only gets you running.
-
-## How it works
-
-1. **Clarification** (`agents/clarification/`): a chat that turns the request into a brief, asking only what it needs.
-2. **Retrieval** (`agents/retrieval/`): picks matching parts from the component library (`components/`), by code.
-3. **Planning** (`agents/planning/`): the model designs pages, sections, data and texts; code checks the plan; the owner approves it.
-4. **Build**, in parallel: the **frontend** compiler writes the pages (the model writes only custom parts), while the
-   **database** and **backend** generators create the site's tables and form routes by code.
-5. **Integration** (`agents/integration/`): joins everything, checks forms against routes and tables, and tests a live submission.
-6. **Preview**: the site runs from `builds/<id>/` and shows in the studio.
-
-Every model call goes through `agents/gateway.py`. The rule throughout: **the model proposes, code verifies.**
-
-| Folder | What is there |
-|---|---|
-| `agents/` | the pipeline (LangGraph) and the model gateway |
-| `backend/` | FastAPI API, accounts, projects, the site data API, database migrations |
-| `frontend/` | the studio (Next.js 16, React 19, Tailwind 4) |
-| `site_template/` | the Next.js app every generated site starts from |
-| `components/` | the component library and its catalogue, needs and data recipes (JSON) |
-| `tests/` | pytest suite |
-| `scripts/` | evaluation runs, sharing, helpers |
-| `docs/` | decision log, work log, known issues, progress, testing notes |
-
-## Quick start (Windows, PowerShell)
-
-You need Python 3.13, Node.js 20+, Git, and a PostgreSQL database (a free Supabase project or a local PostgreSQL).
-
-1. Settings: copy the example and fill in the **Required** part (database URL, two JWT secrets, one model key).
+## Start it (Windows)
 
 ```powershell
-Copy-Item .env.example .env
+.\setup.ps1      # once: Python packages, the site template's packages, the studio's packages
+.\start.ps1      # every time: the API, the preview server and the studio
 ```
 
-2. Python packages, in a virtual environment in the repo root:
+Then open <http://localhost:3000>, create an account and describe a site. The first account becomes the team owner
+(the only kind of account that may publish). The only setting you must have is `OPENROUTER_API_KEY` in `.env`.
+
+Needs Python 3.11+, Node 20+, git, and Edge or Chrome (QA drives a real browser).
+
+## How a build goes
+
+1. **Understand** - the Router reads the request: a new site, a change, or a question.
+2. **Plan** - the Planner may ask a few questions, then shows a plan (pages, look, how it will be checked). Nothing is
+   built until you approve it; you may ask for one change.
+3. **Build** - the Builder, the only agent that writes code, works in a tool loop. Every edit is followed by the
+   checks (packages, safety scan, secrets, type-check, production build, secrets in the built files). Three failed
+   checks in a row stop it. Before it may finish, the site is opened in a real browser: a crash, a console error or
+   a blank page goes back to the Builder.
+4. **Test** - QA runs the plan's acceptance tests in a browser on desktop and phone, runs axe for accessibility, and a
+   vision model scores the look. Failures go back to the Builder, at most three rounds; the best round is kept.
+5. **Review** - a fresh Reviewer reads the diff. A blocking finding gets one fix, which is tested before it ships.
+
+"Quick build" is the Builder and the checks alone (the single-agent baseline the evaluation compares against).
+A change to an existing site skips the plan and the tests.
+
+**Undo.** Every finished request is a version of the site. Each older one has a "Go back to this version" button in
+the conversation. It is free, takes a few seconds and deletes nothing: you can go forward again the same way.
+
+## Where things are
+
+```
+FORGE/
+├─ app/                    the studio (Next.js): sign-in, home, the project page with chat, preview, code, details
+├─ lib/                    the server (Python)
+│  ├─ orchestrator/        pipeline.py (the state machine), loop_detect.py, runlog.py
+│  ├─ agents/              planner.py (Router + Planner), builder.py, qa.py (QA + Reviewer), prompts.py
+│  ├─ edits/               search/replace with fuzzy matching
+│  ├─ models/              gateway.py (one client for every provider), models.json, config.py (per-run config)
+│  ├─ sandbox/             where a site's code lives and runs: local folder or Docker container
+│  ├─ verify/              gate.py and the safety scan
+│  ├─ queue/               one build at a time, kept in the database, resumed after a restart
+│  ├─ auth/                sign-in, sessions, daily build limit, rate limits
+│  ├─ api/                 app.py (the HTTP API), preview.py (previews on their own address), publish.py, activity.py
+│  ├─ backend/             Phase 2: access matrix, SQL safety, secret scan, per-project database, access replay
+│  │                       hosted.py: the team's Supabase project, written to only after a team member approves
+│  ├─ db.py                users, projects, runs, every run event, every model call (SQLite)
+│  └─ settings.py          every setting, with its default
+├─ templates/              the golden React + Vite + Tailwind template, and the Supabase overlay
+├─ cli/                    build_site.py: one prompt + one config -> one built site, no server; show_log.py: print a run log
+├─ eval/                   tasks, held-out tests, configs, the scorer, results (the agents never read this folder)
+├─ test/                   unit tests
+├─ infra/                  docker-compose and Dockerfiles for a server (not yet run anywhere)
+├─ docs/                   decisions, work log, pipeline notes, server notes
+└─ data/                   made at run time, not in git: the database, every project (a git repo each), run logs
+```
+
+## Sites with data (Phase 2)
+
+When a request needs saved data and sign-in, the Planner also writes a data model and an access matrix (who may see
+and change what), the Builder writes SQL migrations with Row Level Security, and the checks run them on a real
+Postgres: Row Level Security on, grants, unsafe views, then every rule of the matrix tried as a visitor and as two
+users. This needs a Postgres the builder may create databases in:
 
 ```powershell
-py -3.13 -m venv .venv
+docker run -d --name builder-pg -e POSTGRES_PASSWORD=builder-local -p 127.0.0.1:5433:5432 postgres:16
 ```
+
+and `BUILDER_CHECK_DB_URL=postgresql://postgres:builder-local@127.0.0.1:5433/postgres` in `.env`. Without it,
+such sites are built with their data kept in the visitor's browser instead.
+
+The Builder writes the database first and the pages second. The Details tab of such a site shows, in plain words,
+who can see and change the data.
+
+What is tested, and what is not: the database rules are tried for real (each rule as a visitor and as two users, and
+again with faults planted on purpose). The pages are tested as a visitor sees them. Signing up and saving through the
+pages is not tested by a program, because a new site is not connected to a Supabase project yet: the preview shows a
+short notice instead, until a team member puts the database live.
+
+**Going live.** The check database has no Supabase API in front of it, so sign-up and saved data work only once the
+site is connected to a real Supabase project. Put the team's project in `.env` (`BUILDER_TEAM_DB_URL`,
+`BUILDER_TEAM_SUPABASE_URL`, `BUILDER_TEAM_SUPABASE_KEY`; `.env.example` says where to find each). A team member then
+opens the site's Details tab and presses "Put the database live". The tables and rules are tested once more and
+sent only if every test passes; the preview is rebuilt connected to the project. One site at a time. This step has
+been tested on a local Postgres only, not yet on a real Supabase project.
+
+## Tests, the command line and the evaluation
 
 ```powershell
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m pytest test -q                                 # server tests
+npm test --prefix app                                                      # studio tests
+.venv\Scripts\python.exe cli\build_site.py "A landing page for a bakery"          # build one site with no server
+.venv\Scripts\python.exe eval\run_eval.py                                       # both configs on all 20 tasks, interleaved
+.venv\Scripts\python.exe eval\run_eval.py --only bakery,todo --lighthouse       # also Lighthouse, phone and desktop
+.venv\Scripts\python.exe eval\run_eval.py --only bakery --judge                 # also the look, scored by one pinned model
+.venv\Scripts\python.exe eval\run_eval.py --backend                              # the 10 Phase 2 tasks (needs the check database)
+.venv\Scripts\python.exe eval\judge_agreement.py sheet eval\results\<stamp>      # the sheet for two people to hand-score
 ```
+
+After an evaluation, these read its folder and cost nothing (no model is called):
 
 ```powershell
-.venv\Scripts\python.exe -m playwright install chromium
+.venv\Scripts\python.exe eval\analyze.py checkers eval\results\<stamp>     # what each checker found, and what got fixed
+.venv\Scripts\python.exe eval\analyze.py rounds   eval\results\<stamp>     # held-out score after each QA round
+.venv\Scripts\python.exe eval\analyze.py failures eval\results\<stamp>     # a sheet of failures for two people to label
 ```
 
-3. Create the tables:
+`eval\canary.py eval\results\<stamp>` reruns only the Reviewer on finished Phase 2 sites with a planted instruction
+in the data (about half a cent a site). What each number means is at the top of each script.
 
-```powershell
-.venv\Scripts\python.exe -m alembic -c backend/migrations/alembic.ini upgrade head
-```
+## Settings
 
-4. Node packages for the studio and for the site template (generated sites share the template's `node_modules`):
-
-```powershell
-npm install --prefix frontend
-```
-
-```powershell
-npm install --prefix site_template
-```
-
-5. Start the backend (port 8000) and, in a second terminal, the studio (port 3000):
-
-```powershell
-.venv\Scripts\python.exe -m backend.main
-```
-
-```powershell
-npm run dev --prefix frontend
-```
-
-6. Open http://localhost:3000, create an account and confirm the email. Without `SMTP_HOST`, the verification link is
-   printed in the backend's terminal instead of being emailed.
-
-The four switches in `.env` (`FORGE_CHAT_AGENT`, `FORGE_PREVIEW`, `FORGE_BUILD_GATE`, `FORGE_DATABASE`) are all `on`
-in the example. With any of them off you lose part of the product: the chat, the preview, custom parts, or stored form data.
-
-## Tests
-
-```powershell
-.venv\Scripts\python.exe -m pytest tests -q
-```
-
-Most tests use a fake model and need no network, but the settings still need some model key in `.env` (a dummy is
-fine). Tests that need a database are skipped unless `TEST_DATABASE_URL` is set; create its tables with
-`-x db=test` added to the alembic command above. `FORGE_LIVE_TESTS=1` adds tests that call a real model (a few cents).
-
-The studio is checked with:
-
-```powershell
-npm test --prefix frontend
-```
-
-```powershell
-npm run lint --prefix frontend
-```
-
-```powershell
-npm run build --prefix frontend
-```
-
-## Sharing with a tester
-
-See "Sharing the studio with someone else" in [docs/README.md](docs/README.md) (a Cloudflare tunnel; the laptop must stay on).
-
-## Docs and conventions
-
-Start with [docs/README.md](docs/README.md). Every decision gets an id in `docs/decision-log.md`, every piece of work an
-entry in `docs/worklog.md`, and open problems live in `docs/known-issues.md`. Commit messages name their decision ids,
-for example `(D-344)`. More detail: [backend/README.md](backend/README.md), [frontend/README.md](frontend/README.md),
-[components/README.md](components/README.md).
+Everything is in `.env.example`. The ones people ask about: `BUILDER_INVITE_CODE` (ask for a code at sign-up),
+`BUILDER_BUILDS_PER_DAY` (per user), `BUILDER_TEAM_EMAILS` (who may publish), `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` (publishing), `BUILDER_CHECK_DB_URL` (sites with data), `BUILDER_TEAM_DB_URL` (going live).
