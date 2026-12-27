@@ -1,6 +1,7 @@
 """The studio's API on a throwaway database, with the build itself faked: sign-in, who may see what, the queue, the
 two pauses, a restart between them, cancel, quotas, zip and publish."""
 import json
+import re
 import time
 
 import pytest
@@ -20,6 +21,7 @@ def studio(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "DB_PATH", tmp_path / "t.db")
     monkeypatch.setattr(settings, "PROJECTS", tmp_path / "projects")
     monkeypatch.setattr(settings, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(settings, "QUICK_BUILD", True)                     # builds without pauses, for the short tests
     monkeypatch.setattr(api.gateway, "key_problem", lambda: "")
     auth._recent.clear()
 
@@ -79,6 +81,82 @@ def test_sign_in_rules(studio):
     assert studio.post("/api/auth/login", json={"email": "a@example.com", "password": "wrong-one"}).status_code == 400
     assert studio.post("/api/auth/login", json={"email": "A@Example.com", "password": "long-enough"}).json()["email"] == "a@example.com"
     assert "password" not in json.dumps(studio.get("/api/me").json())
+
+
+@pytest.fixture
+def inbox(monkeypatch):
+    """Email is on, and the messages land here."""
+    sent = []
+    monkeypatch.setattr(settings, "SMTP_HOST", "mail.test")
+    monkeypatch.setattr(auth.mailer, "deliver", sent.append)
+    return sent
+
+
+def token_in(mail) -> str:
+    return re.search(r"#(\S+)", mail.get_body(("plain",)).get_content())[1]
+
+
+def sign_in(client, password="long-enough"):
+    return client.post("/api/auth/login", json={"email": "a@example.com", "password": password})
+
+
+def test_a_new_account_confirms_its_email_first(studio, inbox):
+    assert sign_up(studio).json() == {"confirm_email": True} and studio.get("/api/me").status_code == 401
+    assert sign_in(studio).status_code == 403
+    first = token_in(inbox[0])
+    studio.post("/api/auth/resend", json={"email": "a@example.com"})
+    assert studio.post("/api/auth/confirm", json={"token": first}).status_code == 400          # the newer link replaced it
+    second = token_in(inbox[1])
+    assert db.one("SELECT 1 FROM email_links WHERE token_hash = ?", second) is None            # only a hash is stored
+    assert studio.post("/api/auth/reset", json={"token": second, "password": "another-one"}).status_code == 400   # wrong kind
+    assert studio.post("/api/auth/confirm", json={"token": second}).status_code == 200
+    assert studio.post("/api/auth/confirm", json={"token": second}).status_code == 400         # works once
+    assert sign_in(studio).status_code == 200
+
+
+def test_a_password_reset_signs_out_everywhere(studio, inbox):
+    sign_up(studio)
+    studio.post("/api/auth/confirm", json={"token": token_in(inbox[0])})
+    sign_in(studio)
+    other = TestClient(api.app)                                          # a second device, still signed in
+    other.cookies = studio.cookies
+    assert studio.post("/api/auth/forgot", json={"email": "nobody@example.com"}).json() == {"ok": True} and len(inbox) == 1
+    studio.post("/api/auth/forgot", json={"email": "a@example.com"})
+    token = token_in(inbox[1])
+    assert studio.post("/api/auth/reset", json={"token": token, "password": "short"}).status_code == 400          # the link survives
+    for _ in range(6):
+        locked = sign_in(studio, "wrong-one")
+    assert locked.status_code == 423
+    fresh = TestClient(api.app)
+    assert fresh.post("/api/auth/reset", json={"token": token, "password": "another-one"}).json()["email"] == "a@example.com"
+    assert fresh.get("/api/me").status_code == 200 and other.get("/api/me").status_code == 401
+    assert sign_in(studio).status_code == 400 and sign_in(studio, "another-one").status_code == 200               # unlocked
+    db.run("UPDATE users SET confirmed = 1")
+    studio.post("/api/auth/forgot", json={"email": "a@example.com"})
+    db.run("UPDATE email_links SET expires_at = '2020-01-01'")
+    assert studio.post("/api/auth/reset", json={"token": token_in(inbox[2]), "password": "third-one-x"}).status_code == 400
+
+
+def test_wrong_passwords_lock_the_account_for_that_address(studio):
+    sign_up(studio)
+    assert [sign_in(studio, "wrong-one").status_code for _ in range(6)] == [400] * 5 + [423]
+    assert sign_in(studio).status_code == 423                            # also with the right password
+    assert auth.login("a@example.com", "long-enough", "elsewhere")       # the owner, from another address, still gets in
+
+
+def test_an_older_database_keeps_its_accounts(studio, inbox):
+    import sqlite3
+    old = sqlite3.connect(settings.DB_PATH)
+    old.execute("CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password_hash TEXT NOT NULL, "
+                "is_team INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)")
+    old.execute("INSERT INTO users VALUES ('u1', 'a@example.com', 'Ann', ?, 1, '2026-01-01')", (auth.hash_password("long-enough"),))
+    old.commit(); old.close()
+    assert sign_in(studio).json()["id"] == "u1"
+
+
+def test_without_email_settings_nothing_is_asked(studio):
+    assert studio.get("/api/health").json()["email_ready"] is False
+    assert studio.post("/api/auth/forgot", json={"email": "a@example.com"}).status_code == 503
 
 
 def test_invite_code_is_asked_only_when_set(studio, monkeypatch):
@@ -187,12 +265,23 @@ def test_too_many_sign_in_tries_are_slowed(studio):
     assert studio.post("/api/auth/login", json={"email": "x@example.com", "password": "nope-nope"}).status_code == 429
 
 
-def test_quick_mode_uses_the_router_only_once_a_site_exists():
+def test_quick_mode_uses_the_router_only_once_a_site_exists(monkeypatch):
     """So "which pages do I have?" on a quick-built site is answered, and the first build stays the plain baseline."""
     from lib.api.app import RunBody, _config
+    monkeypatch.setattr(settings, "QUICK_BUILD", True)
     body = RunBody(message="Which pages does my site have?", mode="quick")
     assert _config(body, has_site=True).agents.router and not _config(body, has_site=False).agents.router
     assert not _config(body, has_site=True).agents.planner
+
+
+def test_quick_build_switched_off_sends_everything_to_the_full_team(studio, monkeypatch):
+    monkeypatch.setattr(settings, "QUICK_BUILD", False)
+    sign_up(studio)
+    assert studio.get("/api/me").json()["quick_build"] is False
+    run = studio.post("/api/projects", json={"message": "A page", "mode": "quick", "questions": False}).json()["run"]
+    assert run["mode"] == "full"
+    drain()
+    assert studio.get(f"/api/runs/{run['id']}").json()["waiting"] == "plan"
 
 
 def test_the_owner_can_go_back_to_an_earlier_version(studio):

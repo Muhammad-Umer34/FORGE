@@ -35,9 +35,9 @@ export function siteStatus(project: Pick<Project, "last_status" | "built">): { l
     case "running":
       return { label: "Building", tone: "busy" };
     case "waiting":
-      return { label: "Waiting for you", tone: "warn" };
+      return { label: "Needs you", tone: "warn" };
     case "failed":
-      return { label: "Could not build", tone: "bad" };
+      return { label: "Failed", tone: "bad" };
     case "cancelled":
       return { label: "Stopped", tone: "neutral" };
     default:

@@ -5,14 +5,13 @@ import { api, errorText } from "@/lib/api";
 import { ErrorNote, Loading } from "./ui";
 
 /** Remount with a new `key` after each build so the list and the open file are fresh. */
-export function CodePane({ projectId, built }: { projectId: string; built: boolean }) {
+export function CodePane({ projectId }: { projectId: string }) {
   const [files, setFiles] = useState<string[] | null>(null);
   const [path, setPath] = useState("");
   const [file, setFile] = useState<{ path: string; content: string } | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!built) return;
     let active = true;
     api
       .files(projectId)
@@ -25,7 +24,7 @@ export function CodePane({ projectId, built }: { projectId: string; built: boole
     return () => {
       active = false;
     };
-  }, [projectId, built]);
+  }, [projectId]);
 
   useEffect(() => {
     if (!path) return;
@@ -38,10 +37,6 @@ export function CodePane({ projectId, built }: { projectId: string; built: boole
       active = false;
     };
   }, [projectId, path]);
-
-  if (!built) {
-    return <p className="p-8 text-center text-muted">The code of your site appears here after the first successful build.</p>;
-  }
 
   const lines = file?.path === path ? file.content.split("\n") : null;
 

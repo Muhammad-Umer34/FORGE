@@ -5,90 +5,128 @@ import type { Plan } from "@/lib/types";
 import { Button } from "./ui";
 
 const SHOWN_TESTS = 4;
-const COLOURS = ["primary", "secondary", "accent", "background", "foreground"] as const;
+const COLOURS = ["background", "primary", "secondary", "accent", "foreground"] as const;
+const COUNT = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
+
+const count = (n: number, word: string) => `${COUNT[n] ?? n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Black or white, whichever is easier to read on this "#rrggbb" colour. */
+function textOn(colour: string): string {
+  const [r, g, b] = [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16));
+  return r * 0.299 + g * 0.587 + b * 0.114 > 150 ? "#000" : "#fff";
+}
+
+/** A small sample of the planned site in its own colours and fonts, with the whole palette underneath. */
+function LookSample({ plan }: { plan: Plan }) {
+  const { look } = plan;
+  const page = plan.pages[0];
+  return (
+    <div className="overflow-hidden rounded-xl border border-line">
+      <div
+        aria-hidden
+        className="p-5.5"
+        style={{ background: look.background, color: look.foreground, fontFamily: `"${look.body_font}", var(--font-sans)` }}
+      >
+        <p className="text-[26px] leading-tight font-semibold" style={{ fontFamily: `"${look.heading_font}", var(--font-sans)` }}>
+          {page?.title}
+        </p>
+        <p className="mt-2 line-clamp-2 text-[15px]">{look.tone}</p>
+        <span
+          className="mt-3.5 inline-block rounded-md px-4.5 py-2 text-[15px]"
+          style={{ background: look.primary, color: textOn(look.primary) }}
+        >
+          Button
+        </span>
+      </div>
+      <ul aria-label="Colours" className="flex h-10 border-t border-line">
+        {COLOURS.map((name) => (
+          <li key={name} title={`${name}: ${look[name]}`} className="flex-1 first:flex-2" style={{ background: look[name] }}>
+            <span className="sr-only">
+              {name} <span>{look[name]}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export function PlanCard({
   plan,
   changesLeft,
   busy,
   onDecide,
-  onStop,
 }: {
   plan: Plan;
   /** 0 means asking for a change is no longer possible. */
   changesLeft: number;
   busy: boolean;
   onDecide: (approved: boolean, change: string) => void;
-  onStop: () => void;
 }) {
   const [asking, setAsking] = useState(false);
   const [change, setChange] = useState("");
   const [allTests, setAllTests] = useState(false);
+  const only = plan.pages.length === 1 ? plan.pages[0] : null;
   const tests = allTests ? plan.tests : plan.tests.slice(0, SHOWN_TESTS);
 
   return (
-    <div className="rounded-xl border border-warn/40 bg-warn-soft/60 p-4">
-      <h3 className="font-semibold">Here is the plan</h3>
-      <p className="hint">Nothing is built until you approve it.</p>
+    <section className="flex flex-col gap-6.5">
+      <div>
+        <h2 className="text-xl font-bold tracking-tight @xl:text-[28px] @xl:leading-tight">Here is the plan</h2>
+        <p className="mt-1 text-muted">Nothing is built until you approve it.</p>
+      </div>
 
-      <h4 className="mt-4 text-sm font-semibold">Pages</h4>
-      <ul className="mt-2 flex flex-col gap-2">
-        {plan.pages.map((page) => (
-          <li key={page.route} className="rounded-lg border border-line bg-white p-3">
-            <p className="font-medium">
-              {page.title} <span className="font-mono text-sm font-normal text-muted">{page.route}</span>
-            </p>
-            <p className="text-sm text-muted">{page.purpose}</p>
-            {page.sections.length > 0 && (
-              <ul aria-label={`Sections of ${page.title}`} className="mt-2 flex flex-wrap gap-1.5">
-                {page.sections.map((section) => (
-                  <li key={section} className="rounded-md bg-paper px-2 py-0.5 text-xs text-muted">
+      <div className="grid gap-x-12 gap-y-7 @2xl:grid-cols-2">
+        <div>
+          <h3 className="mb-2 text-lg font-bold">
+            {only ? `One page, ${count(only.sections.length, "section").toLowerCase()}` : count(plan.pages.length, "page")}
+          </h3>
+          {only && <p className="mb-2.5 text-[15px] text-muted">{only.purpose}</p>}
+          <ul className="border-t border-line">
+            {only
+              ? only.sections.map((section) => (
+                  <li key={section} className="border-b border-line py-2.5 font-semibold">
                     {section}
                   </li>
+                ))
+              : plan.pages.map((page) => (
+                  <li key={page.route} className="border-b border-line py-2.5">
+                    <p className="font-semibold">
+                      {page.title} <span className="font-mono text-sm font-normal text-muted">{page.route}</span>
+                    </p>
+                    <p className="text-[15px] text-muted">{page.purpose}</p>
+                    {page.sections.length > 0 && <p className="text-[15px] text-muted">{page.sections.join(", ")}</p>}
+                  </li>
                 ))}
-              </ul>
-            )}
-          </li>
-        ))}
-      </ul>
-
-      <h4 className="mt-4 text-sm font-semibold">The look</h4>
-      <div className="mt-2 rounded-lg border border-line bg-white p-3 text-sm">
-        <ul className="flex flex-wrap gap-x-4 gap-y-2">
-          {COLOURS.map((name) => (
-            <li key={name} className="flex items-center gap-2">
-              <span aria-hidden className="size-6 rounded-md border border-line" style={{ background: plan.look[name] }} />
-              <span>
-                <span className="block capitalize">{name}</span>
-                <span className="block font-mono text-xs text-muted">{plan.look[name]}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-3">
-          <span className="text-muted">Headings:</span> {plan.look.heading_font}
-          <span className="ml-4 text-muted">Text:</span> {plan.look.body_font}
-        </p>
-        <p>
-          <span className="text-muted">Tone:</span> {plan.look.tone}
-        </p>
+          </ul>
+        </div>
+        <div>
+          <h3 className="mb-2 text-lg font-bold">The look</h3>
+          <LookSample plan={plan} />
+          <p className="mt-2.5 text-[15px] text-muted">
+            {plan.look.heading_font === plan.look.body_font
+              ? `${plan.look.heading_font} for headings and text.`
+              : `${plan.look.heading_font} for headings, ${plan.look.body_font} for text.`}{" "}
+            {plan.look.tone}
+          </p>
+        </div>
       </div>
 
       {plan.data && plan.data.length > 0 && (
-        <>
-          <h4 className="mt-4 text-sm font-semibold">Who can see and change the data</h4>
-          <ul className="mt-2 list-disc pl-5 text-sm">
+        <div>
+          <h3 className="mb-2 text-lg font-bold">Who can see and change the data</h3>
+          <ul className="list-disc pl-5">
             {plan.data.map((rule) => (
               <li key={rule}>{rule}</li>
             ))}
           </ul>
-        </>
+        </div>
       )}
 
       {plan.tests.length > 0 && (
-        <>
-          <h4 className="mt-4 text-sm font-semibold">How it will be checked</h4>
-          <ul className="mt-2 list-disc pl-5 text-sm">
+        <div>
+          <h3 className="mb-2 text-lg font-bold">How we will check it</h3>
+          <ul className="list-disc pl-5">
             {tests.map((test) => (
               <li key={test}>{test}</li>
             ))}
@@ -98,23 +136,23 @@ export function PlanCard({
               type="button"
               onClick={() => setAllTests(!allTests)}
               aria-expanded={allTests}
-              className="mt-1 text-sm text-muted underline underline-offset-4 hover:text-ink"
+              className="plain-button underline underline-offset-4"
             >
               {allTests ? "Show fewer checks" : `Show all ${plan.tests.length} checks`}
             </button>
           )}
-        </>
+        </div>
       )}
 
       {asking ? (
         <form
-          className="mt-5"
+          className="border-t border-line pt-5.5"
           onSubmit={(event) => {
             event.preventDefault();
             if (change.trim()) onDecide(false, change.trim());
           }}
         >
-          <label htmlFor="plan-change" className="mb-1.5 block font-medium">
+          <label htmlFor="plan-change" className="mb-1.5 block font-semibold">
             What should change?
           </label>
           <textarea
@@ -141,28 +179,22 @@ export function PlanCard({
           </p>
         </form>
       ) : (
-        <>
-          <div className="mt-5 flex flex-wrap items-center gap-3">
-            <Button variant="primary" busy={busy} onClick={() => onDecide(true, "")}>
-              Approve and build
+        <div className="flex flex-wrap items-center gap-3 border-t border-line pt-5.5">
+          <Button variant="primary" busy={busy} onClick={() => onDecide(true, "")}>
+            Approve and build
+          </Button>
+          {changesLeft > 0 && (
+            <Button disabled={busy} onClick={() => setAsking(true)}>
+              Ask for a change
             </Button>
-            {changesLeft > 0 && (
-              <Button disabled={busy} onClick={() => setAsking(true)}>
-                Ask for a change
-              </Button>
-            )}
-            <Button variant="quiet" disabled={busy} onClick={onStop} className="ml-auto text-sm">
-              Stop this build
-            </Button>
-          </div>
-          {changesLeft === 0 && (
-            <p className="hint mt-2">
-              This plan was already changed once. Approve it to build, or stop this build and start again with a new
-              description.
-            </p>
           )}
-        </>
+          <p className="text-[15px] text-muted">
+            {changesLeft > 0
+              ? "You can change the plan once."
+              : "You already changed this plan once. Approve it, or stop this build and describe your site again."}
+          </p>
+        </div>
       )}
-    </div>
+    </section>
   );
 }

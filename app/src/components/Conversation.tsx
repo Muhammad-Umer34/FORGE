@@ -9,18 +9,18 @@ import { Button, ErrorNote } from "./ui";
 
 const NEAR_BOTTOM_PX = 120;
 
+/** `wide`: the whole screen, for the one request that builds the site. Otherwise the panel beside the finished site. */
 export function Conversation({
   runs,
   activity,
-  built,
+  wide,
   onRun,
   onActivity,
   onStart,
 }: {
   runs: Run[];
   activity: Record<string, Activity[]>;
-  /** The site has been built successfully at least once. */
-  built: boolean;
+  wide: boolean;
   onRun: (run: Run) => void;
   onActivity: (runId: string, item: Activity) => void;
   onStart: (request: NewRun) => Promise<void>;
@@ -33,14 +33,21 @@ export function Conversation({
 
   const last = runs.at(-1);
   const inProgress = last !== undefined && isBusy(last.status);
-  // Before the first successful build there is nothing to change yet: "Try again" is the one action.
-  const retryOnly = !built && (last?.status === "failed" || last?.status === "cancelled");
   // New requests are built the same way as the latest one.
   const mode = last ? toBuildMode(last.mode) : "full";
   // The version on screen now is the newest one: every finished build that left a different one can be gone back to.
-  const current = runs.findLast((run) => run.status === "done" && run.version)?.version;
+  const newest = runs.findLast((run) => run.status === "done" && run.version);
+  const current = newest?.version;
+  const before =
+    newest?.kind === "edit" && !inProgress
+      ? runs.slice(0, runs.indexOf(newest)).findLast((run) => run.status === "done" && run.version)
+      : undefined;
+  // The site begins with the first build that worked: attempts before it are not part of its history.
+  const first = Math.max(0, runs.findIndex((run) => run.status === "done"));
+  const shownRuns = wide ? runs.slice(-1) : runs.slice(first);
 
-  // Keep the newest step in view, unless the owner scrolled up to read something.
+  // In the panel, keep the newest step in view, unless the owner scrolled up to read something.
+  // Full screen, every new stage (questions, plan, building) starts at its top.
   const steps = runs.reduce((sum, run) => sum + (activity[run.id]?.length ?? 0), 0);
   const shown = useRef(runs.length);
   useEffect(() => {
@@ -48,8 +55,11 @@ export function Conversation({
     // A new request is always the owner's own action (a message, or "Go back" pressed further up): show it.
     if (runs.length > shown.current) follow.current = true;
     shown.current = runs.length;
-    if (box && follow.current) box.scrollTop = box.scrollHeight;
-  }, [steps, runs.length, last?.status]);
+    if (!wide && box && follow.current) box.scrollTop = box.scrollHeight;
+  }, [wide, steps, runs.length, last?.status]);
+  useEffect(() => {
+    if (wide) scroller.current?.scrollTo({ top: 0 });
+  }, [wide, last?.waiting]);
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -67,12 +77,6 @@ export function Conversation({
     }
   }
 
-  const note = inProgress
-    ? "You can send a new request when this build finishes."
-    : !message.trim()
-      ? "Write a request to turn the Send button on."
-      : "A change usually takes about a minute. A question is answered in a few seconds.";
-
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {/* "relative" keeps the hidden screen-reader labels inside this scrolling list; without it they stretch the page */}
@@ -82,58 +86,73 @@ export function Conversation({
           const box = e.currentTarget;
           follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_BOTTOM_PX;
         }}
-        className="relative flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4"
+        className={`relative min-h-0 flex-1 overflow-y-auto p-5 ${wide ? "pt-8 pb-14" : "max-lg:max-h-[60dvh]"}`}
       >
-        {runs.map((run, index) => (
-          <RunBlock
-            key={run.id}
-            run={run}
-            items={activity[run.id] ?? []}
-            isLast={index === runs.length - 1}
-            canGoBack={!inProgress && run.version !== "" && run.version !== current}
-            onRun={onRun}
-            onActivity={onActivity}
-            onRetry={(failed) =>
-              onStart({
-                message: failed.message,
-                mode: toBuildMode(failed.mode),
-                questions: failed.questions.length > 0,
-              })
-            }
-          />
-        ))}
+        <div className={`mx-auto flex flex-col ${wide ? "max-w-[820px]" : "gap-7"}`}>
+          {shownRuns.map((run) => (
+            <RunBlock
+              key={run.id}
+              run={run}
+              items={activity[run.id] ?? []}
+              isLast={run === last}
+              canGoBack={!inProgress && run.version !== "" && run.version !== current}
+              undoTo={run === newest && before?.version !== current ? before : undefined}
+              wide={wide}
+              foldMessage={!wide && run === shownRuns[0] && run.status === "done"}
+              onRun={onRun}
+              onActivity={onActivity}
+              onRetry={(failed) =>
+                onStart({
+                  message: failed.message,
+                  mode: toBuildMode(failed.mode),
+                  questions: failed.questions.length > 0,
+                })
+              }
+            />
+          ))}
+        </div>
       </div>
 
-      {!retryOnly && (
-        <form onSubmit={send} className="border-t border-line bg-white p-4">
-          <label htmlFor="composer" className="mb-1.5 block text-sm font-medium">
-            Ask for a change, or ask a question about your site
-          </label>
-          <textarea
-            id="composer"
-            rows={2}
-            value={message}
-            disabled={inProgress}
-            onChange={(e) => setMessage(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit();
-            }}
-            placeholder={'For example: "Make the header darker" or "Which pages does my site have?"'}
-            aria-describedby="composer-note"
-            className="field resize-none"
-          />
-          {error && (
-            <div className="mt-2">
-              <ErrorNote>{error}</ErrorNote>
+      {/* Full screen there is nothing to change yet, except after a question that was only answered. */}
+      {(!wide || last?.status === "answered") && (
+        <form onSubmit={send} className="border-t border-line bg-white px-5 py-4">
+          <div className={wide ? "mx-auto max-w-[820px]" : ""}>
+            <label htmlFor="composer" className="mb-1.5 block font-semibold">
+              {wide ? "Describe the site you want" : "Ask for a change, or ask a question"}
+            </label>
+            <textarea
+              id="composer"
+              rows={2}
+              maxLength={4000}
+              value={message}
+              disabled={inProgress}
+              onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit();
+              }}
+              placeholder={wide ? "" : "Make the header darker"}
+              aria-describedby="composer-note"
+              className="field resize-none"
+            />
+            {error && (
+              <div className="mt-2">
+                <ErrorNote>{error}</ErrorNote>
+              </div>
+            )}
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <p id="composer-note" className="hint">
+                {inProgress
+                  ? "You can write again when this build finishes."
+                  : wide
+                    ? "A full build takes 2 to 4 minutes."
+                    : "A change takes about a minute."}
+              </p>
+              {!inProgress && (
+                <Button type="submit" variant="primary" busy={sending} disabled={!message.trim()}>
+                  Send
+                </Button>
+              )}
             </div>
-          )}
-          <div className="mt-2 flex items-center justify-between gap-3">
-            <p id="composer-note" className="hint">
-              {note}
-            </p>
-            <Button type="submit" variant="primary" busy={sending} disabled={inProgress || !message.trim()}>
-              Send
-            </Button>
           </div>
         </form>
       )}

@@ -4,11 +4,24 @@ import { CircleAlert, Loader2 } from "lucide-react";
 import { useEffect, useId, useRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 const BUTTON_STYLES = {
-  primary: "bg-ember-deep px-4 py-2.5 text-white enabled:hover:bg-ember-dark",
-  secondary: "border border-line bg-white px-4 py-2.5 text-ink enabled:hover:bg-paper",
-  danger: "bg-bad px-4 py-2.5 text-white enabled:hover:opacity-90",
-  quiet: "px-1 py-1 text-muted underline underline-offset-4 enabled:hover:text-ink",
+  primary: "bg-ember text-white enabled:hover:bg-ember-dark",
+  secondary: "border border-edge bg-white text-ink enabled:hover:bg-paper",
+  danger: "bg-bad text-white enabled:hover:opacity-90",
 };
+const BUTTON = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4.5 font-semibold transition-colors";
+/** The same looks for a link that should read as a button. */
+export const LINK_BUTTON = `${BUTTON} border border-edge bg-white text-ink hover:bg-paper`;
+
+export function Logo({ large = false }: { large?: boolean }) {
+  return (
+    <span className={`inline-flex items-center gap-2.5 font-bold tracking-tight ${large ? "text-2xl" : "text-xl"}`}>
+      <svg aria-hidden viewBox="0 0 22 22" className={`fill-ember ${large ? "size-7" : "size-6"}`}>
+        <path d="M2 3h18v6H9v3h8v5H9v3H2z" />
+      </svg>
+      Forge
+    </span>
+  );
+}
 
 export function Button({
   variant = "secondary",
@@ -22,7 +35,7 @@ export function Button({
       type="button"
       {...rest}
       disabled={rest.disabled || busy}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg text-[15px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${BUTTON_STYLES[variant]} ${className}`}
+      className={`${BUTTON} disabled:cursor-not-allowed disabled:opacity-50 ${BUTTON_STYLES[variant]} ${className}`}
     >
       {busy && <Spinner />}
       {children}
@@ -40,7 +53,7 @@ export function ErrorNote({ children, action }: { children: ReactNode; action?: 
   return (
     <div role="alert" className="flex items-start gap-2 rounded-lg border border-bad/30 bg-bad-soft px-3 py-2.5 text-bad">
       <CircleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-      <div className="flex-1">{children}</div>
+      <div className="min-w-0 flex-1">{children}</div>
       {action}
     </div>
   );
@@ -77,14 +90,14 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="group" aria-label={label} className={`inline-flex rounded-lg border border-line bg-white p-0.5 ${className}`}>
+    <div role="group" aria-label={label} className={`inline-flex rounded-lg border border-edge bg-white p-0.5 ${className}`}>
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           aria-pressed={option.value === value}
           onClick={() => onChange(option.value)}
-          className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
+          className={`min-h-10 flex-1 rounded-md px-3.5 text-sm font-semibold transition-colors ${
             option.value === value ? "bg-ink text-white" : "text-muted hover:text-ink"
           }`}
         >
@@ -134,7 +147,7 @@ export function ConfirmDialog({
         {title}
       </h2>
       <div className="mt-2 text-muted">{children}</div>
-      <div className="mt-6 flex justify-end gap-3">
+      <div className="mt-6 flex flex-wrap justify-end gap-3">
         <Button autoFocus onClick={onCancel}>
           {cancelLabel}
         </Button>

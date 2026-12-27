@@ -13,7 +13,7 @@ import uuid
 import zipfile
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from lib import db, settings
 from lib.api import activity, publish
 from lib.auth import accounts as auth
+from lib.auth import links, mailer
 from lib.backend import hosted, provider
 from lib.models import gateway
 from lib.models.config import AgenticConfig, Agents, single_agent
@@ -108,14 +109,30 @@ class LoginBody(BaseModel):
     password: str = Field(max_length=200)
 
 
+class EmailBody(BaseModel):
+    email: str = Field(max_length=200)
+
+
+class ConfirmBody(BaseModel):
+    token: str = Field(max_length=100)
+
+
+class ResetBody(ConfirmBody):
+    password: str = Field(max_length=200)
+
+
 def _signed_in(response: Response, user: dict) -> dict:
     response.set_cookie(auth.COOKIE, auth.start_session(user["id"]), max_age=settings.SESSION_DAYS * 86400,
                         httponly=True, samesite="lax", secure=settings.WEB_ORIGIN.startswith("https"))
     return me(user)
 
 
+def _client(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
 def _slow_down(request: Request, what: str) -> None:
-    if auth.too_many(f"{what}:{request.client.host if request.client else ''}", 10):
+    if auth.too_many(f"{what}:{_client(request)}", 10):
         raise fail(429, "Too many tries. Wait a minute and try again.")
 
 
@@ -125,26 +142,79 @@ def health() -> dict:
     template = (settings.TEMPLATE / "node_modules" / "vite").is_dir()
     return {"ok": True, "invite_needed": bool(settings.INVITE_CODE), "model_problem": gateway.key_problem(),
             "template_problem": "" if template else "The site template's packages are not installed. Run setup again.",
-            "first_account": db.one("SELECT 1 FROM users") is None,
+            "first_account": db.one("SELECT 1 FROM users") is None, "email_ready": mailer.ready(),
             "database_builds": bool(settings.CHECK_DB_URL)}
 
 
 @app.post("/api/auth/register")
-def register(body: RegisterBody, request: Request, response: Response) -> dict:
+def register(body: RegisterBody, request: Request, response: Response, later: BackgroundTasks) -> dict:
+    """Signs the new account in, or, when the studio can send email, sends the link that confirms its address."""
     _slow_down(request, "register")
     try:
-        return _signed_in(response, auth.register(body.email, body.name, body.password, body.invite))
+        user = auth.register(body.email, body.name, body.password, body.invite)
     except auth.AuthError as error:
-        raise fail(400, str(error)) from None
+        raise fail(error.status, str(error)) from None
+    if user["confirmed"]:
+        return _signed_in(response, user)
+    _email_link(user, "confirm", later)
+    return {"confirm_email": True}
 
 
 @app.post("/api/auth/login")
 def login(body: LoginBody, request: Request, response: Response) -> dict:
     _slow_down(request, "login")
     try:
-        return _signed_in(response, auth.login(body.email, body.password))
+        return _signed_in(response, auth.login(body.email, body.password, _client(request)))
     except auth.AuthError as error:
-        raise fail(400, str(error)) from None
+        raise fail(error.status, str(error)) from None
+
+
+def _email_link(user: dict, purpose: str, later: BackgroundTasks) -> None:
+    if token := links.create(user["id"], purpose):
+        later.add_task(mailer.send_confirm if purpose == "confirm" else mailer.send_reset, user, token)
+
+
+def _needs_email() -> None:
+    if not mailer.ready():
+        raise fail(503, "This studio cannot send email yet. Ask the person who runs it.")
+
+
+# The next two answer the same whether or not the address has an account.
+@app.post("/api/auth/resend")
+def resend(body: EmailBody, request: Request, later: BackgroundTasks) -> dict:
+    _slow_down(request, "email")
+    _needs_email()
+    if user := db.one("SELECT * FROM users WHERE email = ? AND confirmed = 0", body.email.strip().lower()):
+        _email_link(user, "confirm", later)
+    return {"ok": True}
+
+
+@app.post("/api/auth/forgot")
+def forgot(body: EmailBody, request: Request, later: BackgroundTasks) -> dict:
+    _slow_down(request, "email")
+    _needs_email()
+    if user := db.one("SELECT * FROM users WHERE email = ?", body.email.strip().lower()):
+        _email_link(user, "reset", later)
+    return {"ok": True}
+
+
+@app.post("/api/auth/confirm")
+def confirm(body: ConfirmBody, request: Request) -> dict:
+    _slow_down(request, "link")
+    try:
+        links.confirm(body.token)
+    except auth.AuthError as error:
+        raise fail(error.status, str(error)) from None
+    return {"ok": True}
+
+
+@app.post("/api/auth/reset")
+def reset(body: ResetBody, request: Request, response: Response) -> dict:
+    _slow_down(request, "link")
+    try:
+        return _signed_in(response, links.reset(body.token, body.password))
+    except auth.AuthError as error:
+        raise fail(error.status, str(error)) from None
 
 
 @app.post("/api/auth/logout")
@@ -158,7 +228,7 @@ def logout(request: Request, response: Response) -> dict:
 @app.get("/api/me")
 def me(user: dict = Depends(current_user)) -> dict:
     return {**auth.public(user), "builds_left_today": auth.builds_left(user), "builds_per_day": settings.BUILDS_PER_DAY,
-            "can_publish": bool(user["is_team"])}
+            "can_publish": bool(user["is_team"]), "quick_build": settings.QUICK_BUILD}
 
 
 # ---------------------------------------------------------------- projects
@@ -204,8 +274,9 @@ class RenameBody(BaseModel):
 
 
 def _config(body: RunBody, has_site: bool = False) -> AgenticConfig:
-    """The studio's two modes are two run configs, the same two the evaluation compares."""
-    if body.mode == "quick":
+    """The studio's two modes are two run configs, the same two the evaluation compares. With settings.QUICK_BUILD
+    off, every request goes to the full team, also a change to a site that was once built quickly."""
+    if body.mode == "quick" and settings.QUICK_BUILD:
         config = single_agent()
         config.agents.router = has_site      # so a question about a built site is answered, not treated as a change
     else:

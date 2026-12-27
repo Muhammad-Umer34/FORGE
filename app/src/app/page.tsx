@@ -55,7 +55,7 @@ export default function HomePage() {
   return (
     <>
       <TopBar user={data.user} />
-      <main className="mx-auto flex w-full max-w-3xl flex-col gap-12 px-4 py-10">
+      <main className="mx-auto flex w-full max-w-[1080px] flex-1 flex-col gap-15 px-5 pt-10 pb-14 sm:pt-16">
         {problems.length > 0 && (
           <div role="alert" className="flex gap-3 rounded-xl border border-warn/40 bg-warn-soft p-4 text-warn">
             <TriangleAlert aria-hidden className="mt-0.5 size-5 shrink-0" />
@@ -68,17 +68,16 @@ export default function HomePage() {
           </div>
         )}
 
-        <section aria-labelledby="build-heading" className="flex flex-col gap-5">
-          <div>
-            <h1 id="build-heading" className="text-3xl font-semibold tracking-tight">
-              What would you like to build?
-            </h1>
-            <p className="mt-2 text-muted">
-              Describe it in plain words. You will see the site take shape and can ask for changes afterwards.
-            </p>
-          </div>
+        <section aria-labelledby="build-heading" className="mx-auto flex w-full max-w-[800px] flex-col gap-5.5">
+          <h1
+            id="build-heading"
+            className="text-center text-[32px] leading-[1.15] font-bold tracking-[-0.03em] text-balance sm:text-[40px]"
+          >
+            What would you like to build?
+          </h1>
           <BuildForm
             buildsLeft={data.user.builds_left_today}
+            quickBuild={data.user.quick_build}
             blocked={problems.length > 0}
             onCreated={(id) => router.push(`/projects/${id}`)}
           />

@@ -15,9 +15,12 @@ from lib import settings
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL, password_hash TEXT NOT NULL,
-    is_team INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+    is_team INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, confirmed INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS email_links (
+    token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, purpose TEXT NOT NULL,
+    expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL,
     built INTEGER NOT NULL DEFAULT 0, published_url TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
@@ -58,6 +61,9 @@ def connect():
     if path not in _ready:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        # A database from before email confirmation: its accounts keep working, so they count as confirmed.
+        if "confirmed" not in {c["name"] for c in conn.execute("PRAGMA table_info(users)")}:
+            conn.execute("ALTER TABLE users ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 1")
         _ready.add(path)
     try:
         yield conn

@@ -23,7 +23,7 @@ npm run build
 
 ## Layout
 
-- `src/app` - the pages: `/login`, `/register`, `/` (home) and `/projects/[id]` (the studio)
+- `src/app` - the pages: `/` (home), `/projects/[id]` (the studio), `/login`, `/register`, `/confirm`, `/forgot` and `/reset`
 - `src/components` - one file per piece of the screen
 - `src/lib/api.ts` - the only place that talks to the API
 - `src/lib/useRunStream.ts` - follows a build live

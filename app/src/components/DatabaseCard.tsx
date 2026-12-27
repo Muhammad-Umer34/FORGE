@@ -49,7 +49,7 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
   return (
     <section aria-labelledby="database-title" className="card flex flex-col gap-3 p-4">
       <h2 id="database-title" className="flex items-center gap-2 font-semibold">
-        <Database aria-hidden className="size-5 text-ember-deep" /> This site saves data
+        <Database aria-hidden className="size-5 text-ember" /> This site saves data
       </h2>
 
       {data.rules.length > 0 && (

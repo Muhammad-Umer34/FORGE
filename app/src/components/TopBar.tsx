@@ -1,13 +1,11 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, errorText } from "@/lib/api";
 import type { User } from "@/lib/types";
-import { Button, ErrorNote } from "./ui";
+import { ErrorNote, Logo } from "./ui";
 
 export function TopBar({ user }: { user: User }) {
-  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -16,7 +14,9 @@ export function TopBar({ user }: { user: User }) {
     setError("");
     try {
       await api.logout();
-      router.replace("/login");
+      // A full page load on purpose: Next would keep this person's sites in memory for whoever signs in next.
+      // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+      window.location.assign("/login");
     } catch (e) {
       setError(errorText(e));
       setBusy(false);
@@ -25,23 +25,22 @@ export function TopBar({ user }: { user: User }) {
 
   return (
     <header className="border-b border-line bg-white">
-      <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3">
-        <p className="mr-auto text-lg font-semibold tracking-tight">
-          <span aria-hidden className="mr-2 inline-block size-2.5 rounded-full bg-ember" />
-          Forge
+      <div className="flex flex-wrap items-center gap-x-5.5 gap-y-1 px-5 py-2.5 sm:px-6">
+        <p className="mr-auto">
+          <Logo />
         </p>
         {user.builds_left_today !== null && (
-          <p className="text-sm text-muted">
+          <p className="text-[15px] text-muted">
             {user.builds_left_today} of {user.builds_per_day} builds left today
           </p>
         )}
-        <p className="text-sm font-medium">{user.name}</p>
-        <Button onClick={signOut} busy={busy} className="!px-3 !py-1.5 text-sm">
+        <p className="text-[15px] font-semibold">{user.name}</p>
+        <button type="button" onClick={signOut} disabled={busy} className="plain-button underline underline-offset-4">
           Sign out
-        </Button>
+        </button>
       </div>
       {error && (
-        <div className="mx-auto max-w-5xl px-4 pb-3">
+        <div className="px-5 pb-3 sm:px-6">
           <ErrorNote>{error}</ErrorNote>
         </div>
       )}

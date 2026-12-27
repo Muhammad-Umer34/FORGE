@@ -1,5 +1,32 @@
 # Work log
 
+## 2026-12-27: new studio screens, email confirmation, password reset
+
+- The approved screens are built. Questions, plan and first build fill the whole page; once the site exists, changes
+  are asked for in a chat beside the preview (B-030).
+- New screens and routes: check your email, confirm, forgot password, new password, locked sign-in (B-031, B-032).
+  "Undo this change" sits under the latest change.
+- Walked through in Edge at 1360 and 390 px against the real server, with a scripted build in place of the agents and
+  emails written to a file. No page was wider than the screen and the console showed no errors.
+- The walk found three faults, now fixed: Start stayed disabled when coming back to the home page (Next keeps the page
+  mounted); the same could happen on the sign-in and new-password forms; signing out did not clear the previous
+  person's pages from memory.
+- Server tests 184 passed, 15 skipped (no Postgres here); studio lint, type-check, build and 35 tests pass.
+
+Known issues:
+
+- The wrong-password and email limits are kept in memory, so a server restart clears them.
+- Behind the Docker proxy every visitor may show the proxy's address. The lock then applies to the account for
+  everyone, its owner included, until it ends or the password is reset.
+- The look sample on the plan does not download the planned fonts, so it may show a fallback font.
+- Not tried: a real email, and a real build with the agents through the new screens.
+
+## 2026-12-27: quick build switched off
+
+- One setting, `QUICK_BUILD` in `lib/settings.py`, hides the choice on the home page and makes the server use the full
+  team for every request (B-029). Server tests 179 passed, 15 skipped (no Postgres here); studio lint, type-check and
+  25 tests pass.
+
 ## 2026-12-27: one project in the branch
 
 - Removed the earlier version from this branch and moved `builder/` to the top of the repository (B-028).

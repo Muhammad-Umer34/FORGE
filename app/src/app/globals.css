@@ -1,22 +1,23 @@
 @import "tailwindcss";
 
 @theme {
-  --color-paper: #faf8f5;
-  --color-ink: #1c1917;
-  --color-muted: #6b635c;
-  --color-line: #e7e1da;
-  --color-ember: #e4572e;
-  /* Buttons use the deeper ember so white text on them meets AA contrast. */
-  --color-ember-deep: #c8431d;
-  --color-ember-dark: #a83616;
-  --color-ember-soft: #fcefe9;
-  --color-ok: #15803d;
-  --color-ok-soft: #ecf7ef;
-  --color-warn: #b45309;
-  --color-warn-soft: #fef6e7;
-  --color-bad: #b91c1c;
-  --color-bad-soft: #fdeeee;
-  --shadow-card: 0 1px 2px rgb(28 25 23 / 0.04);
+  --color-paper: #f4f5f7;
+  --color-ink: #15181e;
+  --color-muted: #59616e;
+  --color-line: #dde1e6;
+  /* The edge of anything you can press or type in. */
+  --color-edge: #a9b1bc;
+  --color-ember: #c2410c;
+  --color-ember-dark: #8f2f08;
+  --color-ember-soft: #fdf0e8;
+  --color-ok: #166534;
+  --color-ok-soft: #e9f6ee;
+  --color-warn: #8a4b08;
+  --color-warn-soft: #fdf3e0;
+  --color-bad: #b42318;
+  --color-bad-soft: #fdedeb;
+  --color-focus: #1d4ed8;
+  --shadow-box: 0 8px 28px rgb(21 24 30 / 0.07);
 }
 
 @theme inline {
@@ -25,14 +26,21 @@
 }
 
 body {
-  background: var(--color-paper);
+  background: #fff;
   color: var(--color-ink);
-  font-size: 15px;
-  line-height: 1.55;
+  font-size: 16px;
+  line-height: 1.5;
+  accent-color: var(--color-ember);
+  caret-color: var(--color-ember);
+}
+
+::selection {
+  background: var(--color-ember);
+  color: #fff;
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-ember-deep);
+  outline: 3px solid var(--color-focus);
   outline-offset: 2px;
 }
 
@@ -43,13 +51,19 @@ summary {
 
 @layer components {
   .card {
-    @apply rounded-xl border border-line bg-white shadow-card;
+    @apply rounded-xl border border-line bg-white;
   }
   .field {
-    @apply w-full rounded-lg border border-line bg-white px-3 py-2.5 text-[15px] text-ink placeholder:text-muted disabled:bg-paper disabled:text-muted;
+    @apply w-full min-h-11 rounded-lg border border-edge bg-white px-3.5 py-2 text-ink placeholder:text-muted disabled:bg-paper disabled:text-muted;
   }
   .hint {
     @apply text-sm text-muted;
+  }
+  .link {
+    @apply font-semibold text-ember underline underline-offset-4 hover:text-ember-dark;
+  }
+  .plain-button {
+    @apply inline-flex min-h-11 items-center gap-1.5 text-[15px] font-semibold text-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-50;
   }
 }
 

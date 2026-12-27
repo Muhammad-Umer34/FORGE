@@ -83,6 +83,8 @@ export type User = {
   name: string;
   is_team: boolean;
   can_publish: boolean;
+  /** The server offers "Quick build" (QUICK_BUILD in lib/settings.py). */
+  quick_build: boolean;
   builds_left_today: number | null;
   builds_per_day: number;
 };
@@ -93,6 +95,8 @@ export type Health = {
   model_problem: string;
   template_problem: string;
   first_account: boolean;
+  /** The studio can send email: new accounts confirm their address, and passwords can be reset. */
+  email_ready: boolean;
 };
 
 /** The Database card of a site that saves data. */

@@ -29,17 +29,18 @@ Needs Python 3.11+, Node 20+, git, and Edge or Chrome (QA drives a real browser)
    vision model scores the look. Failures go back to the Builder, at most three rounds; the best round is kept.
 5. **Review** - a fresh Reviewer reads the diff. A blocking finding gets one fix, which is tested before it ships.
 
-"Quick build" is the Builder and the checks alone (the single-agent baseline the evaluation compares against).
+"Quick build" is the Builder and the checks alone (the single-agent baseline the evaluation compares against). The
+studio does not offer it now: set `QUICK_BUILD = True` in `lib/settings.py` and restart to bring it back.
 A change to an existing site skips the plan and the tests.
 
-**Undo.** Every finished request is a version of the site. Each older one has a "Go back to this version" button in
-the conversation. It is free, takes a few seconds and deletes nothing: you can go forward again the same way.
+**Undo.** Every finished request is a version of the site. The latest change has an "Undo this change" button, and each
+older version has "Go back to this version". It is free, takes a few seconds and deletes nothing: you can go forward again the same way.
 
 ## Where things are
 
 ```
 FORGE/
-├─ app/                    the studio (Next.js): sign-in, home, the project page with chat, preview, code, details
+├─ app/                    the studio (Next.js): accounts, home, the project page with chat, preview, code, details
 ├─ lib/                    the server (Python)
 │  ├─ orchestrator/        pipeline.py (the state machine), loop_detect.py, runlog.py
 │  ├─ agents/              planner.py (Router + Planner), builder.py, qa.py (QA + Reviewer), prompts.py
@@ -48,7 +49,7 @@ FORGE/
 │  ├─ sandbox/             where a site's code lives and runs: local folder or Docker container
 │  ├─ verify/              gate.py and the safety scan
 │  ├─ queue/               one build at a time, kept in the database, resumed after a restart
-│  ├─ auth/                sign-in, sessions, daily build limit, rate limits
+│  ├─ auth/                accounts.py (sign-in, sessions, lock, limits), links.py (confirm and reset links), mailer.py
 │  ├─ api/                 app.py (the HTTP API), preview.py (previews on their own address), publish.py, activity.py
 │  ├─ backend/             Phase 2: access matrix, SQL safety, secret scan, per-project database, access replay
 │  │                       hosted.py: the team's Supabase project, written to only after a team member approves
@@ -121,3 +122,6 @@ in the data (about half a cent a site). What each number means is at the top of 
 Everything is in `.env.example`. The ones people ask about: `BUILDER_INVITE_CODE` (ask for a code at sign-up),
 `BUILDER_BUILDS_PER_DAY` (per user), `BUILDER_TEAM_EMAILS` (who may publish), `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` (publishing), `BUILDER_CHECK_DB_URL` (sites with data), `BUILDER_TEAM_DB_URL` (going live).
+
+**Email.** Set `SMTP_HOST`, `SMTP_USERNAME` and `SMTP_PASSWORD` to turn on email confirmation for new accounts and
+"Forgot password?". Without them, new accounts work at once and passwords cannot be reset.

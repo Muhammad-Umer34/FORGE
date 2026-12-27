@@ -135,7 +135,7 @@ replaced with the scheme's own criteria and weights; the last two say where the 
 |---|---|---|---|
 | Problem analysis and background | (fill in) | Plan: "Where the field stands", research questions | To write: background chapter. The plan's source list is the starting point |
 | Design | (fill in) | Section 3; `docs/decisions.md` | The one-writer rule, the Gate, the access-matrix replay, each with its test |
-| Implementation | (fill in) | Section 2; `README.md`, "Where things are" | 193 server tests, 25 studio tests, CI on every push, a working studio |
+| Implementation | (fill in) | Section 2; `README.md`, "Where things are" | 199 server tests, 35 studio tests, CI on every push, a working studio |
 | Evaluation | (fill in) | Section 4; `eval/` | Result folders in `eval/results/`, each with the run logs they were computed from |
 | Project management | (fill in) | Sections 2 and 5; `docs/worklog.md` | Dated work log, decisions list, this risk register |
 | Professional, legal and ethical issues | (fill in) | `NOTICE` (licences of the projects whose ideas were used), section 5 | Reference-only rule, secret handling, the personal-data notice, the ethics row above |

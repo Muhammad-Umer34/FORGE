@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { api, errorText } from "@/lib/api";
 import type { BuildMode } from "@/lib/types";
 import { Button, ErrorNote } from "./ui";
@@ -27,22 +27,25 @@ const EXAMPLES = [
 const MODES: { value: BuildMode; title: string; text: string }[] = [
   {
     value: "full",
-    title: "Full team (recommended)",
-    text: "Plans the site with you, builds it, tests it in a real browser and reviews it. About 2 to 4 minutes.",
+    title: "Full team",
+    text: "2 to 4 min",
   },
   {
     value: "quick",
     title: "Quick build",
-    text: "The builder alone, with no plan, tests or review. About 1 minute.",
+    text: "1 min, no plan or tests",
   },
 ];
 
 export function BuildForm({
   buildsLeft,
+  quickBuild,
   blocked,
   onCreated,
 }: {
   buildsLeft: number | null;
+  /** Offer the quick build next to the full team. */
+  quickBuild: boolean;
   /** Builds cannot start (the reason is shown in the banner at the top of the page). */
   blocked: boolean;
   onCreated: (projectId: string) => void;
@@ -53,17 +56,21 @@ export function BuildForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const box = useRef<HTMLTextAreaElement>(null);
   const reason = blocked
     ? "Builds cannot start right now. See the message at the top of this page."
     : buildsLeft === 0
       ? "You have used all of your builds for today. You can build again tomorrow."
-      : !message.trim()
-        ? "Describe your site above to turn this button on."
-        : "";
+      : "";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (reason) return;
+    if (!message.trim()) {
+      setError("Describe your site first, or pick an example.");
+      box.current?.focus();
+      return;
+    }
     setBusy(true);
     setError("");
     try {
@@ -72,104 +79,100 @@ export function BuildForm({
         mode,
         questions: mode === "full" && questions,
       });
+      // Next keeps this page as it was left, so clear it for the next visit.
+      setMessage("");
       onCreated(created.project.id);
     } catch (e) {
       setError(errorText(e));
+    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form onSubmit={submit} className="card flex flex-col gap-6 p-5 sm:p-7">
-      <div>
-        <label htmlFor="describe" className="sr-only">
-          Describe the website you want
+    <form onSubmit={submit} className="flex flex-col gap-5.5">
+      <div className="flex flex-col gap-3.5 rounded-[14px] border border-edge bg-white p-5 shadow-box focus-within:border-ink">
+        <label htmlFor="describe" className="font-semibold">
+          Describe it in your own words
         </label>
         <textarea
+          ref={box}
           id="describe"
-          rows={5}
+          rows={4}
+          maxLength={4000}
           value={message}
           onChange={(e) => setMessage(e.target.value)}
-          placeholder="Describe your site in your own words. What is it for, what pages or sections should it have, and how should it feel?"
+          placeholder="What is it for, which pages or sections should it have, and how should it feel?"
           aria-describedby="describe-privacy"
-          className="field resize-y text-base"
+          className="field-sizing-content max-h-[50vh] min-h-28 w-full resize-none text-lg leading-[1.55] outline-none placeholder:text-muted"
         />
-        <p id="describe-privacy" className="hint mt-2">
-          Use made-up details only. Do not type real personal data such as a real address, phone number or password:
-          what you write is sent to an AI service.
-        </p>
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="hint">Or start from an example:</span>
-          {EXAMPLES.map((example) => (
-            <button
-              key={example.label}
-              type="button"
-              onClick={() => setMessage(example.text)}
-              className="rounded-full border border-line bg-paper px-3 py-1 text-sm hover:border-ember hover:bg-ember-soft"
-            >
-              {example.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <fieldset>
-        <legend className="mb-2 font-semibold">How should it be built?</legend>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {MODES.map((option) => (
-            <label
-              key={option.value}
-              className="flex cursor-pointer gap-3 rounded-xl border border-line bg-white p-4 has-[:checked]:border-ember has-[:checked]:bg-ember-soft has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ember-deep"
-            >
-              <input
-                type="radio"
-                name="mode"
-                value={option.value}
-                checked={mode === option.value}
-                onChange={() => setMode(option.value)}
-                className="mt-1 size-4 accent-ember-deep outline-none"
-              />
-              <span>
-                <span className="block font-medium">{option.title}</span>
-                <span className="hint mt-0.5 block">{option.text}</span>
-              </span>
+        <ErrorNote>{error}</ErrorNote>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-line pt-3.5">
+          {quickBuild ? (
+            <fieldset className="flex flex-wrap gap-x-6 gap-y-1">
+              <legend className="sr-only">How should it be built?</legend>
+              {MODES.map((option) => (
+                <label key={option.value} className="flex min-h-8 cursor-pointer items-center gap-2.5">
+                  <input
+                    type="radio"
+                    name="mode"
+                    value={option.value}
+                    checked={mode === option.value}
+                    onChange={() => setMode(option.value)}
+                    className="size-4.5"
+                  />
+                  <span>
+                    <span className="font-semibold">{option.title}</span> <span className="text-muted">{option.text}</span>
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+          ) : (
+            <p className="text-muted">Takes 2 to 4 minutes</p>
+          )}
+          {mode === "full" && (
+            <label className="flex min-h-8 cursor-pointer items-center gap-2.5">
+              <input type="checkbox" checked={questions} onChange={(e) => setQuestions(e.target.checked)} className="size-4.5" />
+              Ask me a few questions first
             </label>
-          ))}
+          )}
+          <Button
+            type="submit"
+            variant="primary"
+            busy={busy}
+            disabled={Boolean(reason)}
+            aria-describedby={reason ? "build-note" : undefined}
+            className="ml-auto !px-7.5"
+          >
+            {busy ? "Starting..." : "Start"}
+          </Button>
         </div>
-
-        {mode === "full" && (
-          <label className="mt-4 flex cursor-pointer items-start gap-3">
-            <input
-              type="checkbox"
-              checked={questions}
-              onChange={(e) => setQuestions(e.target.checked)}
-              className="mt-1 size-4 accent-ember-deep"
-            />
-            <span>
-              <span className="block font-medium">Ask me a few questions first</span>
-              <span className="hint block">Better results. Turn off to go straight to the plan.</span>
-            </span>
-          </label>
+        {reason && (
+          <p id="build-note" className="hint">
+            {reason}
+          </p>
         )}
-      </fieldset>
-
-      <ErrorNote>{error}</ErrorNote>
-
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <Button
-          type="submit"
-          variant="primary"
-          busy={busy}
-          disabled={Boolean(reason)}
-          aria-describedby="build-note"
-          className="!px-6 !py-3 text-base"
-        >
-          {busy ? "Starting your build..." : "Build my site"}
-        </Button>
-        <p id="build-note" className="hint">
-          {reason || "You can stop the build or ask for changes at any time."}
-        </p>
       </div>
+
+      <div className="flex flex-wrap items-center gap-2 sm:justify-center">
+        <span className="text-[15px] text-muted">Try an example:</span>
+        {EXAMPLES.map((example) => (
+          <button
+            key={example.label}
+            type="button"
+            onClick={() => {
+              setMessage(example.text);
+              setError("");
+            }}
+            className="min-h-9 rounded-lg border border-edge bg-white px-3 text-sm hover:bg-paper"
+          >
+            {example.label}
+          </button>
+        ))}
+      </div>
+      <p id="describe-privacy" className="hint sm:text-center">
+        Use made-up details only: what you write is sent to an AI service.
+      </p>
     </form>
   );
 }

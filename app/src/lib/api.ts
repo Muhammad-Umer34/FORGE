@@ -20,7 +20,7 @@ export function errorText(error: unknown): string {
 }
 
 function onSignInPage(): boolean {
-  return ["/login", "/register"].includes(window.location.pathname);
+  return ["/login", "/register", "/forgot", "/reset", "/confirm"].includes(window.location.pathname);
 }
 
 async function request<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -60,11 +60,20 @@ async function request<T>(path: string, method = "GET", body?: unknown): Promise
 
 const enc = encodeURIComponent;
 
+/** The secret part of a link from an email. It sits after "#", which browsers never send to a server. */
+export function linkToken(): string {
+  return window.location.hash.slice(1);
+}
+
 export const api = {
   health: () => request<Health>("/api/health"),
   register: (body: { email: string; name: string; password: string; invite: string }) =>
-    request<User>("/api/auth/register", "POST", body),
+    request<User | { confirm_email: true }>("/api/auth/register", "POST", body),
   login: (body: { email: string; password: string }) => request<User>("/api/auth/login", "POST", body),
+  resendConfirm: (email: string) => request<unknown>("/api/auth/resend", "POST", { email }),
+  confirmEmail: (token: string) => request<unknown>("/api/auth/confirm", "POST", { token }),
+  forgotPassword: (email: string) => request<unknown>("/api/auth/forgot", "POST", { email }),
+  resetPassword: (token: string, password: string) => request<User>("/api/auth/reset", "POST", { token, password }),
   logout: () => request<unknown>("/api/auth/logout", "POST"),
   me: () => request<User>("/api/me"),
 

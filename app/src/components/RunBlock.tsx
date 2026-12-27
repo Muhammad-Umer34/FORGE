@@ -4,23 +4,39 @@ import { History } from "lucide-react";
 import { useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { plural } from "@/lib/format";
-import { isLive } from "@/lib/runs";
-import type { Activity, Run } from "@/lib/types";
+import { deriveStages, isBusy, isLive } from "@/lib/runs";
+import type { Activity, Run, Stage } from "@/lib/types";
 import { useRunStream } from "@/lib/useRunStream";
 import { ActivityList } from "./ActivityList";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { ResultCard } from "./ResultCard";
 import { StageProgress } from "./StageProgress";
-import { Button, ConfirmDialog, ErrorNote, Spinner } from "./ui";
+import { StopBuild } from "./StopBuild";
+import { Button, ConfirmDialog, ErrorNote } from "./ui";
+
+const DOING: Record<Stage, string> = {
+  understand: "Reading your request",
+  plan: "Planning your site",
+  build: "Building your site",
+  test: "Testing your site",
+  review: "Reviewing your site",
+};
+
+function workingTitle(run: Run, items: Activity[]): string {
+  if (run.status === "queued") return run.queue_position > 0 ? "In the queue" : "Starting";
+  if (run.kind === "restore") return "Bringing back the earlier version";
+  if (run.kind === "question") return "Finding your answer";
+  const stage = deriveStages(items, run).find((s) => s.state === "active")?.id ?? "understand";
+  return run.kind === "edit" && stage === "build" ? "Making your change" : DOING[stage];
+}
 
 function workingText(run: Run): string {
-  if (run.kind === "restore") return "Bringing back the earlier version. This takes a few seconds.";
-  if (run.kind === "question") return "Finding your answer. This usually takes less than a minute.";
-  if (run.kind === "edit") return "Making your change. This usually takes about a minute.";
-  return run.mode === "single-agent"
-    ? "Building your site. A quick build takes about 1 minute."
-    : "The team is working on your site. A full build takes about 2 to 4 minutes.";
+  if (run.status === "queued" && run.queue_position > 0) return `${plural(run.queue_position, "build")} ahead of yours.`;
+  if (run.kind === "restore") return "This takes a few seconds.";
+  if (run.kind === "question") return "This usually takes less than a minute.";
+  if (run.kind === "edit") return "This usually takes about a minute.";
+  return `A ${run.mode === "single-agent" ? "quick build takes about 1 minute" : "full build takes 2 to 4 minutes"}. You can leave this page and come back.`;
 }
 
 export function RunBlock({
@@ -28,26 +44,35 @@ export function RunBlock({
   items,
   isLast,
   canGoBack,
+  undoTo,
+  wide = false,
+  foldMessage = false,
   onRun,
   onActivity,
   onRetry,
 }: {
-  /** The site can be put back to how this request left it: it is not the version shown now, and nothing is building. */
-  canGoBack: boolean;
   run: Run;
   items: Activity[];
   /** Only the newest request can be tried again. */
   isLast: boolean;
+  /** The site can be put back to how this request left it: it is not the version shown now, and nothing is building. */
+  canGoBack: boolean;
+  /** This request made the version shown now, and this is the request that left the one before it. */
+  undoTo?: Run;
+  /** The full-screen conversation, before the site exists. There the header holds "Stop this build". */
+  wide?: boolean;
+  /** The description the site was built from: long, and read once, so the panel opens with the result instead. */
+  foldMessage?: boolean;
   onRun: (run: Run) => void;
   onActivity: (runId: string, item: Activity) => void;
   onRetry: (run: Run) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [confirmStop, setConfirmStop] = useState(false);
   const [confirmBack, setConfirmBack] = useState(false);
 
-  const reconnecting = useRunStream(run.id, isLive(run.status), {
+  const live = isLive(run.status);
+  const reconnecting = useRunStream(run.id, live, {
     lastSeq: () => items.at(-1)?.seq ?? 0,
     onActivity: (item) => onActivity(run.id, item),
     onRun,
@@ -66,6 +91,7 @@ export function RunBlock({
     }
   }
 
+  const halted = run.status === "failed" || run.status === "cancelled";
   const tryAgain = isLast && (
     <Button variant="primary" busy={busy} onClick={() => act(() => onRetry(run))}>
       Try again
@@ -73,99 +99,103 @@ export function RunBlock({
   );
 
   return (
-    <article aria-label={`Request: ${run.message}`} className="flex flex-col gap-3">
-      <p className="ml-8 self-end rounded-2xl rounded-br-md bg-ink px-4 py-2.5 whitespace-pre-wrap text-white">
-        {run.message}
-      </p>
+    <article aria-label={`Request: ${run.message}`} className={`@container flex flex-col ${wide ? "gap-8" : "gap-4"}`}>
+      {wide && run.status !== "answered" && <StageProgress items={items} run={run} />}
 
-      <div className="card flex flex-col gap-4 p-4 empty:hidden">
-        {run.status !== "answered" && run.kind !== "restore" && <StageProgress items={items} run={run} />}
-        <ActivityList items={items} />
+      {!foldMessage && (
+        <p className="ml-10 max-w-[620px] self-end rounded-[14px] bg-ink px-4 py-2.5 whitespace-pre-wrap text-white [overflow-wrap:anywhere]">
+          {run.kind === "restore" ? "Go back to an earlier version" : run.message}
+        </p>
+      )}
 
-        <div aria-live="polite" className="flex flex-col gap-3 empty:hidden">
+      {!wide && (isBusy(run.status) || halted) && run.kind !== "restore" && run.kind !== "question" && (
+        <StageProgress items={items} run={run} />
+      )}
+
+      {live && (
+        <section className="flex flex-col gap-4">
+          <div aria-live="polite">
+            <h2 className="text-lg font-bold tracking-tight @xl:text-[28px] @xl:leading-tight">{workingTitle(run, items)}</h2>
+            <p className="mt-1 text-muted">{workingText(run)}</p>
+          </div>
           {reconnecting && (
-            <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">
+            <p role="status" className="rounded-lg bg-warn-soft px-3.5 py-2.5 text-warn">
               Lost the live connection. Trying again every few seconds. Your build keeps going in the meantime.
             </p>
           )}
+          <ActivityList items={items} live />
+          {wide && <p className="text-muted">When it is ready, your site opens here with a chat beside it for changes.</p>}
+        </section>
+      )}
 
-          {run.status === "queued" && (
-            <p className="flex items-center gap-2 text-muted">
-              <Spinner />
-              {run.queue_position > 0
-                ? `In the queue. ${plural(run.queue_position, "build")} ahead of yours.`
-                : "Starting..."}
-            </p>
-          )}
+      {run.status === "waiting" && run.waiting === "questions" && (
+        <QuestionCard
+          questions={run.questions}
+          busy={busy}
+          onSubmit={(answers) => act(() => api.sendAnswers(run.id, answers))}
+        />
+      )}
 
-          {run.status === "running" && (
-            <p className="flex items-center gap-2 text-muted">
-              <Spinner className="text-ember-deep" /> {workingText(run)}
-            </p>
-          )}
-        </div>
+      {run.status === "waiting" && run.waiting === "plan" && run.plan && (
+        <PlanCard
+          plan={run.plan}
+          changesLeft={run.plan_changes_left}
+          busy={busy}
+          onDecide={(approved, change) => act(() => api.decidePlan(run.id, approved, change))}
+        />
+      )}
 
-        {run.status === "waiting" && run.waiting === "questions" && (
-          <QuestionCard
-            questions={run.questions}
-            busy={busy}
-            onSubmit={(answers) => act(() => api.sendAnswers(run.id, answers))}
-          />
-        )}
+      {run.status === "done" && <ResultCard run={run} />}
 
-        {run.status === "waiting" && run.waiting === "plan" && run.plan && (
-          <PlanCard
-            plan={run.plan}
-            changesLeft={run.plan_changes_left}
-            busy={busy}
-            onDecide={(approved, change) => act(() => api.decidePlan(run.id, approved, change))}
-            onStop={() => setConfirmStop(true)}
-          />
-        )}
+      {foldMessage && (
+        <details>
+          <summary className="w-fit text-[15px] font-semibold text-muted hover:text-ink">What you asked for</summary>
+          <p className="mt-2 whitespace-pre-wrap [overflow-wrap:anywhere]">{run.message}</p>
+        </details>
+      )}
 
-        {run.status === "done" && <ResultCard run={run} />}
-
-        {run.status === "done" && canGoBack && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Button busy={busy} onClick={() => setConfirmBack(true)} className="!px-3 !py-1.5 text-sm">
-              <History aria-hidden className="size-4" /> Go back to this version
-            </Button>
-            <span className="hint">Undoes everything asked after this request. Free, and takes a few seconds.</span>
-          </div>
-        )}
-
-        {run.status === "failed" && (
-          <div className="flex flex-col items-start gap-3 rounded-xl border border-bad bg-bad-soft p-4">
-            <div>
-              <h3 className="font-semibold text-bad">This build did not work</h3>
-              <p className="mt-1 whitespace-pre-wrap">{run.failure || "The team could not finish the site."}</p>
-            </div>
-            {tryAgain}
-          </div>
-        )}
-
-        {run.status === "cancelled" && (
-          <div className="flex flex-col items-start gap-3 rounded-xl bg-paper p-4 text-muted">
-            <p className="whitespace-pre-wrap">{run.summary || "This build was stopped."}</p>
-            {tryAgain}
-          </div>
-        )}
-
-        <ErrorNote>{error}</ErrorNote>
-
-        {(isLive(run.status) || (run.status === "waiting" && run.waiting === "questions")) && (
-          <Button disabled={busy} onClick={() => setConfirmStop(true)} className="self-start !px-3 !py-1.5 text-sm">
-            {run.status === "waiting" ? "Stop this build" : "Stop build"}
+      {run.status === "done" && canGoBack && (
+        <div>
+          <Button busy={busy} onClick={() => setConfirmBack(true)}>
+            <History aria-hidden className="size-4" /> Go back to this version
           </Button>
-        )}
-      </div>
+        </div>
+      )}
+
+      {run.status === "done" && undoTo && (
+        <div>
+          <Button busy={busy} onClick={() => act(() => api.restoreRun(undoTo.id))}>
+            <History aria-hidden className="size-4" /> Undo this change
+          </Button>
+        </div>
+      )}
+
+      {halted && (
+        <section className="flex flex-col gap-4">
+          <div>
+            <h2 className={`text-lg font-bold tracking-tight @xl:text-[28px] @xl:leading-tight ${run.status === "failed" ? "text-bad" : ""}`}>
+              {run.status === "failed" ? "This build did not work" : "You stopped this build"}
+            </h2>
+            <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {run.status === "failed"
+                ? run.failure || "The team could not finish the site."
+                : "Nothing more will happen on this request."}
+            </p>
+          </div>
+          <ActivityList items={items} live={false} />
+          {tryAgain && <div>{tryAgain}</div>}
+        </section>
+      )}
 
       {run.status === "answered" && (
-        <p className="mr-8 self-start rounded-2xl rounded-bl-md border border-line bg-white px-4 py-2.5 whitespace-pre-wrap">
+        <p className="mr-6 self-start rounded-[14px] bg-paper px-4 py-2.5 whitespace-pre-wrap [overflow-wrap:anywhere]">
           <span className="sr-only">Answer: </span>
           {run.summary}
         </p>
       )}
+
+      <ErrorNote>{error}</ErrorNote>
+      {!wide && isBusy(run.status) && <StopBuild run={run} onRun={onRun} />}
 
       <ConfirmDialog
         open={confirmBack}
@@ -180,20 +210,6 @@ export function RunBlock({
       >
         Your site will look and work as it did right after this request. Nothing is deleted: every later version stays
         in this conversation, and you can go to any of them in the same way.
-      </ConfirmDialog>
-
-      <ConfirmDialog
-        open={confirmStop}
-        title="Stop this build?"
-        confirmLabel="Stop build"
-        cancelLabel="Keep building"
-        onConfirm={() => {
-          setConfirmStop(false);
-          act(() => api.cancelRun(run.id));
-        }}
-        onCancel={() => setConfirmStop(false)}
-      >
-        The team will stop working on this request. Anything built by earlier requests stays as it is.
       </ConfirmDialog>
     </article>
   );

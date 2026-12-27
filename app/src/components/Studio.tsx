@@ -11,7 +11,7 @@ import { Conversation } from "./Conversation";
 import { DetailsPane } from "./DetailsPane";
 import { PreviewPane } from "./PreviewPane";
 import { StudioHeader } from "./StudioHeader";
-import { Button, ErrorNote, Loading, PageMessage, Segmented } from "./ui";
+import { Button, ErrorNote, Loading, PageMessage } from "./ui";
 
 type Tab = "preview" | "code" | "details";
 
@@ -31,7 +31,7 @@ export function Studio() {
   const [refreshError, setRefreshError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [tab, setTab] = useState<Tab>("preview");
-  const [narrowView, setNarrowView] = useState<"chat" | "site">("chat");
+  const [chatOpen, setChatOpen] = useState(true);
   // Requests whose end we have already reacted to, so the site is refreshed once per finished request.
   const settled = useRef(new Set<string>());
 
@@ -105,7 +105,7 @@ export function Studio() {
               >
                 Try again
               </Button>
-              <Link href="/" className="rounded-lg px-4 py-2.5 font-medium underline underline-offset-4">
+              <Link href="/" className="link inline-flex min-h-11 items-center px-2">
                 Back to all sites
               </Link>
             </div>
@@ -122,14 +122,33 @@ export function Studio() {
   const lastFinished = runs.findLast((run) => !isBusy(run.status));
   const version = lastDone?.id ?? "";
 
+  // Until the site exists the whole screen is the conversation. After that, changes are asked for beside the site.
+  const wide = !project.built;
+  const conversation = (
+    <Conversation
+      runs={runs}
+      activity={activity}
+      wide={wide}
+      onRun={handleRun}
+      onActivity={handleActivity}
+      onStart={startRun}
+    />
+  );
+
   return (
-    <div className="flex h-dvh flex-col">
-      <StudioHeader project={project} canPublish={user.can_publish} onChange={setProject} />
+    <div className={`flex flex-col ${wide ? "h-dvh" : "min-h-dvh bg-paper lg:h-dvh"}`}>
+      <StudioHeader
+        project={project}
+        canPublish={user.can_publish}
+        building={last && isBusy(last.status) ? last : undefined}
+        onChange={setProject}
+        onRun={handleRun}
+      />
       {refreshError && (
-        <div className="border-b border-line bg-white px-4 py-2">
+        <div className="border-b border-line bg-white px-5 py-2">
           <ErrorNote
             action={
-              <button type="button" onClick={() => window.location.reload()} className="font-medium underline underline-offset-4">
+              <button type="button" onClick={() => window.location.reload()} className="font-semibold underline underline-offset-4">
                 Reload
               </button>
             }
@@ -139,52 +158,55 @@ export function Studio() {
         </div>
       )}
 
-      <div className="border-b border-line bg-white p-2 lg:hidden">
-        <Segmented
-          label="What to show"
-          options={[
-            { value: "chat", label: "Conversation" },
-            { value: "site", label: "Preview" },
-          ]}
-          value={narrowView}
-          onChange={setNarrowView}
-          className="w-full"
-        />
-      </div>
+      {wide ? (
+        <main className="flex min-h-0 flex-1 flex-col">{conversation}</main>
+      ) : (
+        <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
+          <section
+            aria-labelledby="changes-heading"
+            hidden={!chatOpen}
+            className="flex min-h-0 flex-col border-line bg-white max-lg:border-b lg:w-[348px] lg:shrink-0 lg:border-r [&[hidden]]:hidden"
+          >
+            <div className="flex items-center justify-between border-b border-line py-2 pr-5 pl-5">
+              <h2 id="changes-heading" className="font-bold">
+                Changes
+              </h2>
+              <button type="button" onClick={() => setChatOpen(false)} className="plain-button">
+                Hide chat
+              </button>
+            </div>
+            {conversation}
+          </section>
 
-      <div className="flex min-h-0 flex-1">
-        <section
-          aria-label="Conversation"
-          className={`${narrowView === "chat" ? "flex" : "hidden"} min-h-0 w-full flex-col border-line lg:flex lg:w-[420px] lg:shrink-0 lg:border-r`}
-        >
-          <Conversation
-            runs={runs}
-            activity={activity}
-            built={project.built}
-            onRun={handleRun}
-            onActivity={handleActivity}
-            onStart={startRun}
-          />
-        </section>
-
-        <section
-          aria-label="Your site"
-          className={`${narrowView === "site" ? "flex" : "hidden"} min-h-0 min-w-0 flex-1 flex-col lg:flex`}
-        >
-          <div className="border-b border-line bg-white px-4 py-2">
-            <Segmented label="Site views" options={TABS} value={tab} onChange={setTab} />
-          </div>
-          {tab === "preview" && (
-            <PreviewPane
-              previewUrl={project.preview_url}
-              version={version}
-              building={last !== undefined && isBusy(last.status)}
-            />
-          )}
-          {tab === "code" && <CodePane key={version} projectId={project.id} built={project.built} />}
-          {tab === "details" && <DetailsPane key={lastFinished?.id} run={lastFinished} />}
-        </section>
-      </div>
+          <section aria-label="Your site" className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex items-center gap-5.5 border-b border-line bg-white px-5">
+              <div role="group" aria-label="Site views" className="mr-auto flex gap-5.5">
+                {TABS.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={value === tab}
+                    onClick={() => setTab(value)}
+                    className={`-mb-px min-h-11 border-b-2 px-1 font-semibold ${
+                      value === tab ? "border-ember text-ink" : "border-transparent text-muted hover:text-ink"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {!chatOpen && (
+                <button type="button" onClick={() => setChatOpen(true)} className="plain-button">
+                  Show chat
+                </button>
+              )}
+            </div>
+            {tab === "preview" && <PreviewPane previewUrl={project.preview_url} version={version} />}
+            {tab === "code" && <CodePane key={version} projectId={project.id} />}
+            {tab === "details" && <DetailsPane key={lastFinished?.id} run={lastFinished} />}
+          </section>
+        </main>
+      )}
     </div>
   );
 }

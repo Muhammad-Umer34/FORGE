@@ -42,7 +42,14 @@ INVITE_CODE = os.getenv("BUILDER_INVITE_CODE", "")               # empty: anyone
 TEAM_EMAILS = {e.strip().lower() for e in os.getenv("BUILDER_TEAM_EMAILS", "").split(",") if e.strip()}
 BUILDS_PER_DAY = _int("BUILDER_BUILDS_PER_DAY", 20)              # per user
 RUNS_PER_MINUTE = _int("BUILDER_RUNS_PER_MINUTE", 6)             # per user, on the run endpoint
+QUICK_BUILD = False                                              # True: offer "Quick build" on the home page again
 SESSION_DAYS = _int("BUILDER_SESSION_DAYS", 14)
+# Email for "Forgot password?" and for confirming new accounts. Empty SMTP_HOST: no email, and neither of the two.
+SMTP_HOST = os.getenv("SMTP_HOST", "")
+SMTP_PORT = _int("SMTP_PORT", 587)
+SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+MAIL_FROM = os.getenv("MAIL_FROM", "")                           # empty: SMTP_USERNAME
 SANDBOX = os.getenv("BUILDER_SANDBOX", "local")                  # local | docker
 PREVIEW_IDLE_MINUTES = _int("BUILDER_PREVIEW_IDLE_MINUTES", 15)
 CHECK_DB_URL = os.getenv("BUILDER_CHECK_DB_URL", "")             # Phase 2: a Postgres the checks may create databases in
