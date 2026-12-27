@@ -7,6 +7,7 @@ from pathlib import Path
 os.environ["BUILDER_DATA"] = tempfile.mkdtemp(prefix="builder-test-")
 os.environ.setdefault("BUILDER_INVITE_CODE", "")
 os.environ["SMTP_HOST"] = ""                      # no test may send a real email
+os.environ["SUPABASE_CLIENT_ID"] = ""             # or reach the real Supabase
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 

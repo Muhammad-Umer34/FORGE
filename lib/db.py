@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS model_calls (
     output_tokens INTEGER, cached_tokens INTEGER, reasoning_tokens INTEGER, cost_usd REAL, cost_source TEXT,
     status TEXT, error TEXT, latency_ms INTEGER, at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS model_calls_by_run ON model_calls(run_id);
+CREATE TABLE IF NOT EXISTS supabase_links (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, access TEXT NOT NULL, refresh TEXT NOT NULL,
+    expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS supabase_sites (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, ref TEXT NOT NULL,
+    key TEXT NOT NULL DEFAULT '', configured INTEGER NOT NULL DEFAULT 0);
 """
 _ready: set[str] = set()
 

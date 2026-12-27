@@ -88,7 +88,10 @@ export const api = {
     request<{ path: string; content: string }>(`/api/projects/${enc(id)}/file?path=${enc(path)}`),
   zipUrl: (id: string) => `${API_URL}/api/projects/${enc(id)}/zip`,
   database: (id: string) => request<SiteDatabase>(`/api/projects/${enc(id)}/database`),
-  pushDatabase: (id: string) => request<SiteDatabase>(`/api/projects/${enc(id)}/database/push`, "POST"),
+  pushDatabase: (id: string, approval: string) =>
+    request<SiteDatabase>(`/api/projects/${enc(id)}/database/push`, "POST", { approval }),
+  connectSupabaseUrl: (id: string) => `${API_URL}/api/supabase/connect?project_id=${enc(id)}`,
+  disconnectSupabase: () => request<unknown>("/api/supabase/disconnect", "POST"),
   publish: (id: string) => request<{ published_url: string }>(`/api/projects/${enc(id)}/publish`, "POST"),
 
   run: (id: string) => request<Run>(`/api/runs/${enc(id)}`),

@@ -5,21 +5,34 @@ import { useEffect, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { plural } from "@/lib/format";
 import type { SiteDatabase } from "@/lib/types";
-import { Button, ConfirmDialog, ErrorNote } from "./ui";
+import { Button, ConfirmDialog, ErrorNote, LINK_BUTTON_PRIMARY } from "./ui";
+
+const CAME_BACK: Record<string, string> = {
+  refused: "Supabase was not connected, because the request was not approved.",
+  failed: "Supabase could not be connected. Please try again.",
+};
 
 /**
  * Shown only for a site that saves data. Everyone sees who can reach the data, in plain words.
- * A team member also sees the changes waiting to go live, and is the one who approves them.
+ * The owner connects their own Supabase account, reads the SQL and approves it. A team member who has not connected
+ * one can use the team's shared project.
  */
 export function DatabaseCard({ projectId }: { projectId: string }) {
   const [data, setData] = useState<SiteDatabase | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<"" | "live" | "disconnect">("");
   const [justDone, setJustDone] = useState(false);
 
   useEffect(() => {
     let active = true;
+    // The answer Supabase's page sent back is shown once: a reload must not repeat it.
+    const back = new URLSearchParams(window.location.search).get("supabase");
+    if (back) {
+      window.history.replaceState(null, "", window.location.pathname);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setError(CAME_BACK[back] ?? "");
+    }
     api
       .database(projectId)
       .then((result) => active && setData(result))
@@ -29,15 +42,18 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
     };
   }, [projectId]);
 
-  async function goLive() {
-    setConfirm(false);
+  async function run(action: () => Promise<SiteDatabase>, done: boolean) {
+    setConfirm("");
     setBusy(true);
     setError("");
+    setJustDone(false);
     try {
-      setData(await api.pushDatabase(projectId));
-      setJustDone(true);
+      setData(await action());
+      setJustDone(done);
     } catch (e) {
       setError(errorText(e));
+      // Some changes may be live already, or the connection may have ended: show how things stand now.
+      await api.database(projectId).then(setData, () => {});
     } finally {
       setBusy(false);
     }
@@ -45,6 +61,7 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
 
   if (!data?.has_database) return <ErrorNote>{error}</ErrorNote>;
   const waiting = data.pending.length;
+  const { available, linked, dashboard } = data.supabase;
 
   return (
     <section aria-labelledby="database-title" className="card flex flex-col gap-3 p-4">
@@ -66,39 +83,126 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
 
       {data.problem && <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{data.problem}</p>}
 
-      {!data.problem && waiting > 0 && (
+      {available && !linked && (
         <div className="flex flex-col items-start gap-2">
           <p className="text-sm">
-            {plural(waiting, "database change")} {waiting === 1 ? "is" : "are"} tested and waiting for your approval.
-            Until you approve, the site shows its pages but cannot save anything.
+            {dashboard
+              ? "Connect Supabase again to change this database."
+              : "To save data, the site needs a database. Connect your Supabase account and FORGE sets one up there for you. The free plan is enough, and the data belongs to you."}
           </p>
-          <Button variant="primary" busy={busy} disabled={!data.can_push} onClick={() => setConfirm(true)}>
-            Put the database live
-          </Button>
+          <a href={api.connectSupabaseUrl(projectId)} className={LINK_BUTTON_PRIMARY}>
+            Connect Supabase
+          </a>
+          <p className="hint">
+            Supabase asks you to approve FORGE. FORGE can then manage the projects in the organization you pick. You can
+            disconnect at any time.
+          </p>
         </div>
       )}
 
-      {!data.problem && waiting === 0 && data.applied.length > 0 && (
+      {data.sql.length > 0 && (
+        <details className="w-full text-sm">
+          <summary className="cursor-pointer py-2 font-semibold">See the exact SQL that will be sent</summary>
+          {data.sql.map((change) => (
+            <figure key={change.name} className="mt-2">
+              <figcaption className="hint">{change.name}</figcaption>
+              <pre tabIndex={0} className="mt-1 max-h-72 overflow-auto rounded-lg border border-line bg-paper p-3 text-xs">
+                {change.sql}
+              </pre>
+            </figure>
+          ))}
+        </details>
+      )}
+
+      {!data.problem && (waiting > 0 || data.can_push) && (linked || data.can_push) && (
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-sm">
+            {waiting === 0
+              ? "The database is live, but the site is not connected to it yet."
+              : `${plural(waiting, "database change")} ${waiting === 1 ? "is" : "are"} tested and waiting for your approval. ${
+                  data.connected
+                    ? "Until you approve, the site keeps using the database as it is."
+                    : "Until you approve, the site shows its pages but cannot save anything."
+                }`}
+          </p>
+          <Button
+            variant={available && !linked ? "secondary" : "primary"}
+            busy={busy}
+            disabled={!data.can_push}
+            onClick={() => setConfirm("live")}
+          >
+            {waiting === 0 ? "Connect the site" : available && !linked ? "Use the team's project instead" : "Put the database live"}
+          </Button>
+          {busy && linked && (
+            <p role="status" className="hint">
+              This can take a few minutes the first time, while Supabase starts the project.
+            </p>
+          )}
+        </div>
+      )}
+
+      {!data.problem && waiting === 0 && !data.can_push && data.applied.length > 0 && (
         <p className="rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">
           {justDone ? "Done. " : ""}The database is live and up to date.{" "}
           {data.connected
             ? "The site is connected to it: sign-up and saved data now work in the preview."
-            : "The site is not connected to it yet: the server has no Supabase address and public key set."}
+            : linked
+              ? "The site could not be rebuilt with it. Ask for any change to the site to build it again."
+              : "The site is not connected to it yet: the server has no Supabase address and public key set."}
         </p>
+      )}
+
+      {linked && (
+        <>
+          <p className="hint">
+            People can sign up on this site without confirming their email address, so an address may not be real.
+          </p>
+          <div className="flex flex-wrap items-center gap-x-5">
+            {dashboard && (
+              <a href={dashboard} target="_blank" rel="noreferrer" className="link inline-flex min-h-11 items-center">
+                Open the project in Supabase
+              </a>
+            )}
+            <button type="button" disabled={busy} onClick={() => setConfirm("disconnect")} className="plain-button">
+              Disconnect Supabase
+            </button>
+          </div>
+        </>
       )}
 
       <ErrorNote>{error}</ErrorNote>
 
       <ConfirmDialog
-        open={confirm}
+        open={confirm === "live"}
         title="Put the database live?"
         confirmLabel="Put it live"
         cancelLabel="Not now"
-        onConfirm={goLive}
-        onCancel={() => setConfirm(false)}
+        onConfirm={() => run(() => api.pushDatabase(projectId, data.approval), true)}
+        onCancel={() => setConfirm("")}
       >
-        This creates the site&apos;s tables and access rules in the team&apos;s Supabase project. They are tested once
-        more first, and nothing is sent if a test fails. Nothing existing is deleted. It cannot be undone from here.
+        {!linked
+          ? "This creates the site's tables and access rules in the team's Supabase project."
+          : dashboard
+            ? "This sends the SQL shown on the card to this site's project in your Supabase account."
+            : "This creates a free project for this site in your Supabase account and sends it the SQL shown on the card."}{" "}
+        It is tested once more first, and nothing is sent if a test fails. It cannot be undone from here.
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirm === "disconnect"}
+        title="Disconnect Supabase?"
+        confirmLabel="Disconnect"
+        cancelLabel="Stay connected"
+        onConfirm={() =>
+          run(async () => {
+            await api.disconnectSupabase();
+            return api.database(projectId);
+          }, false)
+        }
+        onCancel={() => setConfirm("")}
+      >
+        FORGE loses access to your Supabase account, for all your sites. Your projects and their data stay, and live
+        sites keep working. You can connect again later.
       </ConfirmDialog>
     </section>
   );

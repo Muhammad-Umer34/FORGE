@@ -1,5 +1,37 @@
 # Work log
 
+## 2026-12-27: "Connect Supabase"
+
+- A site's owner connects their own Supabase account in the Details tab, reads the exact SQL and approves it. FORGE
+  then creates a free project there, sends the tables and rules, and rebuilds the site connected to it (B-033).
+- New sites have email confirmation off (B-034).
+- New: `lib/backend/connect.py`, two tables (`supabase_links`, `supabase_sites`), three routes, the Database card's new
+  states, `test/test_connect.py`. The team's shared project still works for team members who did not connect.
+- Checked: 209 server tests with a real Postgres (none skipped), 39 studio tests, and a browser walk (refuse, connect,
+  approve, go live, disconnect; desktop and phone) against a pretend Supabase.
+- Not checked yet: the finished feature against the real Supabase. The trial below made the same calls, except the
+  option that takes away visitors' default table access.
+- Known issues: if an owner deletes the site's project in Supabase, FORGE cannot make a new one for that site. A paused
+  project must be restored in Supabase by hand. Deleting a site in FORGE leaves its Supabase project. Data in the
+  team's shared project is not moved when a team member connects their own account.
+
+## 2026-12-27: trial of "Connect Supabase"
+
+A throwaway script (not in the repository) tried the idea on real Supabase: a second account approved FORGE as an
+OAuth app, and FORGE created a free project there and set it up.
+
+- An account outside the app's organization could approve the app without a review by Supabase.
+- Creating the project, sending tables and access rules through the migrations endpoint, and reading the public key
+  work. A failed migration left nothing behind.
+- Two users signed up with email confirmation off. Each rule held: B and a visitor could not read A's note.
+- Access lasts 24 hours. Every renewal returns a new refresh token and the old one stops working, so the new one must
+  be saved each time. Disconnecting ends access at once.
+- A visitor's read returned an empty list, not a refusal: the new project seems to give visitors table access by
+  default, so only Row Level Security stopped the read. Turn that default off when FORGE creates a project.
+- Supabase's default email cannot be relied on for real visitors. It accepted one sign-up by an outside address (whether
+  that email arrived was never confirmed) and refused the next with "over_email_send_rate_limit". A site needs its own
+  email service, or email confirmation turned off.
+
 ## 2026-12-27: new studio screens, email confirmation, password reset
 
 - The approved screens are built. Questions, plan and first build fill the whole page; once the site exists, changes

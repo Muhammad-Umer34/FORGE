@@ -44,6 +44,8 @@ export function Studio() {
         if (!active) return;
         const loaded = histories.map((history) => history.run);
         settled.current = new Set(loaded.filter((run) => !isBusy(run.status)).map((run) => run.id));
+        // Back from Supabase: open the tab with the Database card, which says how it went.
+        if (new URLSearchParams(window.location.search).has("supabase")) setTab("details");
         setUser(me);
         setProject(data.project);
         setRuns(loaded);

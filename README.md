@@ -84,10 +84,19 @@ who can see and change the data.
 What is tested, and what is not: the database rules are tried for real (each rule as a visitor and as two users, and
 again with faults planted on purpose). The pages are tested as a visitor sees them. Signing up and saving through the
 pages is not tested by a program, because a new site is not connected to a Supabase project yet: the preview shows a
-short notice instead, until a team member puts the database live.
+short notice instead, until the database is put live.
 
 **Going live.** The check database has no Supabase API in front of it, so sign-up and saved data work only once the
-site is connected to a real Supabase project. Put the team's project in `.env` (`BUILDER_TEAM_DB_URL`,
+site is connected to a real Supabase project. There are two ways.
+
+*The owner's own Supabase account.* In the Details tab the owner presses "Connect Supabase", approves FORGE, reads the
+SQL and presses "Put the database live". FORGE creates a free project for the site in that account. The server needs an
+OAuth app: in Supabase, open the organization's OAuth Apps, add one with the callback address
+`http://localhost:8000/api/supabase/callback` (on a server: `BUILDER_API_URL` plus `/api/supabase/callback`), give it
+read and write for projects, database and auth, and read for organizations and secrets, and put its id and secret in
+`.env` as `SUPABASE_CLIENT_ID` and `SUPABASE_CLIENT_SECRET`. New sites do not ask people to confirm their email.
+
+*The team's shared project, for the demo.* Put the team's project in `.env` (`BUILDER_TEAM_DB_URL`,
 `BUILDER_TEAM_SUPABASE_URL`, `BUILDER_TEAM_SUPABASE_KEY`; `.env.example` says where to find each). A team member then
 opens the site's Details tab and presses "Put the database live". The tables and rules are tested once more and
 sent only if every test passes; the preview is rebuilt connected to the project. One site at a time. This step has
@@ -121,7 +130,8 @@ in the data (about half a cent a site). What each number means is at the top of 
 
 Everything is in `.env.example`. The ones people ask about: `BUILDER_INVITE_CODE` (ask for a code at sign-up),
 `BUILDER_BUILDS_PER_DAY` (per user), `BUILDER_TEAM_EMAILS` (who may publish), `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` (publishing), `BUILDER_CHECK_DB_URL` (sites with data), `BUILDER_TEAM_DB_URL` (going live).
+`CLOUDFLARE_ACCOUNT_ID` (publishing), `BUILDER_CHECK_DB_URL` (sites with data), `SUPABASE_CLIENT_ID` and
+`SUPABASE_CLIENT_SECRET` ("Connect Supabase"), `BUILDER_TEAM_DB_URL` (the demo project).
 
 **Email.** Set `SMTP_HOST`, `SMTP_USERNAME` and `SMTP_PASSWORD` to turn on email confirmation for new accounts and
 "Forgot password?". Without them, new accounts work at once and passwords cannot be reset.

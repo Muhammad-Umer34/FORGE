@@ -15,14 +15,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from lib import db, settings
 from lib.api import activity, publish
 from lib.auth import accounts as auth
 from lib.auth import links, mailer
-from lib.backend import hosted, provider
+from lib.backend import connect, hosted, provider
 from lib.models import gateway
 from lib.models.config import AgenticConfig, Agents, single_agent
 from lib.queue import worker
@@ -408,16 +408,20 @@ def publish_project(project_id: str, user: dict = Depends(current_user)) -> dict
     except publish.PublishError as error:
         raise fail(503, str(error)) from None
     db.run("UPDATE projects SET published_url = ? WHERE id = ?", url, project_id)
+    if not connect.set_address(user["id"], project_id, url):
+        logging.getLogger("builder.api").warning("published %s, but its Supabase project kept the old address", project_id)
     return {"published_url": url}
 
 
 # ---------------------------------------------------------------- the site's database (Phase 2)
 def _database_view(project_id: str, user: dict) -> dict:
-    """What the studio's Database card shows. The live part is for team members only."""
+    """What the studio's Database card shows. An owner who connected Supabase gets a project of their own; the team's
+    shared project (one site at a time) is for team members who did not connect."""
     root = settings.PROJECTS / project_id
     names = sorted(p.name for p in (root / "supabase" / "migrations").glob("*.sql")) if root.is_dir() else []
     view = {"has_database": bool(names), "rules": [], "migrations": names, "can_push": False, "applied": [],
-            "pending": [], "problem": "", "connected": (root / ".env.local").is_file()}
+            "pending": [], "problem": "", "connected": (root / ".env.local").is_file(), "sql": [], "approval": "",
+            "supabase": {"available": connect.available(), "linked": connect.linked(user["id"]), "dashboard": ""}}
     if not names:
         return view
     try:
@@ -425,8 +429,22 @@ def _database_view(project_id: str, user: dict) -> dict:
         view["rules"] = plain_words(load_matrix((root / "spec" / "access-matrix.yaml").read_text(encoding="utf-8")))
     except Exception:
         pass                                              # a site with no written matrix still has a database
-    if not user["is_team"]:
-        view["problem"] = "Only team members can put a database live. Until then the site shows its pages without saved data."
+    if own := connect.site(project_id):
+        view["supabase"]["dashboard"] = connect.dashboard(own["ref"])
+        view["connected"] = view["connected"] and own["ref"] in (root / ".env.local").read_text(encoding="utf-8")
+    if view["supabase"]["linked"]:
+        try:
+            now = connect.status(root, project_id, user["id"])
+            view.update(applied=now["applied"], pending=[p["name"] for p in now["pending"]], sql=now["pending"],
+                        approval=now["approval"], can_push=bool(now["pending"]) or not view["connected"])
+        except connect.ConnectError as error:
+            view["problem"] = str(error)
+            view["supabase"]["linked"] = connect.linked(user["id"])      # Supabase may have ended it just now
+    elif own:
+        view["problem"] = "The site keeps working, but FORGE is no longer connected to its Supabase project."
+    elif not user["is_team"]:
+        if not connect.available():
+            view["problem"] = "Only team members can put a database live. Until then the site shows its pages without saved data."
     elif problem := hosted.setup_problem():
         view["problem"] = problem
     else:
@@ -447,15 +465,47 @@ def get_database(project_id: str, user: dict = Depends(current_user)) -> dict:
     return _database_view(project_id, user)
 
 
-@app.post("/api/projects/{project_id}/database/push")
-def push_database(project_id: str, user: dict = Depends(current_user)) -> dict:
-    """A team member's approval: the site's tested migrations go to the team's Supabase project (plan: "any write
-    to a hosted project waits for a person to approve it")."""
+@app.get("/api/supabase/connect")
+def connect_supabase(project_id: str, user: dict = Depends(current_user)) -> Response:
+    """The browser is sent to Supabase's own page, where the owner approves FORGE."""
     _own_project(project_id, user)
-    if not user["is_team"]:
-        raise fail(403, "Only team members can put a database live.")
-    if problem := hosted.setup_problem():
-        raise fail(503, problem)
+    if not connect.available():
+        raise fail(503, "Connecting Supabase is not set up on this server.")
+    return RedirectResponse(connect.start(user["id"], project_id), 303)
+
+
+@app.get("/api/supabase/callback")
+def supabase_callback(request: Request, state: str = "", code: str = "") -> Response:
+    user = auth.user_of(request.cookies.get(auth.COOKIE))
+    if not user:
+        return RedirectResponse(f"{settings.WEB_ORIGIN}/login", 303)
+    project_id, result = connect.finish(user["id"], state, code)
+    return RedirectResponse(settings.WEB_ORIGIN + (f"/projects/{project_id}?supabase={result}" if project_id else "/"), 303)
+
+
+@app.post("/api/supabase/disconnect")
+def disconnect_supabase(user: dict = Depends(current_user)) -> dict:
+    connect.disconnect(user["id"])
+    return {"ok": True}
+
+
+class PushBody(BaseModel):
+    approval: str = Field("", max_length=100)         # which SQL the owner was shown (own Supabase only)
+
+
+@app.post("/api/projects/{project_id}/database/push")
+def push_database(project_id: str, body: PushBody | None = None, user: dict = Depends(current_user)) -> dict:
+    """The owner's approval: the site's tested migrations go to the owner's own Supabase project, or for a team
+    member who did not connect one, to the team's (plan: "any write to a hosted project waits for a person")."""
+    project = _own_project(project_id, user)
+    own = connect.linked(user["id"])
+    if not own:
+        if connect.site(project_id):
+            raise fail(409, "Connect Supabase again first.")
+        if not user["is_team"]:
+            raise fail(403, "Connect Supabase first." if connect.available() else "Only team members can put a database live.")
+        if problem := hosted.setup_problem():
+            raise fail(503, problem)
     if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting')", project_id):
         raise fail(409, "This project has a build in progress. Wait for it to finish, or stop it.")
     root = settings.PROJECTS / project_id
@@ -465,13 +515,17 @@ def push_database(project_id: str, user: dict = Depends(current_user)) -> dict:
     if failed := [*checked.problems, *checked.access]:
         raise fail(409, "Nothing was sent: the database does not pass its checks. Ask for a fix first. " + failed[0][:300])
     try:
-        applied = hosted.push(root, project_id)
-    except hosted.HostedError as error:
+        if own:
+            applied, url, key = connect.go_live(root, project_id, user["id"], body.approval if body else "",
+                                                project["published_url"] or settings.preview_url(project_id))
+        else:
+            applied, url, key = hosted.push(root, project_id), settings.TEAM_SUPABASE_URL, settings.TEAM_SUPABASE_KEY
+    except (hosted.HostedError, connect.ConnectError) as error:
         raise fail(409, str(error)) from None
-    connected = bool(settings.TEAM_SUPABASE_URL and settings.TEAM_SUPABASE_KEY)
+    connected = bool(url and key)
     if connected:                                            # both are public values: the site's browser code needs them
-        (root / ".env.local").write_text(f"VITE_SUPABASE_URL={settings.TEAM_SUPABASE_URL}\n"
-                                         f"VITE_SUPABASE_PUBLISHABLE_KEY={settings.TEAM_SUPABASE_KEY}\n", encoding="utf-8")
+        (root / ".env.local").write_text(f"VITE_SUPABASE_URL={url}\n"
+                                         f"VITE_SUPABASE_PUBLISHABLE_KEY={key}\n", encoding="utf-8")
         sandbox = worker.open_sandbox(settings.SANDBOX, project_id)
         try:
             connected = sandbox.exec(["npm", "run", "build"], timeout=300).ok

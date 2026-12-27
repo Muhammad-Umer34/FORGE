@@ -112,6 +112,17 @@ export type SiteDatabase = {
   problem: string;
   /** The site's pages talk to the live database. */
   connected: boolean;
+  /** The exact SQL that waits for approval. Only for an owner who connected their own Supabase. */
+  sql: { name: string; sql: string }[];
+  /** Sent back with the approval, so only the SQL shown here can go live. */
+  approval: string;
+  supabase: {
+    /** This server lets people connect their own Supabase account. */
+    available: boolean;
+    linked: boolean;
+    /** The site's own project in Supabase. Empty until it exists. */
+    dashboard: string;
+  };
 };
 
 export type CostRow = {

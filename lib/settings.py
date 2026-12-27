@@ -31,6 +31,7 @@ TEMPLATE = HOME / "templates" / "react"
 
 API_HOST = os.getenv("BUILDER_API_HOST", "127.0.0.1")           # this machine only, unless a server sets it
 API_PORT = _int("BUILDER_API_PORT", 8000)
+API_URL = os.getenv("BUILDER_API_URL", f"http://localhost:{API_PORT}").rstrip("/")   # as the browser reaches this server
 WEB_ORIGIN = os.getenv("BUILDER_WEB_ORIGIN", "http://localhost:3000")
 PREVIEW_PORT = _int("BUILDER_PREVIEW_PORT", 8100)
 # Previews are served from p-<project>.<this>, a different site from the studio, so a generated page never
@@ -58,6 +59,11 @@ CHECK_DB_URL = os.getenv("BUILDER_CHECK_DB_URL", "")             # Phase 2: a Po
 TEAM_DB_URL = os.getenv("BUILDER_TEAM_DB_URL", "")
 TEAM_SUPABASE_URL = os.getenv("BUILDER_TEAM_SUPABASE_URL", "")
 TEAM_SUPABASE_KEY = os.getenv("BUILDER_TEAM_SUPABASE_KEY", "")
+
+# "Connect Supabase": FORGE's own OAuth app at Supabase. A site's database then lives in its owner's account.
+SUPABASE_CLIENT_ID = os.getenv("SUPABASE_CLIENT_ID", "")
+SUPABASE_CLIENT_SECRET = os.getenv("SUPABASE_CLIENT_SECRET", "")
+SUPABASE_REGION = os.getenv("BUILDER_SUPABASE_REGION", "apac")   # apac | emea | americas: where new projects are made
 
 
 def preview_url(project_id: str) -> str:

@@ -11,6 +11,7 @@ const BUTTON_STYLES = {
 const BUTTON = "inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-4.5 font-semibold transition-colors";
 /** The same looks for a link that should read as a button. */
 export const LINK_BUTTON = `${BUTTON} border border-edge bg-white text-ink hover:bg-paper`;
+export const LINK_BUTTON_PRIMARY = `${BUTTON} bg-ember text-white hover:bg-ember-dark`;
 
 export function Logo({ large = false }: { large?: boolean }) {
   return (
