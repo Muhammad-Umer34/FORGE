@@ -8,3 +8,12 @@ os.environ["BUILDER_DATA"] = tempfile.mkdtemp(prefix="builder-test-")
 os.environ.setdefault("BUILDER_INVITE_CODE", "")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_real_browser(monkeypatch):
+    """The Builder looks at the site in a real browser before it may finish. Tests answer for the browser."""
+    from lib.agents import qa
+    monkeypatch.setattr(qa, "runtime_errors", lambda base, routes, limit=5: [])

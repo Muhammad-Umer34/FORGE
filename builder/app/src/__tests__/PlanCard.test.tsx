@@ -12,6 +12,7 @@ const RUN: Run = {
   waiting: "plan",
   mode: "full",
   kind: "new_site",
+  version: "",
   queue_position: 0,
   questions: [],
   plan: {
@@ -41,14 +42,14 @@ const RUN: Run = {
 };
 
 /** Renders the plan inside its request block, with the API answering every call with `reply`. */
-function setup(run: Run, reply: Run = { ...run, status: "running", waiting: "" }) {
+function setup(run: Run, reply: Run = { ...run, status: "running", waiting: "" }, canGoBack = false) {
   const fetchMock = vi.fn().mockImplementation(async () => new Response(JSON.stringify(reply), { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
   // The block follows the build live once it is running again; jsdom has no EventSource.
   vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
   const onRun = vi.fn();
   const view = render(
-    <RunBlock run={run} items={[]} isLast onRun={onRun} onActivity={vi.fn()} onRetry={vi.fn()} />,
+    <RunBlock run={run} items={[]} isLast canGoBack={canGoBack} onRun={onRun} onActivity={vi.fn()} onRetry={vi.fn()} />,
   );
   return { fetchMock, onRun, user: userEvent.setup(), ...view };
 }
@@ -105,5 +106,25 @@ describe("PlanCard", () => {
     );
     await user.click(screen.getByRole("button", { name: "Approve and build" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("This plan was already approved.");
+  });
+});
+
+describe("Go back to this version", () => {
+  const built: Run = { ...RUN, status: "done", waiting: "", plan: null, version: "v1", summary: "A bakery page." };
+
+  it("is offered only when the site can go back, and asks before it does", async () => {
+    setup(built).unmount();
+    expect(screen.queryByRole("button", { name: "Go back to this version" })).not.toBeInTheDocument();
+
+    const next: Run = { ...built, id: "r2", kind: "restore", status: "queued" };
+    const { fetchMock, onRun, user } = setup(built, next, true);
+    await user.click(screen.getByRole("button", { name: "Go back to this version" }));
+    expect(fetchMock).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Go back" }));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8000/api/runs/r1/restore",
+      expect.objectContaining({ method: "POST" }),
+    );
+    await waitFor(() => expect(onRun).toHaveBeenCalledWith(next));
   });
 });

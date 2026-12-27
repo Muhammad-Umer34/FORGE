@@ -23,6 +23,8 @@ def studio(tmp_path, monkeypatch):
     monkeypatch.setattr(api.gateway, "key_problem", lambda: "")
     auth._recent.clear()
 
+    restored.clear()
+
     class Box:
         def __init__(self, project): self.root = settings.PROJECTS / project
         def exec(self, command, timeout=0):
@@ -32,6 +34,8 @@ def studio(tmp_path, monkeypatch):
             (self.root / "src" / "App.tsx").write_text("export default 1", encoding="utf-8")
             return type("R", (), {"ok": True, "seconds": 0.1})()
         def stop(self): pass
+        def head(self): return f"v{len(restored)}"
+        def restore(self, sha, message): restored.append(sha)
 
     def questions(state, ctx):
         asked = [{"text": "Which pages?", "options": ["Home", "Menu"]}] if ctx.config.agents.questions else []
@@ -48,6 +52,9 @@ def studio(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "open_sandbox", lambda kind, project: Box(project))
     monkeypatch.setattr(worker, "_thread", None)
     return TestClient(api.app)
+
+
+restored: list[str] = []          # the versions the fake sandbox was asked to bring back
 
 
 def drain():
@@ -109,6 +116,12 @@ def test_a_build_pauses_twice_and_survives_a_restart(studio):
     feed = studio.get(f"/api/runs/{run_id}/activity").json()["items"]
     assert [i["seq"] for i in feed] == sorted({i["seq"] for i in feed})  # numbering carried on across the pauses
     assert any(i["text"] == "Waiting for your answers" for i in feed) and feed[-1]["text"] == "Preview is ready"
+    from lib.agents import builder
+    from lib.api import activity
+    for name in [t.name for t in builder.ALL_TOOLS + [builder.EXPLAIN, builder.BROWSER, builder.DB_QUERY]]:
+        # every tool has plain words, and none crashes the feed
+        text = activity.describe({"kind": "tool", "name": name, "ok": True, "payload": {"arguments": {"query": "Menu"}}})
+        assert name == "check" or (text and "_" not in text), name
     stream = studio.get(f"/api/runs/{run_id}/stream?after={feed[-2]['seq']}").text
     assert stream.count("event: activity") == 1 and '"status": "done"' in stream and stream.rstrip().endswith('{"status": "done"}')
     project = studio.get(f"/api/projects/{project_id}").json()["project"]
@@ -180,3 +193,69 @@ def test_quick_mode_uses_the_router_only_once_a_site_exists():
     body = RunBody(message="Which pages does my site have?", mode="quick")
     assert _config(body, has_site=True).agents.router and not _config(body, has_site=False).agents.router
     assert not _config(body, has_site=True).agents.planner
+
+
+def test_the_owner_can_go_back_to_an_earlier_version(studio):
+    sign_up(studio)
+    made = studio.post("/api/projects", json={"message": "A page", "mode": "quick"}).json()
+    first, project_id = made["run"]["id"], made["project"]["id"]
+    assert studio.post(f"/api/runs/{first}/restore").status_code == 409            # not built yet: nothing to go back to
+    drain()
+    assert studio.get(f"/api/runs/{first}").json()["version"] == "v0"
+    second = studio.post(f"/api/projects/{project_id}/runs", json={"message": "Make it blue", "mode": "quick"}).json()["id"]
+    assert "in progress" in studio.post(f"/api/runs/{first}/restore").json()["detail"]
+    drain()
+    back = studio.post(f"/api/runs/{first}/restore").json()
+    assert back["kind"] == "restore" and back["message"] == 'Go back to the site as it was after: "A page"'
+    drain()
+    done = studio.get(f"/api/runs/{back['id']}").json()
+    assert done["status"] == "done" and done["version"] == "v0" and "back to how it was" in done["summary"] and done["cost_usd"] == 0
+    assert restored == ["v0"] and second                                           # the first run's version, no model call
+    texts = [i["text"] for i in studio.get(f"/api/runs/{back['id']}/activity").json()["items"]]
+    assert texts == ["Brought back the earlier version", "Preview is ready"]
+
+    studio.post("/api/auth/logout")
+    sign_up(studio, "b@example.com")
+    assert studio.post(f"/api/runs/{first}/restore").status_code == 404            # never someone else's site
+
+
+def test_only_a_team_member_can_put_a_database_live_and_only_a_tested_one(studio, monkeypatch):
+    from lib.backend import hosted, provider
+    sign_up(studio)                                                        # the team's account
+    project_id = studio.post("/api/projects", json={"message": "A notes app", "mode": "quick"}).json()["project"]["id"]
+    drain()
+    assert studio.get(f"/api/projects/{project_id}/database").json()["has_database"] is False
+    folder = settings.PROJECTS / project_id / "supabase" / "migrations"
+    folder.mkdir(parents=True)
+    (folder / "20260101000000_notes.sql").write_text("CREATE TABLE notes (id int);", encoding="utf-8")
+    monkeypatch.setattr(settings, "TEAM_DB_URL", "")
+    assert "not set up" in studio.get(f"/api/projects/{project_id}/database").json()["problem"]
+    assert studio.post(f"/api/projects/{project_id}/database/push").status_code == 503
+
+    monkeypatch.setattr(settings, "TEAM_DB_URL", "postgresql://team")
+    monkeypatch.setattr(hosted, "status", lambda root, project: 1 / 0)      # any surprise on the server
+    broken = studio.get(f"/api/projects/{project_id}/database", headers={"Origin": settings.WEB_ORIGIN})
+    assert broken.status_code == 500 and "Something went wrong" in broken.json()["detail"]
+    assert broken.headers["access-control-allow-origin"] == settings.WEB_ORIGIN     # so the studio can read the words
+
+    sent = []
+    monkeypatch.setattr(settings, "TEAM_SUPABASE_URL", "https://demo.supabase.co")
+    monkeypatch.setattr(settings, "TEAM_SUPABASE_KEY", "sb_publishable_demo")
+    monkeypatch.setattr(hosted, "status", lambda root, project: {"applied": sent[:], "other_project": "",
+                                                                 "pending": [] if sent else ["20260101000000_notes.sql"]})
+    monkeypatch.setattr(hosted, "push", lambda root, project: sent.append("20260101000000_notes.sql") or sent[:])
+    monkeypatch.setattr(provider, "available", lambda: "")
+    monkeypatch.setattr(provider, "check_project", lambda root, project: provider.Checked(["'notes' has no rows after seeding"], []))
+    card = studio.get(f"/api/projects/{project_id}/database").json()
+    assert card["can_push"] and card["pending"] == ["20260101000000_notes.sql"] and not card["connected"]
+    refused = studio.post(f"/api/projects/{project_id}/database/push")
+    assert refused.status_code == 409 and "does not pass its checks" in refused.json()["detail"] and not sent
+
+    monkeypatch.setattr(provider, "check_project", lambda root, project: provider.Checked([], []))
+    done = studio.post(f"/api/projects/{project_id}/database/push").json()
+    assert done["just_applied"] == ["20260101000000_notes.sql"] and done["connected"] and not done["can_push"]
+    assert "sb_publishable_demo" in (settings.PROJECTS / project_id / ".env.local").read_text(encoding="utf-8")
+
+    db.run("UPDATE users SET is_team = 0")                                 # a tester sees the rules, never the button
+    assert "Only team members" in studio.get(f"/api/projects/{project_id}/database").json()["problem"]
+    assert studio.post(f"/api/projects/{project_id}/database/push").status_code == 403

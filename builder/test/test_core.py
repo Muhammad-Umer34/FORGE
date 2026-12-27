@@ -109,6 +109,9 @@ def test_missing_packages():
                             "import x from '@/lib/utils'\nimport y from './y'\nimport z from '@scope/pkg/sub'\n",
              "README.md": "import nothing from 'ignored'"}
     assert gate.missing_packages(files, '{"dependencies": {"react": "19"}}') == ["@scope/pkg", "framer-motion"]
+    calls = {"src/x.ts": 'const a = await supabase.from("notes").select()\nconst b = Array.from("abc")\n'
+                         'const c = supabase\n  .from(\'todos\')\nconst d = await import("zod")\nconst e = require("lodash")\nimport "normalize.css"\n'}
+    assert gate.missing_packages(calls, "{}") == ["lodash", "normalize.css", "zod"]      # a table name is not a package
 
 
 def test_parse_vite_finds_the_place():
@@ -371,6 +374,53 @@ def test_the_gate_stops_secrets_and_unsafe_migrations(tmp_path):
     assert ("20260101120000_create_notes.sql", "DESTRUCTIVE") in codes
     assert ("bad.sql", "MIGRATION") in codes                                  # bad name, no IF NOT EXISTS, no RLS
 
+    # A grant to visitors passes only when the approved access matrix lets visitors do exactly that.
+    for rel in ("supabase/migrations/20260101120000_create_notes.sql", "supabase/migrations/bad.sql"):
+        box.git("checkout", "HEAD", "--", rel) if "create_notes" in rel else (box.root / rel).unlink()
+    grant = "supabase/migrations/20260102120000_open_notes.sql"
+    box.write_file(grant, "GRANT SELECT ON TABLE public.notes TO anon;\n")
+    assert [i.code for i in gate.migration_issues(box)] == ["DESTRUCTIVE"]     # no matrix: never
+    box.write_file("spec/access-matrix.yaml", "tables:\n- table: notes\n  anon: {select: allow}\n  owner: {select: allow}\n")
+    assert gate.migration_issues(box) == []
+    for wider in ("GRANT SELECT, INSERT ON notes TO anon;", "GRANT ALL ON notes TO anon;", "GRANT SELECT ON secrets TO anon;",
+                  "GRANT SELECT ON ALL TABLES IN SCHEMA public TO anon;"):
+        box.write_file(grant, wider + "\n")
+        found = gate.migration_issues(box)
+        assert [i.code for i in found] == ["DESTRUCTIVE"] and "does not let visitors" in found[0].message, wider
+    (box.root / grant).unlink()
+
     added = box.overlay(TEMPLATE.with_name(TEMPLATE.name + "-supabase"))
     assert "src/integrations/supabase/client.ts" in added and box.overlay(TEMPLATE.with_name(TEMPLATE.name + "-supabase")) == []
 
+
+
+# ---------------------------------------------------------------- errors only a browser shows (component 8)
+def test_complete_is_refused_while_the_browser_shows_errors_but_never_more_than_twice(box, monkeypatch):
+    from lib.agents import qa
+    box.start_preview = lambda: "http://site"
+    monkeypatch.setattr(qa, "runtime_errors", lambda base, routes, limit=5: ["/: the page crashed: x is not defined"])
+    tools = builder.Toolbox(box, RunLog("r"), planned=True, browser=True)
+    tools.run("check", builder.NoArgs())
+    done = builder.CompleteArgs(summary="done", criteria_met=[])
+    first, second, third = (tools.run("complete", done).content for _ in range(3))
+    assert first.startswith("Refused") and "x is not defined" in first and second.startswith("Refused")
+    assert third == "Done." and "browser_logs" in [t.name for t in tools.offered()]
+    assert "the page crashed" in tools.run("browser_logs", builder.NoArgs()).content
+
+
+def test_a_browser_that_cannot_start_never_blocks_the_builder(box):
+    tools = builder.Toolbox(box, RunLog("r"), planned=True, browser=True)      # this sandbox has no preview
+    tools.run("check", builder.NoArgs())
+    assert tools.run("complete", builder.CompleteArgs(summary="done", criteria_met=[])).content == "Done."
+
+
+def test_gate_scans_the_built_bundle_for_secrets(tmp_path):
+    """A key can reach the browser through a VITE_ variable with no trace in the tracked source."""
+    class Leaky(ScriptedSandbox):
+        def exec(self, command, timeout=300):
+            if command[0] == "node":
+                return ExecResult(0, '{"dist/assets/index.js": "const k=\\"sk-or-' + "a" * 30 + '\\""}', 0.1)
+            return super().exec(command, timeout)
+    result = gate.run_gate(Leaky(tmp_path / "site").create())
+    assert not result.ok and result.failed_step == "bundle" and "inside the built site" in result.issues[0].message
+    assert gate.run_gate(ScriptedSandbox(tmp_path / "clean").create()).ok

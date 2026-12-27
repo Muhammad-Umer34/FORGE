@@ -1,8 +1,8 @@
 FORGE
 Copyright 2026 the FORGE authors
 
-The agentic pipeline in agents/agentic/ was designed after studying the open-source projects below. FORGE uses
-their ideas, not their code: every file in this repository was written for FORGE. Each project keeps its own
+This builder (lib/, app/, templates/, eval/) was designed after studying the projects below. FORGE uses
+their ideas, not their code: no file here is copied or adapted from them, so no file needs an entry of its own. Each project keeps its own
 licence, named here so readers can find the original work.
 
   Aider            (Apache-2.0)  search/replace edit blocks and the fallback ladder for edits that do not match
@@ -12,6 +12,11 @@ licence, named here so readers can find the original work.
   OpenHands        (MIT)         detection of an agent that is stuck, and the event log of everything an agent did
   Open Lovable     (MIT)         choosing the files an edit request is about before the model is asked
   WebGen-Agent     (research)    keeping the best of several rounds instead of the last one
+  Dyad             (Apache-2.0, src/pro excluded)  rules for Row Level Security given to the model; the
+                                 publishable key is public. Nothing under its src/pro/ folder was read for code
+  FullStack-Agent  (research)    the database written before the pages, in two stints of one writer
+
+WebGen-Agent and FullStack-Agent publish no licence, so only their papers were used, never their code.
 
 Packages FORGE depends on are listed, with their versions, in requirements.txt and in the package.json files; their
 licences are their own.

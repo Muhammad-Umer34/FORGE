@@ -59,13 +59,22 @@ def run_one(run: dict) -> None:
         sandbox = open_sandbox(config.sandbox, run["project_id"])
         if not earlier:
             log.add("run_start", role="run", message=run["message"], config=config.model_dump())
-        state = advance(state, Context(sandbox, log, config, has_site), save)
+        if state.get("restore"):                   # undo (plan: "undo = checkout"): no agents, only the files
+            sandbox.restore(state["restore"], "Back to an earlier version")
+            log.add("went_back", role="run", ok=True)
+            state = {**state, "status": "done", "summary": "Your site is back to how it was after that request. "
+                     "Nothing was deleted: you can go to any other version in the same way."}
+        else:
+            state = advance(state, Context(sandbox, log, config, has_site), save)
         status = "waiting" if state.get("waiting") else state.get("status") or "failed"
         if status == "done":                       # the folder served as the preview must match the final files
             built = sandbox.exec(["npm", "run", "build"], timeout=300)
             log.add("preview_build", role="run", ok=built.ok, seconds=built.seconds)
             if built.ok:
                 db.run("UPDATE projects SET built = 1, updated_at = ? WHERE id = ?", db.now(), run["project_id"])
+            # What "Go back to this version" restores. After going back it is the version gone back to, so the
+            # studio can tell that the two are the same site and offer the button on neither.
+            state = {**state, "version": state.get("restore") or sandbox.head()}
     except Cancelled:
         log.add("cancelled", role="run", ok=False)
         state, status = {**state, "summary": "You stopped this build."}, "cancelled"

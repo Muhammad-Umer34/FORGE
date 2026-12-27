@@ -37,11 +37,17 @@ export function Conversation({
   const retryOnly = !built && (last?.status === "failed" || last?.status === "cancelled");
   // New requests are built the same way as the latest one.
   const mode = last ? toBuildMode(last.mode) : "full";
+  // The version on screen now is the newest one: every finished build that left a different one can be gone back to.
+  const current = runs.findLast((run) => run.status === "done" && run.version)?.version;
 
   // Keep the newest step in view, unless the owner scrolled up to read something.
   const steps = runs.reduce((sum, run) => sum + (activity[run.id]?.length ?? 0), 0);
+  const shown = useRef(runs.length);
   useEffect(() => {
     const box = scroller.current;
+    // A new request is always the owner's own action (a message, or "Go back" pressed further up): show it.
+    if (runs.length > shown.current) follow.current = true;
+    shown.current = runs.length;
     if (box && follow.current) box.scrollTop = box.scrollHeight;
   }, [steps, runs.length, last?.status]);
 
@@ -69,13 +75,14 @@ export function Conversation({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/* "relative" keeps the hidden screen-reader labels inside this scrolling list; without it they stretch the page */}
       <div
         ref={scroller}
         onScroll={(e) => {
           const box = e.currentTarget;
           follow.current = box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_BOTTOM_PX;
         }}
-        className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4"
+        className="relative flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4"
       >
         {runs.map((run, index) => (
           <RunBlock
@@ -83,6 +90,7 @@ export function Conversation({
             run={run}
             items={activity[run.id] ?? []}
             isLast={index === runs.length - 1}
+            canGoBack={!inProgress && run.version !== "" && run.version !== current}
             onRun={onRun}
             onActivity={onActivity}
             onRetry={(failed) =>

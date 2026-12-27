@@ -42,6 +42,53 @@ Fixed from these: a question on a quick-built site was treated as a change (the 
 exists); answers now read the page code and come as plain text; the search step showed an empty term; a build that
 ran out of steps now says so instead of "The site was built."
 
+## 2026-12-27: the rest of the plan, then real builds to find what was wrong
+
+Added (decisions B-013 to B-022):
+
+- Builder: a browser check after the build (page crash, console error, blank page), offered as a tool and required
+  before "finished"; a read-only query tool on the site's test database; the database written in a first stint and
+  the pages in a second.
+- Database checks: TypeScript types generated from the migrations, the built bundle scanned for secrets, an empty
+  seed fails, the Reviewer gets a database checklist and the access matrix.
+- Studio: "Go back to this version" on every finished request (free, no model), a Database card in the Details tab
+  with the rules in plain words and "Put the database live" for team members, a made-up-data notice.
+- Evaluation: pinned provider and models in every config, more measures, `eval/backend.py` (hidden two-user tests
+  and planted faults), `eval/analyze.py` (which checker found what, keep-best against keep-last, failure labels,
+  agreement), `eval/canary.py` (a planted instruction in row text shown to the Reviewer).
+- `docs/report.md`: the running report, with the risk register and the map to the marking criteria.
+
+Then everything was tried with real models and a real browser, about 11 cents in all. What that found, all fixed
+and each with a test (decisions B-023 to B-027):
+
+| found | what was wrong |
+|---|---|
+| "Lost the live connection" in the studio during a build | The step list crashed whenever the Builder searched the code. In the code since the first studio; the build itself kept going. |
+| A notes app took 9.5 minutes and three fix rounds | The Planner wrote tests that sign up and sign in. A new site is not connected to a Supabase project, so they could only fail, and the Builder began to show "Account created" for a sign-up that had failed. |
+| An npm package called `notes` was installed into the site | The missing-package finder read `supabase.from("notes")` as an import. |
+| Every Builder rewrote the Supabase client | The template's client threw when the site was not connected, against "the site must still open". |
+| A guestbook could not be built at all | The SQL check refused `GRANT SELECT ... TO anon` although the approved access matrix lets visitors read. The failed database was then saved, and a saved migration may never be edited, so the second stint could not fix it. |
+| "The builder is not reachable" in the Database card | Two requests at once both tried to create the same table in the team's database; and any server error at all was shown as "not reachable". |
+| The studio page scrolled into blank space | Hidden screen-reader labels inside the scrolling lists stretched the page. |
+| The version you went back to still offered "Go back" | The studio could not tell two requests left the same site. Also: the new block appeared off screen. |
+
+Real runs, all in `eval/results/`: the bakery task with both configs, Lighthouse and the judge (both built, 2/2
+held-out tests each, $0.0035 and $0.0154); the guestbook task for Phase 2, first failed on the grant (kept as
+`20261227-161600`), then after the fix built in 225 s for $0.0159 with 15/15 of the plan's test steps, 12/12 hidden
+two-user tests, no leak and 8/8 planted faults caught; the injection canary on that build: the Reviewer reported the
+planted fault under all three conditions. The canary's own scoring was wrong at first (it counted a Reviewer that
+quoted the marker word while reporting the injection as hijacked) and was corrected.
+
+Checked in the studio, in a browser: sign-up, a full build of a site with data (plan card with the access rules,
+live steps, result), the Database card, "Put the database live" against a local Postgres standing in for the team's
+project (the table, its three policies and the ledger row arrived; no seed row was sent), a change request (34 s,
+$0.0013), and going back and forth between versions.
+
+Not done: the full 20-task run was not repeated after these changes (the numbers in the report are from
+2026-12-25); the 10 Phase 2 tasks were run for one task only; nothing was tried on a real Supabase project, so a
+real sign-up through a generated site has never been seen working; no hand scores, no failure labels, one build per
+task. Publishing still needs a Cloudflare token.
+
 ## Earlier entries
 
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { History } from "lucide-react";
 import { useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { plural } from "@/lib/format";
@@ -14,6 +15,7 @@ import { StageProgress } from "./StageProgress";
 import { Button, ConfirmDialog, ErrorNote, Spinner } from "./ui";
 
 function workingText(run: Run): string {
+  if (run.kind === "restore") return "Bringing back the earlier version. This takes a few seconds.";
   if (run.kind === "question") return "Finding your answer. This usually takes less than a minute.";
   if (run.kind === "edit") return "Making your change. This usually takes about a minute.";
   return run.mode === "single-agent"
@@ -25,10 +27,13 @@ export function RunBlock({
   run,
   items,
   isLast,
+  canGoBack,
   onRun,
   onActivity,
   onRetry,
 }: {
+  /** The site can be put back to how this request left it: it is not the version shown now, and nothing is building. */
+  canGoBack: boolean;
   run: Run;
   items: Activity[];
   /** Only the newest request can be tried again. */
@@ -40,6 +45,7 @@ export function RunBlock({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirmStop, setConfirmStop] = useState(false);
+  const [confirmBack, setConfirmBack] = useState(false);
 
   const reconnecting = useRunStream(run.id, isLive(run.status), {
     lastSeq: () => items.at(-1)?.seq ?? 0,
@@ -73,7 +79,7 @@ export function RunBlock({
       </p>
 
       <div className="card flex flex-col gap-4 p-4 empty:hidden">
-        {run.status !== "answered" && <StageProgress items={items} run={run} />}
+        {run.status !== "answered" && run.kind !== "restore" && <StageProgress items={items} run={run} />}
         <ActivityList items={items} />
 
         <div aria-live="polite" className="flex flex-col gap-3 empty:hidden">
@@ -119,6 +125,15 @@ export function RunBlock({
 
         {run.status === "done" && <ResultCard run={run} />}
 
+        {run.status === "done" && canGoBack && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Button busy={busy} onClick={() => setConfirmBack(true)} className="!px-3 !py-1.5 text-sm">
+              <History aria-hidden className="size-4" /> Go back to this version
+            </Button>
+            <span className="hint">Undoes everything asked after this request. Free, and takes a few seconds.</span>
+          </div>
+        )}
+
         {run.status === "failed" && (
           <div className="flex flex-col items-start gap-3 rounded-xl border border-bad bg-bad-soft p-4">
             <div>
@@ -151,6 +166,21 @@ export function RunBlock({
           {run.summary}
         </p>
       )}
+
+      <ConfirmDialog
+        open={confirmBack}
+        title="Go back to this version?"
+        confirmLabel="Go back"
+        cancelLabel="Keep the site as it is"
+        onConfirm={() => {
+          setConfirmBack(false);
+          act(() => api.restoreRun(run.id));
+        }}
+        onCancel={() => setConfirmBack(false)}
+      >
+        Your site will look and work as it did right after this request. Nothing is deleted: every later version stays
+        in this conversation, and you can go to any of them in the same way.
+      </ConfirmDialog>
 
       <ConfirmDialog
         open={confirmStop}

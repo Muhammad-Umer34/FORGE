@@ -68,6 +68,7 @@ def world(tmp_path, monkeypatch):
         if schema is planner.Route:
             return w.route, gateway.CallUsage()
         if schema is planner.Spec:
+            w.asked_for_plan = user
             return SPEC, gateway.CallUsage()
         if schema is planner.Questions:
             return planner.Questions(questions=[planner.Question(text="Which pages?", options=["Home", "Menu"])]), gateway.CallUsage()
@@ -214,3 +215,27 @@ def test_qa_rank_and_tickets():
     tickets = bad.tickets()
     assert tickets[0].startswith("Acceptance test") and any("Accessibility (critical)" in t for t in tickets)
     assert not any("moderate" in t for t in tickets) and tickets[-1].startswith("Look (scored 2/5)")
+
+
+def test_a_site_with_data_is_built_in_two_stints_database_first(world, monkeypatch):
+    """Plan, Phase 2: one Builder, two stints with different prompts; the split is a config switch."""
+    monkeypatch.setattr(planner, "write_backend_plan", lambda *a, **k: ["Notes: other users cannot see your notes."])
+    world.route = planner.Route(kind="new_site", needs_backend=True)
+    turns = lambda: [e["payload"]["task"] for e in world.log.events if e["kind"] == "turn_start"]
+
+    world.model(*TURN, *TURN)
+    world.reports = [report(True)]
+    state = run_once("A private notes app", world.ctx(AgenticConfig(backend=True)))
+    assert state["status"] == "done" and state["plan_view"]["data"] == ["Notes: other users cannot see your notes."]
+    database, pages = turns()
+    assert "Rules for the database" in database and "Now build the pages" not in database
+    assert "The database is already written and passed its checks. Now build the pages." in pages
+    assert "Builder, database: done" in world.box.git("log", "--format=%s").output
+    assert "must not create an account" in world.asked_for_plan     # tested before any database is connected
+    assert (world.box.root / "src/integrations/supabase/database.types.ts").is_file()      # the overlay's placeholder
+
+    world.log.events.clear()
+    world.model(say("", PLAN), write(1), CHECK, DONE)      # a real change, or the Reviewer objects
+    world.reports = [report(True)]
+    run_once("A private notes app", world.ctx(AgenticConfig(backend=True, backend_split=False)))
+    assert len(turns()) == 1

@@ -91,8 +91,13 @@ export function BuildForm({
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           placeholder="Describe your site in your own words. What is it for, what pages or sections should it have, and how should it feel?"
+          aria-describedby="describe-privacy"
           className="field resize-y text-base"
         />
+        <p id="describe-privacy" className="hint mt-2">
+          Use made-up details only. Do not type real personal data such as a real address, phone number or password:
+          what you write is sent to an AI service.
+        </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <span className="hint">Or start from an example:</span>
           {EXAMPLES.map((example) => (

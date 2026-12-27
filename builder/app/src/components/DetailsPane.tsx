@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { money, roleName } from "@/lib/format";
 import type { CostRow, Run } from "@/lib/types";
+import { DatabaseCard } from "./DatabaseCard";
 import { Button, ErrorNote, Loading } from "./ui";
 
 /** Cost of the newest finished request. Remount with a new `key` when that request changes. */
@@ -52,7 +53,9 @@ export function DetailsPane({ run }: { run: Run | undefined }) {
   const tokens = (row: CostRow) => row.input_tokens + row.output_tokens;
 
   return (
-    <div className="flex flex-col gap-4 overflow-y-auto p-4">
+    <div className="relative flex flex-col gap-4 overflow-y-auto p-4 [&>*]:shrink-0">
+      <DatabaseCard projectId={run.project_id} />
+
       <div>
         <h2 className="font-semibold">What the latest request used</h2>
         <p className="hint">

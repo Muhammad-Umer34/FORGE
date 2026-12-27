@@ -10,6 +10,7 @@ after bolt.diy's agent loop (app/lib/.server/llm/agent-loop.ts, MIT; the idea, o
 The tools are our own, written against the sandbox: view (numbered lines), search, edit (search/replace through the
 edit engine), write, install, check (the Gate). Every step and tool call goes to the run log.
 """
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -75,6 +76,10 @@ class CompleteArgs(BaseModel):
     criteria_met: list[str] = Field(description="ids of the success criteria that are now true")
 
 
+class QueryArgs(BaseModel):
+    query: str = Field(description="one SELECT statement, with no ';' inside it")
+
+
 class ExplainArgs(BaseModel):
     explanation: str
 
@@ -89,6 +94,10 @@ INSTALL = ToolSpec("install", "Install npm packages the site needs.", InstallArg
 CHECK = ToolSpec("check", "Run the type checker and the build on the site as it is now.", NoArgs)
 COMPLETE = ToolSpec("complete", "Finish. Accepted only when check passed after your last edit.", CompleteArgs)
 EXPLAIN = ToolSpec("explain", "Say what is going wrong and what you tried.", ExplainArgs)
+BROWSER = ToolSpec("browser_logs", "Open the site in a real browser and get the errors that only show there: a crash, "
+                   "console errors, a blank page.", NoArgs)
+DB_QUERY = ToolSpec("db_query", "Run one read-only SELECT on the site's database, built fresh from your migrations "
+                    "and seed.sql. Shows up to 20 rows.", QueryArgs)
 READ_TOOLS = [LIST, VIEW, SEARCH]
 ALL_TOOLS = [PLAN, *READ_TOOLS, EDIT, WRITE, INSTALL, CHECK, COMPLETE]
 
@@ -107,8 +116,11 @@ class BuildOutcome:
 class Toolbox:
     """The tools' code and the loop's state for one Builder turn."""
 
-    def __init__(self, sandbox: Sandbox, runlog: RunLog, check_failures: int = 3, planned: bool = False):
+    def __init__(self, sandbox: Sandbox, runlog: RunLog, check_failures: int = 3, planned: bool = False,
+                 browser: bool = False, database: bool = False):
         self.sandbox, self.runlog = sandbox, runlog
+        self.extra = [*([BROWSER] if browser else []), *([DB_QUERY] if database else [])]
+        self.browser, self.browser_refusals = browser, 0
         self.planned = planned
         self.criteria: list[dict] = []
         self.edit_seq = 0                      # counts changes
@@ -127,7 +139,7 @@ class Toolbox:
     def offered(self) -> list[ToolSpec]:
         if self.breaker.open:
             return [EXPLAIN]
-        return ALL_TOOLS if self.planned else [PLAN, *READ_TOOLS]
+        return [*ALL_TOOLS, *self.extra] if self.planned else [PLAN, *READ_TOOLS]
 
     def run(self, name: str, args: BaseModel) -> ToolResult:
         try:
@@ -161,7 +173,7 @@ class Toolbox:
         result = apply_edit(self.sandbox.read_file(args.path), args.search, args.replace)
         if not result.ok:
             misses = self.edit_misses[args.path] = self.edit_misses.get(args.path, 0) + 1
-            again = " This file has now refused several edits: view it and use write for the whole file." if misses >= 3 else ""
+            again = " This file has now refused several edits: view it and use write for the whole file." if misses >= 2 else ""
             return ToolResult(f"Not changed. {result.problem}{again}")
         self.sandbox.write_file(args.path, result.content)
         self.edit_misses.pop(args.path, None)
@@ -207,8 +219,37 @@ class Toolbox:
         if missing:
             return ToolResult(f"Refused: these success criteria are not marked as met: {', '.join(missing)}. "
                               "Finish them, or say they are met if they are.")
+        if self.browser and self.browser_refusals < 2 and (errors := self._runtime()):
+            self.browser_refusals += 1                     # at most twice: a browser quirk must not trap the turn
+            return ToolResult("Refused: the site builds, but a real browser shows these errors:\n- " + "\n- ".join(errors)
+                              + "\nFix them, call check, then call complete.")
         self.done = args
         return ToolResult("Done.", ends_turn=True)
+
+    def _runtime(self) -> list[str]:
+        """Errors the build cannot show, from the running site. Empty when the preview or the browser cannot start."""
+        from lib.agents import qa
+        try:
+            routes = [p["route"] for p in json.loads(self.sandbox.read_file("spec/sitemap.json"))]
+        except Exception:
+            routes = []
+        try:
+            found = qa.runtime_errors(self.sandbox.start_preview(), routes or ["/"])
+        except Exception:
+            found = []
+        self.runlog.add("browser", role="builder", ok=not found, errors=found)
+        return found
+
+    def _browser_logs(self, _: NoArgs) -> ToolResult:
+        errors = self._runtime()
+        return ToolResult("The browser shows these errors:\n- " + "\n- ".join(errors) if errors else "No errors in the browser.")
+
+    def _db_query(self, args: QueryArgs) -> ToolResult:
+        from lib.backend import provider
+        try:
+            return ToolResult(provider.query_project(self.sandbox.root, self.sandbox.project_id, args.query))
+        except Exception as error:
+            return ToolResult(f"Not run: the database could not be reached ({str(error)[:160]}).")
 
     def _explain(self, args: ExplainArgs) -> ToolResult:
         self.explained = args.explanation
@@ -255,14 +296,18 @@ def trim_history(messages: list[AgentMessage], cap_chars: int) -> list[AgentMess
 
 # ---------------------------------------------------------------- the loop
 def run_builder(sandbox: Sandbox, task: str, config: AgenticConfig, runlog: RunLog, system: str = prompts.BUILDER,
-                max_steps: int | None = None, planned: bool = False) -> BuildOutcome:
-    """One Builder turn on the project in `sandbox`. `planned`: a fix turn that needs no new plan."""
-    box = Toolbox(sandbox, runlog, config.limits.check_failures, planned)
+                max_steps: int | None = None, planned: bool = False, browser: bool | None = None) -> BuildOutcome:
+    """One Builder turn on the project in `sandbox`. `planned`: a fix turn that needs no new plan.
+    `browser`: False for a turn that writes no pages (the database stint)."""
+    from lib import settings
+    database = config.backend and bool(settings.CHECK_DB_URL) and (sandbox.root / "supabase").is_dir()
+    box = Toolbox(sandbox, runlog, config.limits.check_failures, planned,
+                  browser=config.agents.browser if browser is None else browser, database=database)
     guard, usage = LoopGuard(), gateway.CallUsage()
     messages = [AgentMessage(role="user", content=task)]
     max_steps = max_steps or config.limits.builder_steps
     status, reason, step = "step_limit", f"it used all {max_steps} steps", 0
-    by_name = {t.name: t for t in [*ALL_TOOLS, EXPLAIN]}
+    by_name = {t.name: t for t in [*ALL_TOOLS, *box.extra, EXPLAIN]}
     explain_asked = False
 
     with runlog.role("builder"):

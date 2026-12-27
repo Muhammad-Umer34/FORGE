@@ -1,4 +1,4 @@
-import type { Activity, CostRow, Health, NewRun, Project, Run, User } from "./types";
+import type { Activity, CostRow, Health, NewRun, Project, Run, SiteDatabase, User } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -78,6 +78,8 @@ export const api = {
   file: (id: string, path: string) =>
     request<{ path: string; content: string }>(`/api/projects/${enc(id)}/file?path=${enc(path)}`),
   zipUrl: (id: string) => `${API_URL}/api/projects/${enc(id)}/zip`,
+  database: (id: string) => request<SiteDatabase>(`/api/projects/${enc(id)}/database`),
+  pushDatabase: (id: string) => request<SiteDatabase>(`/api/projects/${enc(id)}/database/push`, "POST"),
   publish: (id: string) => request<{ published_url: string }>(`/api/projects/${enc(id)}/publish`, "POST"),
 
   run: (id: string) => request<Run>(`/api/runs/${enc(id)}`),
@@ -85,6 +87,8 @@ export const api = {
   decidePlan: (id: string, approved: boolean, change: string) =>
     request<Run>(`/api/runs/${enc(id)}/plan`, "POST", { approved, change }),
   cancelRun: (id: string) => request<Run>(`/api/runs/${enc(id)}/cancel`, "POST"),
+  /** Puts the site back to how this request left it. Answers with the new entry for the conversation. */
+  restoreRun: (id: string) => request<Run>(`/api/runs/${enc(id)}/restore`, "POST"),
   activity: (id: string) => request<{ run: Run; items: Activity[] }>(`/api/runs/${enc(id)}/activity?after=0`),
   streamUrl: (id: string, after: number) => `${API_URL}/api/runs/${enc(id)}/stream?after=${after}`,
   cost: (id: string) => request<CostRow[]>(`/api/runs/${enc(id)}/cost`),

@@ -115,6 +115,22 @@ def _granted_roles(unit: str) -> set[str]:
     return {re.sub(r"^GROUP\s+", "", role.strip(), flags=re.I).strip('"').lower() for role in roles.split(",")}
 
 
+_PLAIN_GRANT = re.compile(r"^\s*GRANT\s+(.+?)\s+ON\s+(?:TABLE\s+)?(.+?)\s+TO\s", _FLAGS)
+
+
+def plain_grant(statement: str) -> tuple[set[str], set[str]] | None:
+    """The operations and the tables of `GRANT select, insert ON [TABLE] a, b TO ...`. None for every other shape
+    (ALL, ALL TABLES IN SCHEMA, a column list, a sequence, a function): those are never waved through."""
+    match = _PLAIN_GRANT.match(statement)
+    if not match:
+        return None
+    ops = {op.strip().lower() for op in match.group(1).split(",")}
+    tables = {_table_key(name.strip()) for name in match.group(2).split(",")}
+    if not ops <= {"select", "insert", "update", "delete"} or not all(re.fullmatch(r"\w+", t) for t in tables):
+        return None
+    return ops, tables
+
+
 def _kinds(unit: str) -> list[str]:
     kinds = []
     if _ALTER_DROP.search(unit):

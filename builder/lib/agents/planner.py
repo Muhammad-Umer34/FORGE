@@ -156,9 +156,21 @@ def answers_text(questions: list[dict], answers: list[str]) -> str:
     return "The owner's answers:\n" + "\n".join(pairs) if pairs else ""
 
 
-def write_plan(request: str, answers: str = "", change: str = "", budget_usd: float | None = None) -> Spec:
+# A site with data is tested before it is connected to a Supabase project, so no account can be made yet. A test
+# that signs up can only fail, and it pushed the Builder to fake a sign-up to make it pass.
+NO_ACCOUNT_TESTS = ("This site saves data and has sign-in. It is tested before it is connected to its database, so the "
+                    "acceptance tests must not create an account, sign in, sign out or save anything, and must not open "
+                    "a page that needs a signed-in user. Test what a visitor sees: each public page opens with its "
+                    "heading, the sign-in form has its labelled fields and its buttons, the links between public pages "
+                    "work. Who can see and change the data is tested separately, on the database itself.")
+
+
+def write_plan(request: str, answers: str = "", change: str = "", budget_usd: float | None = None,
+               has_database: bool = False) -> Spec:
     """The spec for a request. One repair round when code finds problems; a spec that is still wrong raises ValueError."""
     user = f"The owner's request:\n{request}"
+    if has_database:
+        user += f"\n\n{NO_ACCOUNT_TESTS}"
     if answers:
         user += f"\n\n{answers}"
     if change:

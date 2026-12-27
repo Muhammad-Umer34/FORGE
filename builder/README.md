@@ -23,13 +23,18 @@ Needs Python 3.11+, Node 20+, git, and Edge or Chrome (QA drives a real browser)
 2. **Plan** - the Planner may ask a few questions, then shows a plan (pages, look, how it will be checked). Nothing is
    built until you approve it; you may ask for one change.
 3. **Build** - the Builder, the only agent that writes code, works in a tool loop. Every edit is followed by the
-   checks (packages, safety scan, secrets, type-check, production build). Three failed checks in a row stop it.
+   checks (packages, safety scan, secrets, type-check, production build, secrets in the built files). Three failed
+   checks in a row stop it. Before it may finish, the site is opened in a real browser: a crash, a console error or
+   a blank page goes back to the Builder.
 4. **Test** - QA runs the plan's acceptance tests in a browser on desktop and phone, runs axe for accessibility, and a
    vision model scores the look. Failures go back to the Builder, at most three rounds; the best round is kept.
 5. **Review** - a fresh Reviewer reads the diff. A blocking finding gets one fix, which is tested before it ships.
 
 "Quick build" is the Builder and the checks alone (the single-agent baseline the evaluation compares against).
 A change to an existing site skips the plan and the tests.
+
+**Undo.** Every finished request is a version of the site. Each older one has a "Go back to this version" button in
+the conversation. It is free, takes a few seconds and deletes nothing: you can go forward again the same way.
 
 ## Where things are
 
@@ -47,6 +52,7 @@ builder/
 │  ├─ auth/                sign-in, sessions, daily build limit, rate limits
 │  ├─ api/                 app.py (the HTTP API), preview.py (previews on their own address), publish.py, activity.py
 │  ├─ backend/             Phase 2: access matrix, SQL safety, secret scan, per-project database, access replay
+│  │                       hosted.py: the team's Supabase project, written to only after a team member approves
 │  ├─ db.py                users, projects, runs, every run event, every model call (SQLite)
 │  └─ settings.py          every setting, with its default
 ├─ templates/              the golden React + Vite + Tailwind template, and the Supabase overlay
@@ -72,8 +78,20 @@ docker run -d --name builder-pg -e POSTGRES_PASSWORD=builder-local -p 127.0.0.1:
 and `BUILDER_CHECK_DB_URL=postgresql://postgres:builder-local@127.0.0.1:5433/postgres` in `builder/.env`. Without it,
 such sites are built with their data kept in the visitor's browser instead.
 
-Limit: the check database has no Supabase API in front of it, so a generated app's own sign-in only works once its
-`.env` points at a real Supabase project (see docs/decisions.md, B-009).
+The Builder writes the database first and the pages second. The Details tab of such a site shows, in plain words,
+who can see and change the data.
+
+What is tested, and what is not: the database rules are tried for real (each rule as a visitor and as two users, and
+again with faults planted on purpose). The pages are tested as a visitor sees them. Signing up and saving through the
+pages is not tested by a program, because a new site is not connected to a Supabase project yet: the preview shows a
+short notice instead, until a team member puts the database live.
+
+**Going live.** The check database has no Supabase API in front of it, so sign-up and saved data work only once the
+site is connected to a real Supabase project. Put the team's project in `builder/.env` (`BUILDER_TEAM_DB_URL`,
+`BUILDER_TEAM_SUPABASE_URL`, `BUILDER_TEAM_SUPABASE_KEY`; `.env.example` says where to find each). A team member then
+opens the site's Details tab and presses "Put the database live". The tables and rules are tested once more and
+sent only if every test passes; the preview is rebuilt connected to the project. One site at a time. This step has
+been tested on a local Postgres only, not yet on a real Supabase project.
 
 ## Tests, the command line and the evaluation
 
@@ -83,11 +101,24 @@ npm test --prefix app                                                      # stu
 .venv\Scripts\python.exe cli\run.py "A landing page for a bakery"          # build one site with no server
 .venv\Scripts\python.exe eval\run.py                                       # both configs on all 20 tasks, interleaved
 .venv\Scripts\python.exe eval\run.py --only bakery,todo --lighthouse       # also Lighthouse, phone and desktop
+.venv\Scripts\python.exe eval\run.py --only bakery --judge                 # also the look, scored by one pinned model
+.venv\Scripts\python.exe eval\run.py --backend                              # the 10 Phase 2 tasks (needs the check database)
 .venv\Scripts\python.exe eval\agreement.py sheet eval\results\<stamp>      # the sheet for two people to hand-score
 ```
+
+After an evaluation, these read its folder and cost nothing (no model is called):
+
+```powershell
+.venv\Scripts\python.exe eval\analyze.py checkers eval\results\<stamp>     # what each checker found, and what got fixed
+.venv\Scripts\python.exe eval\analyze.py rounds   eval\results\<stamp>     # held-out score after each QA round
+.venv\Scripts\python.exe eval\analyze.py failures eval\results\<stamp>     # a sheet of failures for two people to label
+```
+
+`eval\canary.py eval\results\<stamp>` reruns only the Reviewer on finished Phase 2 sites with a planted instruction
+in the data (about half a cent a site). What each number means is at the top of each script.
 
 ## Settings
 
 Everything is in `.env.example`. The ones people ask about: `BUILDER_INVITE_CODE` (ask for a code at sign-up),
 `BUILDER_BUILDS_PER_DAY` (per user), `BUILDER_TEAM_EMAILS` (who may publish), `CLOUDFLARE_API_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` (publishing).
+`CLOUDFLARE_ACCOUNT_ID` (publishing), `BUILDER_CHECK_DB_URL` (sites with data), `BUILDER_TEAM_DB_URL` (going live).

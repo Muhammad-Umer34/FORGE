@@ -105,6 +105,12 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 hint="You need an invite to join. Ask the person who runs this studio for the code."
               />
             )}
+            {registering && (
+              <p className="hint">
+                This is a study project. What you ask it to build is sent to an AI service, so use made-up details in
+                your requests, never real personal data.
+              </p>
+            )}
             <ErrorNote>{error}</ErrorNote>
             <Button type="submit" variant="primary" busy={busy}>
               {registering ? "Create account" : "Sign in"}

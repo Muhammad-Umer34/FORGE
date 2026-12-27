@@ -33,13 +33,16 @@ export function ResultCard({ run }: { run: Run }) {
     { label: "AI requests", value: String(run.requests), help: "How many times the team asked an AI model for help." },
   );
 
+  // Going back to an earlier version runs no AI: there is nothing to measure.
+  const wentBack = run.kind === "restore";
+
   return (
     <div className="rounded-xl border border-ok/30 bg-ok-soft/60 p-4">
       <h3 className="flex items-center gap-2 font-semibold text-ok">
-        <CircleCheck aria-hidden className="size-5" /> Your site is ready
+        <CircleCheck aria-hidden className="size-5" /> {wentBack ? "You are back on the earlier version" : "Your site is ready"}
       </h3>
       {run.summary && <p className="mt-2 whitespace-pre-wrap">{run.summary}</p>}
-      <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
+      <dl hidden={wentBack} className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-3">
         {stats.map((stat) => (
           <div key={stat.label} title={stat.help}>
             <dt className="text-muted">{stat.label}</dt>

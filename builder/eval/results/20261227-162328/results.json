@@ -1,0 +1,102 @@
+[
+  {
+    "task": "guestbook",
+    "lang": "en",
+    "config": "full-backend",
+    "project": "eval-20261227-162328-full-backend-guestbook",
+    "run_id": "bad96694c94a",
+    "status": "done",
+    "failure": "",
+    "checks": 2,
+    "qa_rounds": 1,
+    "requests": 30,
+    "tokens": 321553,
+    "cost_usd": 0.015949,
+    "seconds": 225.4,
+    "roles": {
+      "router": {
+        "requests": 1,
+        "input_tokens": 298,
+        "output_tokens": 64,
+        "cost_usd": 6.2e-05
+      },
+      "planner": {
+        "requests": 2,
+        "input_tokens": 2187,
+        "output_tokens": 2219,
+        "cost_usd": 0.001201
+      },
+      "builder": {
+        "requests": 25,
+        "input_tokens": 283157,
+        "output_tokens": 11094,
+        "cost_usd": 0.011352
+      },
+      "qa": {
+        "requests": 1,
+        "input_tokens": 4457,
+        "output_tokens": 223,
+        "cost_usd": 0.000557
+      },
+      "reviewer": {
+        "requests": 1,
+        "input_tokens": 15374,
+        "output_tokens": 2480,
+        "cost_usd": 0.002777
+      }
+    },
+    "role_seconds": {
+      "run": 0.5,
+      "router": 2.2,
+      "planner": 16.4,
+      "builder": 125.6,
+      "gate": 49.0,
+      "qa": 18.0,
+      "reviewer": 13.1
+    },
+    "provider": "openrouter",
+    "models": {
+      "router": "openai/gpt-6-luna",
+      "planner": "openai/gpt-6-luna",
+      "builder": "openai/gpt-6-luna",
+      "judge": "anthropic/claude-haiku-5.5",
+      "reviewer": "anthropic/claude-haiku-5.5"
+    },
+    "tests_passed": 0,
+    "tests_total": 0,
+    "steps_passed": 0,
+    "steps_total": 0,
+    "failed_tests": [],
+    "axe_violations": 0,
+    "axe_serious": 0,
+    "axe_by_severity": {},
+    "console_errors": 0,
+    "scoring_problem": "",
+    "lighthouse": {},
+    "consistency": {
+      "pages": 1,
+      "colours": 11,
+      "fonts": 1,
+      "palette_overlap": null,
+      "hardcoded_colours": 0
+    },
+    "judge_score": null,
+    "backend": {
+      "database_builds": true,
+      "problem": "",
+      "gate_problems": [],
+      "exploit": {
+        "total": 12,
+        "passed": 12,
+        "failed": [],
+        "leaks": 0
+      },
+      "own_replay_failures": [],
+      "mutation": {
+        "mutants": 8,
+        "caught": 8,
+        "missed": []
+      }
+    }
+  }
+]

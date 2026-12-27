@@ -155,8 +155,9 @@ def empty_tables(conn, schema: str = "public") -> list[Problem]:
     for table, _, _ in _tables(conn, schema):
         query = sql.SQL("SELECT EXISTS (SELECT 1 FROM {}.{})").format(sql.Identifier(schema), sql.Identifier(table))
         if not _rows(conn, query)[0][0]:
-            problems.append(Problem("empty_tables", "warning", (
-                f"'{table}' has no rows after seeding, so the access checks on it prove nothing."
+            problems.append(Problem("empty_tables", "error", (
+                f"'{table}' has no rows after seeding, so the access checks on it prove nothing. Add rows for it "
+                "to supabase/seed.sql: one owned by test user A and one owned by test user B."
             )))
     return problems
 

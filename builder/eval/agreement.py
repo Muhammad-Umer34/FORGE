@@ -53,7 +53,9 @@ def main() -> int:
             writer = csv.writer(out)
             writer.writerow(["project", "task", "config", "judge", "rater_1", "rater_2"])
             for row in rows:
-                score = judge_score(folder / "logs" / f"{row.get('run_id', 'none')}.jsonl")
+                score = row.get("judge_score")             # the pinned external judge (eval/run.py --judge), if it ran
+                if score is None:                          # else the system's own judge, from the run log
+                    score = judge_score(folder / "logs" / f"{row.get('run_id', 'none')}.jsonl")
                 writer.writerow([row["project"], row["task"], row["config"], "" if score is None else score, "", ""])
         print(f"Wrote {sheet}. Two people each fill one rater column with 0 to 5 for how the site looks.")
         return 0

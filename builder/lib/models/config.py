@@ -23,6 +23,7 @@ class Agents(BaseModel):
     judge: bool = True             # the vision judge inside QA (needs a model that reads images)
     axe: bool = True
     reviewer: bool = True
+    browser: bool = True           # the Builder sees errors that only show in a real browser (component 8)
 
 
 class Limits(BaseModel):
@@ -40,9 +41,11 @@ class AgenticConfig(BaseModel):
     agents: Agents = Field(default_factory=Agents)
     limits: Limits = Field(default_factory=Limits)
     models: dict[str, str] = Field(default_factory=dict)     # role -> model id; empty: the gateway's defaults
+    provider: str = ""             # an evaluation config names the provider it was written for; the runner checks it
     fallbacks: bool = True
     sandbox: Literal["local", "docker"] = "local"
     backend: bool = False          # Phase 2
+    backend_split: bool = True     # Phase 2: the Builder works in two stints, database first, then pages
     approve: Literal["auto", "ask"] = "auto"                 # plan approval: "ask" pauses the run for the owner
 
     def pinned(self) -> dict[str, str]:

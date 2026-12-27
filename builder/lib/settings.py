@@ -49,6 +49,11 @@ SESSION_DAYS = _int("BUILDER_SESSION_DAYS", 14)
 SANDBOX = os.getenv("BUILDER_SANDBOX", "local")                  # local | docker
 PREVIEW_IDLE_MINUTES = _int("BUILDER_PREVIEW_IDLE_MINUTES", 15)
 CHECK_DB_URL = os.getenv("BUILDER_CHECK_DB_URL", "")             # Phase 2: a Postgres the checks may create databases in
+# Phase 2, the live demo: the team's own Supabase project. The connection string is a secret (full access); the URL
+# and the publishable key are public and are what a site's browser code uses.
+TEAM_DB_URL = os.getenv("BUILDER_TEAM_DB_URL", "")
+TEAM_SUPABASE_URL = os.getenv("BUILDER_TEAM_SUPABASE_URL", "")
+TEAM_SUPABASE_KEY = os.getenv("BUILDER_TEAM_SUPABASE_KEY", "")
 
 
 def preview_url(project_id: str) -> str:

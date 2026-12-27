@@ -17,7 +17,7 @@ export function ActivityList({ items }: { items: Activity[] }) {
         {shown.map((item) => (
           <li key={item.seq} className="flex gap-3 text-sm">
             <span className="w-9 shrink-0 text-right font-mono text-muted">{clock(item.elapsed_s)}</span>
-            <span className={`break-words ${item.ok === false ? "text-bad" : "text-ink"}`}>{item.text}</span>
+            <span className={`min-w-0 [overflow-wrap:anywhere] ${item.ok === false ? "text-bad" : "text-ink"}`}>{item.text}</span>
           </li>
         ))}
       </ol>

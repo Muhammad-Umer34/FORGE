@@ -7,6 +7,7 @@ A build is a run: POST makes it and puts it in the queue, the events stream show
 """
 import io
 import json
+import logging
 import time
 import uuid
 import zipfile
@@ -14,13 +15,13 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from lib import db, settings
 from lib.api import activity, publish
 from lib.auth import service as auth
-from lib.backend import provider
+from lib.backend import hosted, provider
 from lib.models import gateway
 from lib.models.config import AgenticConfig, Agents, single_agent
 from lib.queue import worker
@@ -35,7 +36,35 @@ async def lifespan(app: FastAPI):
     yield
 
 
+class PlainErrors:
+    """An unexpected error becomes a 500 with words. It sits inside the CORS layer, so the studio can read it; without
+    this the browser hides the answer and the studio could only say "the builder is not reachable"."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.inner(scope, receive, send)
+        started = False
+
+        async def watched(message):
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.inner(scope, receive, watched)
+        except Exception:
+            logging.getLogger("builder.api").exception("%s %s failed", scope["method"], scope["path"])
+            if started:                             # a stream that broke half way: nothing more can be said
+                raise
+            answer = JSONResponse({"detail": "Something went wrong on the server. Please try again."}, status_code=500)
+            await answer(scope, receive, send)
+
+
 app = FastAPI(title="Builder API", lifespan=lifespan)
+app.add_middleware(PlainErrors)                     # added first, so CORS wraps it
 app.add_middleware(CORSMiddleware, allow_origins=[settings.WEB_ORIGIN], allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 
@@ -139,6 +168,7 @@ def _run_view(run: dict) -> dict:
                                 "tokens", "cost_usd", "seconds", "created_at", "finished_at")}
     view["mode"] = json.loads(run["config"]).get("name", "full")
     view["kind"] = state.get("kind", "")
+    view["version"] = state.get("version") or ""          # the version this request left; "" when it left none
     view["queue_position"] = worker.position(run["id"]) if run["status"] == "queued" else 0
     view["questions"] = state.get("questions", []) if run["waiting"] == "questions" else []
     view["plan"] = state.get("plan_view") if run["waiting"] == "plan" or state.get("plan_view") else None
@@ -310,6 +340,75 @@ def publish_project(project_id: str, user: dict = Depends(current_user)) -> dict
     return {"published_url": url}
 
 
+# ---------------------------------------------------------------- the site's database (Phase 2)
+def _database_view(project_id: str, user: dict) -> dict:
+    """What the studio's Database card shows. The live part is for team members only."""
+    root = settings.PROJECTS / project_id
+    names = sorted(p.name for p in (root / "supabase" / "migrations").glob("*.sql")) if root.is_dir() else []
+    view = {"has_database": bool(names), "rules": [], "migrations": names, "can_push": False, "applied": [],
+            "pending": [], "problem": "", "connected": (root / ".env.local").is_file()}
+    if not names:
+        return view
+    try:
+        from lib.backend.access_matrix import load_matrix, plain_words
+        view["rules"] = plain_words(load_matrix((root / "spec" / "access-matrix.yaml").read_text(encoding="utf-8")))
+    except Exception:
+        pass                                              # a site with no written matrix still has a database
+    if not user["is_team"]:
+        view["problem"] = "Only team members can put a database live. Until then the site shows its pages without saved data."
+    elif problem := hosted.setup_problem():
+        view["problem"] = problem
+    else:
+        try:
+            now = hosted.status(root, project_id)
+            view.update(applied=now["applied"], pending=now["pending"], can_push=bool(now["pending"]) and not now["other_project"])
+            if now["other_project"]:
+                view["problem"] = ("The team's Supabase project already holds another site. It can hold one site at "
+                                   "a time: empty it in Supabase first.")
+        except hosted.HostedError as error:
+            view["problem"] = str(error)
+    return view
+
+
+@app.get("/api/projects/{project_id}/database")
+def get_database(project_id: str, user: dict = Depends(current_user)) -> dict:
+    _own_project(project_id, user)
+    return _database_view(project_id, user)
+
+
+@app.post("/api/projects/{project_id}/database/push")
+def push_database(project_id: str, user: dict = Depends(current_user)) -> dict:
+    """A team member's approval: the site's tested migrations go to the team's Supabase project (plan: "any write
+    to a hosted project waits for a person to approve it")."""
+    _own_project(project_id, user)
+    if not user["is_team"]:
+        raise fail(403, "Only team members can put a database live.")
+    if problem := hosted.setup_problem():
+        raise fail(503, problem)
+    if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting')", project_id):
+        raise fail(409, "This project has a build in progress. Wait for it to finish, or stop it.")
+    root = settings.PROJECTS / project_id
+    if problem := provider.available():
+        raise fail(503, f"The database could not be tested first, so nothing was sent. {problem}")
+    checked = provider.check_project(root, project_id)       # tested from zero right now, never trusted from earlier
+    if failed := [*checked.problems, *checked.access]:
+        raise fail(409, "Nothing was sent: the database does not pass its checks. Ask for a fix first. " + failed[0][:300])
+    try:
+        applied = hosted.push(root, project_id)
+    except hosted.HostedError as error:
+        raise fail(409, str(error)) from None
+    connected = bool(settings.TEAM_SUPABASE_URL and settings.TEAM_SUPABASE_KEY)
+    if connected:                                            # both are public values: the site's browser code needs them
+        (root / ".env.local").write_text(f"VITE_SUPABASE_URL={settings.TEAM_SUPABASE_URL}\n"
+                                         f"VITE_SUPABASE_PUBLISHABLE_KEY={settings.TEAM_SUPABASE_KEY}\n", encoding="utf-8")
+        sandbox = worker.open_sandbox(settings.SANDBOX, project_id)
+        try:
+            connected = sandbox.exec(["npm", "run", "build"], timeout=300).ok
+        finally:
+            sandbox.stop()
+    return {**_database_view(project_id, user), "just_applied": applied, "connected": connected}
+
+
 # ---------------------------------------------------------------- runs
 class AnswersBody(BaseModel):
     answers: list[str] = Field(max_length=10)
@@ -357,6 +456,26 @@ def cancel_run(run_id: str, user: dict = Depends(current_user)) -> dict:
     else:                                  # queued or running: the worker stops it at the next step
         db.run("UPDATE runs SET cancel = 1 WHERE id = ?", run_id)
     return _run_view(db.one("SELECT * FROM runs WHERE id = ?", run_id))
+
+
+@app.post("/api/runs/{run_id}/restore")
+def restore_version(run_id: str, user: dict = Depends(current_user)) -> dict:
+    """Undo: the site goes back to how this request left it, as a new entry in the conversation. Costs nothing."""
+    run = _own_run(run_id, user)
+    version = json.loads(run["state"] or "{}").get("version")
+    if run["status"] != "done" or not version:
+        raise fail(409, "This request did not leave a version of the site to go back to.")
+    if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting')", run["project_id"]):
+        raise fail(409, "This project has a build in progress. Wait for it to finish, or stop it.")
+    new_id, now = uuid.uuid4().hex[:12], db.now()
+    message = f'Go back to the site as it was after: "{run["message"][:120]}"'
+    config = single_agent()
+    config.sandbox = settings.SANDBOX
+    db.run("INSERT INTO runs (id, project_id, user_id, message, status, config, state, created_at, queued_at) "
+           "VALUES (?,?,?,?,?,?,?,?,?)", new_id, run["project_id"], user["id"], message, "queued", config.model_dump_json(),
+           json.dumps({"message": message, "kind": "restore", "restore": version}), now, now)
+    worker.enqueue(new_id)
+    return _run_view(db.one("SELECT * FROM runs WHERE id = ?", new_id))
 
 
 @app.get("/api/runs/{run_id}/activity")

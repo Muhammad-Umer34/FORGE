@@ -36,7 +36,9 @@ export type Run = {
   status: RunStatus;
   waiting: "" | "questions" | "plan";
   mode: "full" | "single-agent";
-  kind: "" | "new_site" | "edit" | "question";
+  kind: "" | "new_site" | "edit" | "question" | "restore";
+  /** The version of the site this request left, "" when it left none. Two requests with the same one left the same site. */
+  version: string;
   queue_position: number;
   questions: Question[];
   plan: Plan | null;
@@ -91,6 +93,21 @@ export type Health = {
   model_problem: string;
   template_problem: string;
   first_account: boolean;
+};
+
+/** The Database card of a site that saves data. */
+export type SiteDatabase = {
+  has_database: boolean;
+  /** Who can see and change the data, one plain sentence per kind of data. */
+  rules: string[];
+  /** A team member may approve the waiting changes now. */
+  can_push: boolean;
+  applied: string[];
+  pending: string[];
+  /** Why the database cannot go live right now, in plain words. Empty when nothing is in the way. */
+  problem: string;
+  /** The site's pages talk to the live database. */
+  connected: boolean;
 };
 
 export type CostRow = {

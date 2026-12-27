@@ -146,7 +146,8 @@ def plan(state: RunState, ctx: Context) -> dict:
         return {}
     with ctx.runlog.role("planner"):
         try:
-            spec = planner.write_plan(state["message"], state.get("answers", ""), state.get("change", ""), ctx.left())
+            spec = planner.write_plan(state["message"], state.get("answers", ""), state.get("change", ""), ctx.left(),
+                                      has_database=bool(state.get("needs_backend")) and ctx.config.backend)
         except (gateway.ModelCallError, ValueError) as error:
             return _fail(ctx, f"The site could not be planned: {str(error)[:300]}")
         card = planner.plan_card(spec)
@@ -195,11 +196,26 @@ def build(state: RunState, ctx: Context) -> dict:
     if state.get("needs_backend") and ctx.config.backend:              # Phase 2: the Supabase files and the rules
         added = ctx.sandbox.overlay(TEMPLATE.with_name(TEMPLATE.name + "-supabase"))
         ctx.runlog.add("backend_overlay", role="run", ok=True, files=added)
+        first = None
+        if ctx.config.backend_split and state["kind"] != "edit":       # stint 1: the database, before any page
+            first = builder.run_builder(
+                ctx.sandbox, f"The owner's request:\n{state['message']}\n\n{state.get('answers', '')}\n\n"
+                f"{BUILDER_BACKEND_RULES}\n{builder.site_overview(ctx.sandbox)}", ctx.config, ctx.runlog,
+                system=prompts.BUILDER_DATABASE, max_steps=ctx.config.limits.fix_steps, browser=False)
+            if first.gate_ok:                  # a saved migration may never be edited again: save only a passing one
+                ctx.sandbox.commit(f"Builder, database: {first.status}")
+            task += ("\n\nThe database is already written" + (" and passed its checks" if first.gate_ok else
+                     f", but its check did not pass yet ({first.reason or 'see check'}): fix that first") +
+                     ". Now build the pages. Read the tables' types from src/integrations/supabase/database.types.ts "
+                     "(generated from the migrations; never edit it) and use the client in "
+                     "src/integrations/supabase/client.ts. Change the database only with a new migration file.")
         task += ("\n\n" + BUILDER_BACKEND_RULES + "\nThe data model is in spec/data-model.json and the access matrix in "
                  "spec/access-matrix.yaml: build exactly those tables and rules. The check runs your migrations and "
                  "seed.sql on a real Postgres and then tries every rule of the matrix as a visitor and as two users. "
-                 "The site must still open when VITE_SUPABASE_URL is not set: show its pages and one clear notice that "
-                 "sign-in needs the database connection.")
+                 "src/integrations/supabase/client.ts is ready: it exports `supabase` (null until the site is connected "
+                 "to a Supabase project) and `isSupabaseConfigured`. While that is false the site must still open: show "
+                 "its pages and one short notice in plain words that sign-in will work once the site is connected to "
+                 "its database. Name no setting or file in that notice: visitors read it.")
     elif state.get("needs_backend"):
         task += ("\n\nThere is no database in this build. Keep any data in the browser (localStorage), make the site "
                  "work fully with that, and say in your summary that data stays on the visitor's device.")
@@ -215,7 +231,7 @@ def check_qa(state: RunState, ctx: Context) -> dict:
         if state.get("needs_backend") and ctx.config.backend and state["build"]["gate_ok"]:
             from lib.backend import provider
             try:
-                report.access = provider.check_project(ctx.sandbox.root, ctx.sandbox.project_id)[1]
+                report.access = provider.check_project(ctx.sandbox.root, ctx.sandbox.project_id).access
             except Exception as error:                    # the check database went away: say so, never pass silently
                 report.access = [f"the access rules could not be checked: {str(error)[:200]}"]
         sha = ctx.sandbox.commit(f"QA round {state['round']}")

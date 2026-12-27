@@ -26,6 +26,8 @@ Grants
   needs both to be right.
 - Grant the authenticated role only the operations the matrix allows for signed-in users.
 - Grant nothing to anon unless the matrix says visitors may do that operation on that table.
+  When it does, write one plain statement per table, with only those operations:
+  GRANT SELECT ON public.messages TO anon;  Never GRANT ALL, never ALL TABLES IN SCHEMA.
 - Never grant to PUBLIC.
 
 Keys and secrets

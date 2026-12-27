@@ -1,0 +1,75 @@
+{
+  "per_site": {
+    "eval-20261227-155706-full-bakery": [
+      {
+        "round": 0,
+        "sha": "3f7e516701e7d952be48c6d510f321f1f6c71b79",
+        "rank": [
+          1.0,
+          4,
+          -1,
+          0,
+          0
+        ],
+        "tests_passed": 2,
+        "tests_total": 2,
+        "steps_passed": 11,
+        "steps_total": 11,
+        "axe_serious": 1
+      },
+      {
+        "round": 1,
+        "sha": "21826d36c6f4566e50adb5645fe07fe1d85650b8",
+        "rank": [
+          1.0,
+          4,
+          -1,
+          0,
+          0
+        ],
+        "tests_passed": 2,
+        "tests_total": 2,
+        "steps_passed": 11,
+        "steps_total": 11,
+        "axe_serious": 1
+      },
+      {
+        "round": 2,
+        "sha": "4511b76adf7af28ab3eac8fc9d331912aace7591",
+        "rank": [
+          1.0,
+          4,
+          0,
+          0,
+          0
+        ],
+        "tests_passed": 2,
+        "tests_total": 2,
+        "steps_passed": 11,
+        "steps_total": 11,
+        "axe_serious": 0
+      }
+    ]
+  },
+  "curve": [
+    {
+      "fix_rounds": 0,
+      "sites": 1,
+      "keep_last": 1.0,
+      "keep_best": 1.0
+    },
+    {
+      "fix_rounds": 1,
+      "sites": 1,
+      "keep_last": 1.0,
+      "keep_best": 1.0
+    },
+    {
+      "fix_rounds": 2,
+      "sites": 1,
+      "keep_last": 1.0,
+      "keep_best": 1.0
+    }
+  ],
+  "not_on_disk": []
+}

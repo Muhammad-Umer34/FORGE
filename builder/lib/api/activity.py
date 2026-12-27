@@ -3,7 +3,9 @@ owner does not need (single model calls, the Builder's own notes); it stays in t
 
 _TOOL = {"view": "Read {path}", "search": "Searched the code for \u201c{query}\u201d", "edit": "Edited {path}",
          "write": "Wrote {path}", "install": "Added packages", "plan": "Wrote its to-do list",
-         "list_files": "Looked at the file list", "complete": "Said the work is finished"}
+         "list_files": "Looked at the file list", "complete": "Said the work is finished",
+         "browser_logs": "Opened the site in a browser to look for errors", "db_query": "Looked at the saved data",
+         "explain": "Explained what is going wrong"}
 STAGES = ("understand", "plan", "build", "test", "review")       # the steps shown at the top of a run
 
 
@@ -34,7 +36,7 @@ def describe(event: dict) -> str:
         if name == "check":                    # the checks' own line (kind "gate") says how they went
             return ""
         args = p.get("arguments") or {}
-        line = _TOOL.get(name, name).format(path=args.get("path", "a file"), pattern=str(args.get("pattern", ""))[:40])
+        line = _TOOL.get(name, name).format(path=args.get("path", "a file"), query=str(args.get("query", ""))[:40])
         return line if event["ok"] is not False else f"{line} (did not work, trying again)"
     if kind == "gate" and name == "database":
         return "The database checks found a problem; fixing"
@@ -61,6 +63,8 @@ def describe(event: dict) -> str:
         return "A fix broke the site, so the last working version was put back"
     if kind == "backend_overlay":
         return "Added the database files"
+    if kind == "went_back":
+        return "Brought back the earlier version"
     if kind == "preview_build":
         return "Preview is ready" if event["ok"] else "The preview could not be built"
     if kind == "waiting":

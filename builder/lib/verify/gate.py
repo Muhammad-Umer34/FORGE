@@ -23,7 +23,9 @@ SCAN = Path(__file__).with_name("safety_scan.mjs")
 MAX_INSTALLS = 5
 MAX_ISSUES_SHOWN = 15
 _CODE = (".ts", ".tsx", ".js", ".jsx")
-_IMPORT = re.compile(r"""(?:from|import)\s*\(?\s*['"]([^'"]+)['"]""")
+# `import x from "p"`, `import "p"`, `import("p")`, `require("p")`. Never a method call such as
+# supabase.from("notes"): that once installed an unrelated npm package named after a table.
+_IMPORT = re.compile(r"""(?<![.\w$])(?:from\s*|import\s*\(?\s*|require\s*\(\s*)['"]([^'"]+)['"]""")
 _PACKAGE = re.compile(r"^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$")
 _VITE_AT = re.compile(r"(?P<file>(?:src|public)/[\w@./\[\]()-]+\.(?:tsx|ts|jsx|js|css|html)):(?P<line>\d+):(?P<col>\d+)")
 _VITE_FILE = re.compile(r"^file: .*?(?P<file>(?:src|public)/[\w@./\[\]()-]+?)(?::(?P<line>\d+):(?P<col>\d+))?$")
@@ -141,6 +143,34 @@ def secret_issues(sandbox: Sandbox) -> list[Issue]:
             for h in secret_scan.scan_files(files)]
 
 
+_DUMP_DIST = ("const fs=require('fs'),path=require('path'),out={};(function walk(d){for(const n of fs.readdirSync(d)){"
+              "const p=path.join(d,n),s=fs.statSync(p);if(s.isDirectory())walk(p);else if(/\\.(js|css|html|json|txt)$/"
+              ".test(n)&&s.size<3e6)out[p.split(path.sep).join('/')]=fs.readFileSync(p,'utf8')}})('dist');"
+              "process.stdout.write(JSON.stringify(out))")
+
+
+def bundle_secret_issues(sandbox: Sandbox) -> list[Issue]:
+    """The same scan on what the browser will really get (plan: "the repo and the built dist/ bundle"). A key can
+    reach the bundle with no trace in the source, through a VITE_ variable in an untracked .env file."""
+    done = sandbox.exec(["node", "-e", _DUMP_DIST], 60)
+    try:
+        files = json.loads(done.output) if done.ok else {}
+    except ValueError:
+        files = {}
+    if not isinstance(files, dict):
+        return []
+    return [Issue(h.path, h.line, 0, f"a secret ({h.kind}, {h.preview}) is inside the built site, where every visitor "
+                  "can read it: it comes from a VITE_ variable or an imported file; remove it", "SECRET")
+            for h in secret_scan.scan_files({p: t for p, t in files.items() if isinstance(t, str)})]
+
+
+def _read(sandbox: Sandbox, rel: str) -> str:
+    try:
+        return sandbox.read_file(rel)
+    except Exception:
+        return ""
+
+
 def migration_issues(sandbox: Sandbox) -> list[Issue]:
     """The SQL migrations follow the rules: named and written safely, nothing destructive, old ones never edited."""
     now = {rel[len(MIGRATIONS):]: sandbox.read_file(rel) for rel in sandbox.list_files()
@@ -152,12 +182,34 @@ def migration_issues(sandbox: Sandbox) -> list[Issue]:
     issues = [Issue(MIGRATIONS + name, 0, 0, "this migration was already saved and must not be edited or deleted: "
                     "put the change in a new migration file", "MIGRATION")
               for name in sql_safety.changed_old_migrations(before, now)]
+    visitors = _visitor_rights(sandbox)
     for name, sql in now.items():
         issues += [Issue(MIGRATIONS + name, 0, 0, problem, "MIGRATION") for problem in sql_safety.migration_rule_problems(name, sql)]
-        # shortcut: destructive SQL always fails the gate; add the owner's typed yes (plan 2.4) with the API pauses
-        issues += [Issue(MIGRATIONS + name, f.line, 0, f"destructive SQL ({f.kind}): {f.statement}", "DESTRUCTIVE")
-                   for f in sql_safety.destructive_findings(sql)]
+        # shortcut: other destructive SQL always fails the gate; add the owner's typed yes (plan 2.4) with the API pauses
+        for f in sql_safety.destructive_findings(sql):
+            if f.kind == "grant_anon" and _approved_grant(f.statement, visitors):
+                continue
+            why = (": the access matrix does not let visitors do this. Grant only what spec/access-matrix.yaml allows "
+                   "for anon, one plain GRANT per table") if f.kind == "grant_anon" else ""
+            issues.append(Issue(MIGRATIONS + name, f.line, 0, f"destructive SQL ({f.kind}): {f.statement}{why}", "DESTRUCTIVE"))
     return issues
+
+
+def _visitor_rights(sandbox: Sandbox) -> dict[str, set[str]]:
+    """What the approved access matrix lets a visitor do, per table. Empty when there is no readable matrix."""
+    from lib.backend import access_matrix
+    try:
+        matrix = access_matrix.load_matrix(sandbox.read_file("spec/access-matrix.yaml"))
+    except Exception:
+        return {}
+    return {entry.table: set(access_matrix.allowed_ops(entry, "anon")) for entry in matrix.tables}
+
+
+def _approved_grant(statement: str, visitors: dict[str, set[str]]) -> bool:
+    """A grant to visitors is the owner's own choice when the plan they approved says visitors may do exactly that
+    (plan: "ask the user"). Row Level Security and the replay still decide which rows."""
+    parts = sql_safety.plain_grant(statement)
+    return bool(parts) and all(parts[0] <= visitors.get(table, set()) for table in parts[1])
 
 
 def run_gate(sandbox: Sandbox, typecheck_timeout: float = 180, build_timeout: float = 300) -> GateResult:
@@ -192,7 +244,10 @@ def run_gate(sandbox: Sandbox, typecheck_timeout: float = 180, build_timeout: fl
     if settings.CHECK_DB_URL and any(rel.startswith(MIGRATIONS) and rel.endswith(".sql") for rel in sandbox.list_files()):
         from lib.backend import provider           # Phase 2 gate row: the migrations on a real Postgres, then the live checks
         try:
-            found = [Issue(MIGRATIONS, 0, 0, line, "DATABASE") for line in provider.check_project(sandbox.root, sandbox.project_id)[0]]
+            checked = provider.check_project(sandbox.root, sandbox.project_id)
+            found = [Issue(MIGRATIONS, 0, 0, line, "DATABASE") for line in checked.problems]
+            if checked.types and not found and _read(sandbox, provider.TYPES_FILE) != checked.types:
+                sandbox.write_file(provider.TYPES_FILE, checked.types)      # the type check below reads it
         except Exception as error:
             found = [Issue(MIGRATIONS, 0, 0, f"the database checks could not run: {str(error)[:200]}", "DATABASE")]
         result.steps.append(Step("database", not found, 0.0, found))
@@ -209,6 +264,9 @@ def run_gate(sandbox: Sandbox, typecheck_timeout: float = 180, build_timeout: fl
         result.steps.append(Step(name, done.ok, done.seconds, issues, done.output[-4000:], done.timed_out))
         if not done.ok:
             return result
+    if found := bundle_secret_issues(sandbox):
+        result.steps.append(Step("bundle", False, 0.0, found))
+        return result
     result.ok = True
     return result
 

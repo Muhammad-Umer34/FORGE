@@ -111,7 +111,7 @@ def test_security_definer_functions(schema_conn):
 def test_empty_tables(schema_conn):
     schema, conn = schema_conn
     problems = db_checks.empty_tables(conn, schema)
-    assert {p.level for p in problems} == {"warning"}
+    assert {p.level for p in problems} == {"error"}                # plan, Gate row "Seed present"
     assert sorted(p.message.split("'")[1] for p in problems) == ["locked_table", "open_table"]
 
 
