@@ -86,6 +86,7 @@ export const api = {
   files: (id: string) => request<string[]>(`/api/projects/${enc(id)}/files`),
   file: (id: string, path: string) =>
     request<{ path: string; content: string }>(`/api/projects/${enc(id)}/file?path=${enc(path)}`),
+  imageUrl: (id: string, path: string) => `${API_URL}/api/projects/${enc(id)}/image?path=${enc(path)}`,
   zipUrl: (id: string) => `${API_URL}/api/projects/${enc(id)}/zip`,
   database: (id: string) => request<SiteDatabase>(`/api/projects/${enc(id)}/database`),
   pushDatabase: (id: string, approval: string) =>

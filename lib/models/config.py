@@ -24,6 +24,7 @@ class Agents(BaseModel):
     axe: bool = True
     reviewer: bool = True
     browser: bool = True           # the Builder sees errors that only show in a real browser (component 8)
+    photos: bool = True            # the Builder may add stock photos (needs PIXABAY_API_KEY); off in the evaluation
 
 
 class Limits(BaseModel):
@@ -59,7 +60,7 @@ class AgenticConfig(BaseModel):
 def single_agent() -> AgenticConfig:
     """The step 1.2 baseline: the Builder and the Gate only."""
     return AgenticConfig(name="single-agent", agents=Agents(router=False, planner=False, qa=False, judge=False,
-                                                           axe=False, reviewer=False))
+                                                           axe=False, reviewer=False, photos=False))
 
 
 def load_config(path: str | Path) -> AgenticConfig:

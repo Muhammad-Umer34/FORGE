@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS supabase_links (
 CREATE TABLE IF NOT EXISTS supabase_sites (
     project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, ref TEXT NOT NULL,
     key TEXT NOT NULL DEFAULT '', configured INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS photo_searches (query TEXT PRIMARY KEY, answer TEXT NOT NULL, at TEXT NOT NULL);
 """
 _ready: set[str] = set()
 

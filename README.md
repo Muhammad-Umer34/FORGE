@@ -33,6 +33,10 @@ Needs Python 3.11+, Node 20+, git, and Edge or Chrome (QA drives a real browser)
 studio does not offer it now: set `QUICK_BUILD = True` in `lib/settings.py` and restart to bring it back.
 A change to an existing site skips the plan and the tests.
 
+**Photos.** With `PIXABAY_API_KEY` set, the Builder can search free stock photos on Pixabay and save up to six per turn
+in the site's `public/images/`, in a new build or when you ask in the chat. To go back to sites without photos, set
+`PHOTOS = False` in `lib/settings.py` and restart; sites that already have photos keep them.
+
 **Undo.** Every finished request is a version of the site. The latest change has an "Undo this change" button, and each
 older version has "Go back to this version". It is free, takes a few seconds and deletes nothing: you can go forward again the same way.
 
@@ -131,7 +135,7 @@ in the data (about half a cent a site). What each number means is at the top of 
 Everything is in `.env.example`. The ones people ask about: `BUILDER_INVITE_CODE` (ask for a code at sign-up),
 `BUILDER_BUILDS_PER_DAY` (per user), `BUILDER_TEAM_EMAILS` (who may publish), `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` (publishing), `BUILDER_CHECK_DB_URL` (sites with data), `SUPABASE_CLIENT_ID` and
-`SUPABASE_CLIENT_SECRET` ("Connect Supabase"), `BUILDER_TEAM_DB_URL` (the demo project).
+`SUPABASE_CLIENT_SECRET` ("Connect Supabase"), `BUILDER_TEAM_DB_URL` (the demo project), `PIXABAY_API_KEY` (photos).
 
 **Email.** Set `SMTP_HOST`, `SMTP_USERNAME` and `SMTP_PASSWORD` to turn on email confirmation for new accounts and
 "Forgot password?". Without them, new accounts work at once and passwords cannot be reset.

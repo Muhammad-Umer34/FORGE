@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { ErrorNote, Loading } from "./ui";
 
+const IMAGE = /\.(jpe?g|png|webp|gif)$/i;
+
 /** Remount with a new `key` after each build so the list and the open file are fresh. */
 export function CodePane({ projectId }: { projectId: string }) {
   const [files, setFiles] = useState<string[] | null>(null);
@@ -27,7 +29,7 @@ export function CodePane({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   useEffect(() => {
-    if (!path) return;
+    if (!path || IMAGE.test(path)) return;
     let active = true;
     api
       .file(projectId, path)
@@ -82,6 +84,9 @@ export function CodePane({ projectId }: { projectId: string }) {
           <div className="min-h-0 flex-1 overflow-auto bg-white" tabIndex={0} role="region" aria-label={`Code of ${path}`}>
             {files.length === 0 ? (
               <p className="p-4 text-muted">This site has no files yet.</p>
+            ) : IMAGE.test(path) ? (
+              // eslint-disable-next-line @next/next/no-img-element -- behind the sign-in cookie, which next/image does not send
+              <img src={api.imageUrl(projectId, path)} alt={path} className="max-w-full p-4" />
             ) : lines === null ? (
               !error && (
                 <div className="p-4">

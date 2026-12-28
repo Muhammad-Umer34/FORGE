@@ -1,6 +1,6 @@
 {
   "name": "full-backend",
-  "agents": {"router": true, "planner": true, "questions": false, "qa": true, "judge": true, "axe": true, "reviewer": true},
+  "agents": {"router": true, "planner": true, "questions": false, "qa": true, "judge": true, "axe": true, "reviewer": true, "photos": false},
   "provider": "openrouter",
   "models": {"router": "openai/gpt-6-luna", "planner": "openai/gpt-6-luna", "builder": "openai/gpt-6-luna", "judge": "anthropic/claude-haiku-5.5", "reviewer": "anthropic/claude-haiku-5.5"},
   "fallbacks": false,

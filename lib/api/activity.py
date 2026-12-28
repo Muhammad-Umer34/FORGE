@@ -5,6 +5,7 @@ _TOOL = {"view": "Read {path}", "search": "Searched the code for \u201c{query}\u
          "write": "Wrote {path}", "install": "Added packages", "plan": "Wrote its to-do list",
          "list_files": "Looked at the file list", "complete": "Said the work is finished",
          "browser_logs": "Opened the site in a browser to look for errors", "db_query": "Looked at the saved data",
+         "find_photo": "Looked for a photo of \u201c{query}\u201d", "use_photo": "Added a photo to the site",
          "explain": "Explained what is going wrong"}
 STAGES = ("understand", "plan", "build", "test", "review")       # the steps shown at the top of a run
 

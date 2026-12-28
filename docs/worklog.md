@@ -1,5 +1,29 @@
 # Work log
 
+## 2026-12-28: stock photos from Pixabay (branch `feat/photos`)
+
+- The Builder can search Pixabay and save photos in the site's own files, in a new build and in a chat request (B-035).
+- New: `lib/photos.py`, the tools `find_photo` and `use_photo`, a "photos" step in the Gate, image files in the sandbox
+  (Docker too), photos in the Code tab, `test/test_photos.py`.
+- Real test, five runs: a bakery (3 photos, 191 s, $0.010), an Urdu restaurant (4 photos, 266 s, $0.017), a photo added
+  to a copy of an older site (89 s, $0.007), "use another photo" (86 s, $0.006), and that same older-site request before
+  the fix below (218 s, $0.011). Going back a version and forward again works. No broken image, no request to another
+  address, and no key in a site or a log.
+- Fixed during the test: `find_photo` was hidden until the Builder had a plan, so it planned without photos and drew a
+  picture. It is now offered from the first step.
+- Not checked: photos in a real Docker container (Docker is not on this machine; a test checks that the bytes are sent
+  unchanged), and the zip and publishing of a real site with photos (a test covers the zip).
+- Known issues: the Builder cannot see a photo, only its description. Pixabay's AI mark can be missing on a photo that
+  looks AI-made. A photo the site stops using stays in its files. Two builds at the same time on the local sandbox share
+  one Vite cache, and one page crashed in the test because of that (likely; alone it ran three times without an error).
+  FORGE builds one site at a time, so only runs from the command line can meet this.
+
+## 2026-12-27: `.env` cleaned
+
+- Removed 43 lines that only the earlier version of FORGE read. Nine settings remain, all listed in `.env.example`.
+- Checked: the settings the server loads are the same before and after, 209 server tests pass, and a second copy of the
+  server started with the new file.
+
 ## 2026-12-27: "Connect Supabase"
 
 - A site's owner connects their own Supabase account in the Details tab, reads the exact SQL and approves it. FORGE

@@ -36,6 +36,7 @@ PROTECTED = {"package.json", "package-lock.json", "vite.config.ts", "tsconfig.js
              "src/lib/utils.ts", "src/vite-env.d.ts"}
 _GIT = ["git", "-c", "user.name=Builder", "-c", "user.email=builder@localhost", "-c", "core.autocrlf=false",
         "-c", "commit.gpgsign=false"]
+IMAGES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".ico")         # files that are not text
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
 
 
@@ -66,12 +67,11 @@ def safe_rel(rel: str, writing: bool = False) -> str:
     return rel
 
 
-def _run(command: list[str], cwd: Path | None, timeout: float, stdin: str | None = None) -> ExecResult:
+def _run(command: list[str], cwd: Path | None, timeout: float, stdin: bytes | None = None) -> ExecResult:
     started = time.perf_counter()
     try:
         proc = subprocess.Popen(command, cwd=cwd, env=build_env(), stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                                text=True, encoding="utf-8", errors="replace")
+                                stderr=subprocess.STDOUT, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL)
     except OSError as error:
         return ExecResult(127, f"{command[0]}: {error}", 0.0)
     try:
@@ -81,7 +81,8 @@ def _run(command: list[str], cwd: Path | None, timeout: float, stdin: str | None
         kill_tree(proc)
         output, _ = proc.communicate()
         timed_out = True
-    return ExecResult(proc.returncode or 0, output or "", round(time.perf_counter() - started, 1), timed_out)
+    text = (output or b"").decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return ExecResult(proc.returncode or 0, text, round(time.perf_counter() - started, 1), timed_out)
 
 
 def _wait_for_port(port: int, seconds: float = 60) -> bool:
@@ -144,13 +145,14 @@ class Sandbox:
             raise SandboxError(f"no such file: {safe_rel(rel)}")
         return target.read_text(encoding="utf-8", errors="replace")
 
-    def write_file(self, rel: str, content: str, protected_ok: bool = False) -> None:
+    def write_file(self, rel: str, content: str | bytes, protected_ok: bool = False) -> None:
         target = self.path(rel, writing=not protected_ok)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8", newline="\n")
-        self._mirror(safe_rel(rel), content)
+        data = content.encode("utf-8") if isinstance(content, str) else content
+        target.write_bytes(data)
+        self._mirror(safe_rel(rel), data)
 
-    def _mirror(self, rel: str, content: str) -> None:
+    def _mirror(self, rel: str, content: bytes) -> None:
         """Adapter hook: copy a written file to where commands run."""
 
     def list_files(self) -> list[str]:
@@ -273,7 +275,7 @@ class DockerSandbox(Sandbox):
         self.image, self.memory, self.cpus = image, memory, cpus
         self.network, self.runtime, self.proxy = network, runtime, proxy
 
-    def _docker(self, *args: str, timeout: float = 120, stdin: str | None = None) -> ExecResult:
+    def _docker(self, *args: str, timeout: float = 120, stdin: bytes | None = None) -> ExecResult:
         return _run(["docker", *args], None, timeout, stdin)
 
     def _running(self) -> bool:
@@ -300,9 +302,9 @@ class DockerSandbox(Sandbox):
 
     def _resync(self) -> None:
         for rel in self.list_files():
-            self._mirror(rel, (self.root / rel).read_text(encoding="utf-8", errors="replace"))
+            self._mirror(rel, (self.root / rel).read_bytes())
 
-    def _mirror(self, rel: str, content: str) -> None:
+    def _mirror(self, rel: str, content: bytes) -> None:
         done = self._docker("exec", "-i", "-w", "/app", self.name, "sh", "-c",
                             'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh", rel, stdin=content)
         if not done.ok:

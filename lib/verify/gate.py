@@ -7,6 +7,7 @@ Ladder, stopping at the first step that fails:
 2. safety: React patterns that compile but break at runtime, and unsafe HTML (safety_scan.mjs);
 3. typecheck: `tsc --noEmit`;
 4. build: `vite build`.
+Between 2 and 3: secrets, photos (each one exists, and stock photos are credited), and for a site with data its database.
 """
 import json
 import re
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from lib import settings
 from lib.backend import secret_scan, sql_safety
-from lib.sandbox.sandbox import TEMPLATE, Sandbox
+from lib.sandbox.sandbox import IMAGES, TEMPLATE, Sandbox
 
 SCAN = Path(__file__).with_name("safety_scan.mjs")
 MAX_INSTALLS = 5
@@ -136,11 +137,38 @@ def secret_issues(sandbox: Sandbox) -> list[Issue]:
     files = {}
     for rel in sandbox.list_files():
         target = sandbox.path(rel)
-        if target.is_file() and target.stat().st_size < 300_000:
+        if not rel.lower().endswith(IMAGES) and target.is_file() and target.stat().st_size < 300_000:
             files[rel] = target.read_text(encoding="utf-8", errors="replace")
     return [Issue(h.path, h.line, 0, f"a secret ({h.kind}, {h.preview}) is written in this file: remove it and read it "
                   "from an environment variable; never put a service-role key or a password in the site", "SECRET")
             for h in secret_scan.scan_files(files)]
+
+
+_PHOTO = re.compile(r"""["'`(](/images/[\w./-]+\.(?:jpe?g|png|webp|gif|avif|svg))""", re.I)
+
+
+def photo_issues(sandbox: Sandbox) -> list[Issue]:
+    """Images the pages use that are not in public/ (the build does not notice), and stock photos with no link to
+    where they come from."""
+    texts = {rel: sandbox.read_file(rel) for rel in sandbox.list_files()
+             if rel.endswith((*_CODE, ".css", ".html", ".json")) and rel not in ("package-lock.json", "src/photos.json")}
+    issues, used = [], set()
+    for rel, text in texts.items():
+        for number, line in enumerate(text.split("\n"), 1):
+            for path in _PHOTO.findall(line):
+                used.add(path)
+                if not sandbox.path("public" + path).is_file():
+                    issues.append(Issue(rel, number, 0, f"there is no image {path}: use a file that is in public/images, or "
+                                        "remove the image", "PHOTO"))
+    try:
+        stock = {p["file"] for p in json.loads(_read(sandbox, "src/photos.json") or "[]")}
+    except (ValueError, KeyError, TypeError):
+        issues.append(Issue("src/photos.json", 0, 0, "this file is no longer a valid photo list: put back what was there", "PHOTO"))
+        stock = set()
+    if stock & used and not any("pixabay.com" in text for text in texts.values()):
+        issues.append(Issue("", 0, 0, 'the site shows stock photos: add a small footer link "Photos from Pixabay" to '
+                            "https://pixabay.com/", "PHOTO"))
+    return issues
 
 
 _DUMP_DIST = ("const fs=require('fs'),path=require('path'),out={};(function walk(d){for(const n of fs.readdirSync(d)){"
@@ -235,7 +263,8 @@ def run_gate(sandbox: Sandbox, typecheck_timeout: float = 180, build_timeout: fl
     if found:
         return result
 
-    for name, found in (("secrets", secret_issues(sandbox)), ("migrations", migration_issues(sandbox))):
+    for name, found in (("secrets", secret_issues(sandbox)), ("photos", photo_issues(sandbox)),
+                        ("migrations", migration_issues(sandbox))):
         if found or name == "secrets":
             result.steps.append(Step(name, not found, 0.0, found))
         if found:

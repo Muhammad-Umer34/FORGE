@@ -78,7 +78,7 @@ def world(tmp_path, monkeypatch):
 
     monkeypatch.setattr(gateway, "call_structured", structured)
     monkeypatch.setattr(qa, "browse", lambda base, tests, routes, axe="": (w.reports.pop(0), [b"png"]))
-    monkeypatch.setattr(qa, "judge", lambda request, shots, budget_usd=None: qa.Verdict(score=4))
+    monkeypatch.setattr(qa, "judge", lambda request, shots, budget_usd=None, stock_photos=False: qa.Verdict(score=4))
     return w
 
 

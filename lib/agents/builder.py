@@ -13,9 +13,11 @@ edit engine), write, install, check (the Gate). Every step and tool call goes to
 import json
 import re
 from dataclasses import dataclass, field
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from lib import photos
 from lib.models import gateway
 from lib.agents import prompts
 from lib.verify import gate
@@ -23,11 +25,13 @@ from lib.models.config import TASKS, AgenticConfig
 from lib.edits.engine import apply_edit
 from lib.orchestrator.loop_detect import CircuitBreaker, LoopGuard
 from lib.orchestrator.runlog import RunLog
-from lib.sandbox.sandbox import Sandbox, SandboxError
+from lib.sandbox.sandbox import IMAGES, Sandbox, SandboxError
 from lib.models.gateway import AgentMessage, ToolResult, ToolSpec
 
 MAX_VIEW_LINES = 400
 MAX_SEARCH_HITS = 40
+MAX_PHOTOS, MAX_PHOTO_SEARCHES, PHOTO_OPTIONS = 6, 12, 5        # per turn, per turn, per search
+PHOTO_LIST = "src/photos.json"           # every stock photo of the site: file, description, photographer, page
 _TEXT_FILES = (".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".json", ".md", ".yaml", ".yml", ".svg", ".txt", ".sql", ".toml")
 
 
@@ -80,6 +84,15 @@ class QueryArgs(BaseModel):
     query: str = Field(description="one SELECT statement, with no ';' inside it")
 
 
+class FindPhotoArgs(BaseModel):
+    query: str = Field(description="what the photo shows, in English, 2 to 5 words, e.g. fresh bread bakery", min_length=2)
+    shape: Literal["wide", "tall"] = "wide"
+
+
+class UsePhotoArgs(BaseModel):
+    id: int = Field(description="the number of a photo that find_photo listed")
+
+
 class ExplainArgs(BaseModel):
     explanation: str
 
@@ -98,6 +111,10 @@ BROWSER = ToolSpec("browser_logs", "Open the site in a real browser and get the 
                    "console errors, a blank page.", NoArgs)
 DB_QUERY = ToolSpec("db_query", "Run one read-only SELECT on the site's database, built fresh from your migrations "
                     "and seed.sql. Shows up to 20 rows.", QueryArgs)
+FIND_PHOTO = ToolSpec("find_photo", "Search free stock photos. Lists up to 5 with a number and a description; saves "
+                      "nothing.", FindPhotoArgs)
+USE_PHOTO = ToolSpec("use_photo", "Save one photo that find_photo listed into the site. Answers with the path and size "
+                     "for the <img>.", UsePhotoArgs)
 READ_TOOLS = [LIST, VIEW, SEARCH]
 ALL_TOOLS = [PLAN, *READ_TOOLS, EDIT, WRITE, INSTALL, CHECK, COMPLETE]
 
@@ -117,9 +134,12 @@ class Toolbox:
     """The tools' code and the loop's state for one Builder turn."""
 
     def __init__(self, sandbox: Sandbox, runlog: RunLog, check_failures: int = 3, planned: bool = False,
-                 browser: bool = False, database: bool = False):
+                 browser: bool = False, database: bool = False, stock_photos: bool = False):
         self.sandbox, self.runlog = sandbox, runlog
-        self.extra = [*([BROWSER] if browser else []), *([DB_QUERY] if database else [])]
+        self.extra = [*([BROWSER] if browser else []), *([DB_QUERY] if database else []),
+                      *([FIND_PHOTO, USE_PHOTO] if stock_photos else [])]
+        self.found: dict[int, tuple[str, dict]] = {}      # photo number -> the search and the photo
+        self.photo_searches = self.photos_saved = 0
         self.browser, self.browser_refusals = browser, 0
         self.planned = planned
         self.criteria: list[dict] = []
@@ -139,7 +159,9 @@ class Toolbox:
     def offered(self) -> list[ToolSpec]:
         if self.breaker.open:
             return [EXPLAIN]
-        return [*ALL_TOOLS, *self.extra] if self.planned else [PLAN, *READ_TOOLS]
+        if self.planned:
+            return [*ALL_TOOLS, *self.extra]
+        return [PLAN, *READ_TOOLS, *(t for t in self.extra if t is FIND_PHOTO)]      # or it plans as if there were no photos
 
     def run(self, name: str, args: BaseModel) -> ToolResult:
         try:
@@ -159,6 +181,8 @@ class Toolbox:
         return ToolResult("\n".join(self.sandbox.list_files()))
 
     def _view(self, args: ViewArgs) -> ToolResult:
+        if args.path.lower().endswith(IMAGES):
+            return ToolResult("Not shown: this is an image, not text.")
         lines = self.sandbox.read_file(args.path).split("\n")
         start = max(1, args.start or 1)
         end = min(len(lines), args.end or len(lines), start + MAX_VIEW_LINES - 1)
@@ -251,6 +275,51 @@ class Toolbox:
         except Exception as error:
             return ToolResult(f"Not run: the database could not be reached ({str(error)[:160]}).")
 
+    def _photo_list(self) -> list[dict]:
+        try:
+            listed = json.loads(self.sandbox.read_file(PHOTO_LIST))
+        except (SandboxError, ValueError):
+            return []
+        return [p for p in listed if isinstance(p, dict)] if isinstance(listed, list) else []
+
+    def _find_photo(self, args: FindPhotoArgs) -> ToolResult:
+        if self.photo_searches >= MAX_PHOTO_SEARCHES:
+            return ToolResult("Not searched: no photo searches are left in this turn. Use icons, gradients and the design tokens.")
+        self.photo_searches += 1
+        used = {p.get("id") for p in self._photo_list()}
+        try:
+            options = [p for p in photos.search(args.query, args.shape) if p["id"] not in used][:PHOTO_OPTIONS]
+        except photos.PhotoError as error:
+            return ToolResult(f"Not found: {error}. Use icons, gradients and the design tokens instead.")
+        if not options:
+            return ToolResult("Not found: no photo fits. Try fewer or simpler English words, or do without a photo.")
+        self.found.update({p["id"]: (args.query, p) for p in options})
+        return ToolResult("\n".join(f"{p['id']}: {p['description']} ({p['width']}x{p['height']})" for p in options))
+
+    def _use_photo(self, args: UsePhotoArgs) -> ToolResult:
+        if args.id not in self.found:
+            return ToolResult("Not saved: find_photo did not list that number in this turn.")
+        listed = self._photo_list()
+        if any(p.get("id") == args.id for p in listed):
+            return ToolResult("Not saved: the site already has this photo.")
+        if self.photos_saved >= MAX_PHOTOS:
+            return ToolResult(f"Not saved: at most {MAX_PHOTOS} new photos in one turn.")
+        query, photo = self.found[args.id]
+        try:
+            data = photos.download(photo["url"])
+        except photos.PhotoError as error:
+            return ToolResult(f"Not saved: {error}. Choose another photo or do without.")
+        path = "/images/" + photos.file_name(query, args.id)
+        # shortcut: a photo the site stops using stays in its files, so "another photo" never brings it back; clean up
+        # when sites grow large
+        self.sandbox.write_file("public" + path, data)
+        listed.append({"id": args.id, "file": path, **{k: photo[k] for k in ("description", "photographer", "page")}})
+        self.sandbox.write_file(PHOTO_LIST, json.dumps(listed, indent=2, ensure_ascii=False) + "\n")
+        self.photos_saved += 1
+        self.edit_seq += 1
+        return ToolResult(f'Saved. Use src="{path}" width={{{photo["width"]}}} height={{{photo["height"]}}}. '
+                          f'It shows: {photo["description"]}')
+
     def _explain(self, args: ExplainArgs) -> ToolResult:
         self.explained = args.explanation
         return ToolResult("Noted.", ends_turn=True)
@@ -301,7 +370,10 @@ def run_builder(sandbox: Sandbox, task: str, config: AgenticConfig, runlog: RunL
     `browser`: False for a turn that writes no pages (the database stint)."""
     from lib import settings
     database = config.backend and bool(settings.CHECK_DB_URL) and (sandbox.root / "supabase").is_dir()
-    box = Toolbox(sandbox, runlog, config.limits.check_failures, planned,
+    stock = config.agents.photos and photos.ready() and system != prompts.BUILDER_DATABASE
+    if stock:
+        system = system.replace(prompts.NO_PHOTOS, prompts.PHOTOS)
+    box = Toolbox(sandbox, runlog, config.limits.check_failures, planned, stock_photos=stock,
                   browser=config.agents.browser if browser is None else browser, database=database)
     guard, usage = LoopGuard(), gateway.CallUsage()
     messages = [AgentMessage(role="user", content=task)]

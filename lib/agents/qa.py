@@ -162,6 +162,11 @@ def _launch(p):
     raise last
 
 
+# Photos further down load only when a visitor scrolls: load them now, or the screenshots show empty boxes.
+_LOAD_PHOTOS = """() => Promise.race([new Promise(r => setTimeout(r, 5000)), Promise.all([...document.images].map(i => {
+  i.loading = 'eager'; return i.decode().catch(() => {}) }))]).then(() => null)"""
+
+
 def browse(base: str, tests: list[Test], routes: list[str], axe: str = "") -> tuple[QaReport, list[bytes]]:
     """Everything that needs the browser, in one browser session. Returns the report (no judge yet) and the
     screenshots: desktop then phone for each of the first MAX_JUDGED_PAGES routes."""
@@ -185,6 +190,7 @@ def browse(base: str, tests: list[Test], routes: list[str], axe: str = "") -> tu
                     page = context.new_page()
                     watch(page)
                     page.goto(base + route, wait_until="networkidle", timeout=15000)
+                    page.evaluate(_LOAD_PHOTOS)
                     shots.append(page.screenshot(full_page=True))
                     report.axe += run_axe(page, axe)
                     page.set_viewport_size(PHONE)
@@ -224,8 +230,8 @@ def runtime_errors(base: str, routes: list[str], limit: int = 5) -> list[str]:
     return list(dict.fromkeys(found))[:limit]
 
 
-def judge(request: str, shots: list[bytes], budget_usd: float | None = None) -> Verdict:
-    verdict, _ = gateway.call_vision(TASKS["judge"], Verdict, prompts.JUDGE,
+def judge(request: str, shots: list[bytes], budget_usd: float | None = None, stock_photos: bool = False) -> Verdict:
+    verdict, _ = gateway.call_vision(TASKS["judge"], Verdict, prompts.JUDGE + (prompts.JUDGE_PHOTOS if stock_photos else ""),
                                      f"What the owner asked for:\n{request}\n\nThe screenshots follow, for each page "
                                      "the desktop one and then the phone one.", shots, budget_usd)
     return verdict
@@ -241,7 +247,8 @@ def run_qa(sandbox: Sandbox, tests: list[Test], routes: list[str], request: str,
     report, shots = browse(base, tests, routes or ["/"], axe_source(sandbox) if use_axe else "")
     if use_judge and shots and not report.problem:
         try:
-            verdict = judge(request, shots, budget_usd)
+            stock = (sandbox.root / "src" / "photos.json").is_file()
+            verdict = judge(request, shots, budget_usd, stock)
             report.judge_score, report.judge_fixes = verdict.score, verdict.fixes
         except gateway.ModelCallError as error:
             report.problem = f"the judge could not be reached: {str(error)[:200]}"

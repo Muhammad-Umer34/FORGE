@@ -1,6 +1,6 @@
 {
   "name": "single-agent",
-  "agents": {"router": false, "planner": false, "questions": false, "qa": false, "judge": false, "axe": false, "reviewer": false},
+  "agents": {"router": false, "planner": false, "questions": false, "qa": false, "judge": false, "axe": false, "reviewer": false, "photos": false},
   "provider": "openrouter",
   "models": {"router": "openai/gpt-6-luna", "planner": "openai/gpt-6-luna", "builder": "openai/gpt-6-luna", "judge": "anthropic/claude-haiku-5.5", "reviewer": "anthropic/claude-haiku-5.5"},
   "fallbacks": false,

@@ -383,6 +383,23 @@ def read_file(project_id: str, path: str, user: dict = Depends(current_user)) ->
     return {"path": path, "content": target.read_text(encoding="utf-8", errors="replace")}
 
 
+_SHOWN = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
+
+
+@app.get("/api/projects/{project_id}/image")
+def read_image(project_id: str, path: str, user: dict = Depends(current_user)) -> Response:
+    """A photo of the site for the Code tab. Never SVG: opened by itself, an SVG may run script on this address."""
+    _own_project(project_id, user)
+    try:
+        target = settings.PROJECTS / project_id / safe_rel(path)
+    except Exception:
+        raise fail(400, "That is not a file of this site.") from None
+    kind = _SHOWN.get(target.suffix.lower())
+    if not kind or not target.is_file():
+        raise fail(404, "That image cannot be shown.")
+    return Response(target.read_bytes(), media_type=kind, headers={"X-Content-Type-Options": "nosniff"})
+
+
 @app.get("/api/projects/{project_id}/zip")
 def download_zip(project_id: str, user: dict = Depends(current_user)) -> Response:
     """The site's source, ready for `npm install` and `npm run dev` anywhere."""
