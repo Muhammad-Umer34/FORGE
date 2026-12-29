@@ -12,6 +12,7 @@ import time
 import traceback
 
 from lib import capture, db, settings
+from lib.agents import memory
 from lib.models.config import AgenticConfig
 from lib.orchestrator.pipeline import Context, advance
 from lib.orchestrator.runlog import RunLog, jsonl_sink
@@ -40,6 +41,17 @@ def position(run_id: str) -> int:
                   mine["queued_at"])["n"]
 
 
+def _history(run: dict) -> str:
+    """The conversation before this request. Only this project's: the API checked that the user owns it."""
+    before = db.rows("SELECT * FROM runs WHERE project_id = ? AND rowid < (SELECT rowid FROM runs WHERE id = ?) "
+                     "ORDER BY created_at, rowid", run["project_id"], run["id"])
+    asked: dict[str, list[str]] = {}
+    for e in db.rows("SELECT e.run_id, e.payload FROM events e JOIN runs r ON r.id = e.run_id "
+                     "WHERE r.project_id = ? AND e.kind = 'change_asked' ORDER BY e.run_id, e.seq", run["project_id"]):
+        asked.setdefault(e["run_id"], []).append(json.loads(e["payload"]).get("change", ""))
+    return memory.conversation(before, asked)
+
+
 def run_one(run: dict) -> None:
     """Take a queued run as far as it goes."""
     run_id, config = run["id"], AgenticConfig.model_validate_json(run["config"])
@@ -65,7 +77,7 @@ def run_one(run: dict) -> None:
             state = {**state, "status": "done", "summary": "Your site is back to how it was after that request. "
                      "Nothing was deleted: you can go to any other version in the same way."}
         else:
-            state = advance(state, Context(sandbox, log, config, has_site), save)
+            state = advance(state, Context(sandbox, log, config, has_site, _history(run)), save)
         status = "waiting" if state.get("waiting") else state.get("status") or "failed"
         if status == "done":                       # the folder served as the preview must match the final files
             built = sandbox.exec(["npm", "run", "build"], timeout=300)

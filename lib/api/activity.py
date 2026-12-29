@@ -19,7 +19,8 @@ def describe(event: dict) -> str:
     kind, name, p = event["kind"], event["name"], event["payload"]
     if kind == "route":
         what = {"new_site": "a new website", "edit": "a change to the site", "question": "a question"}.get(name, name)
-        return f"Understood the request as {what}" + (" that needs saved data" if p.get("needs_backend") else "")
+        return f"Understood the request as {what}" + (" that needs saved data" if p.get("needs_backend") else "") + (
+            f": {p['meaning'][:200]}" if p.get("meaning") and name != "question" else "")
     if kind == "opened":
         return f"Opened {p.get('address', 'the site')}"
     if kind == "popups":

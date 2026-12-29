@@ -1,5 +1,23 @@
 # Work log
 
+## 2026-12-29: the chat remembers the whole conversation, part A (branch `feat/memory`)
+
+- Before this, the model got only the newest message. Now it gets every earlier message of the project, the answers, the
+  plan changes and FORGE's replies, with what became of each request (B-039). Projects that exist today have it at once.
+- "Make it bigger" is turned into a clear request before a build, with the owner's earlier rules that apply. When it is
+  not clear what should change, FORGE asks and builds nothing. The activity list shows how a request was understood.
+- New: `lib/agents/memory.py`, `test/test_memory.py`. Changed: the Router, the answers, and what the Builder, Planner,
+  tests and Reviewer get as the request.
+- Tried with the real model on the conversations of two real projects, with made-up requests added: sorting 46 of 48,
+  answers 20 of 20 (partly checked by keyword), recall 18 of 18 in conversations of about 7,000 and 17,000 tokens.
+- Found and fixed in the trial: "leave it, forget it" started a build; a rule was copied together with an old request; a
+  rule ("never use red") made the Builder change parts of the site nobody had asked about.
+- Tests: 344 on the server pass.
+- Known issues: when an offer needs a fact FORGE does not have (a phone number), "yes, do it" sometimes gets a question
+  first. Past about 20,000 tokens FORGE's old replies are cut, and then the oldest requests are left out: summaries, the
+  search over old messages and the stored rules are part B. The chat still does not know FORGE's own buttons or whether
+  Supabase is connected.
+
 ## 2026-12-29: a followed site with a database did not build (branch `feat/link`)
 
 - The owner's first test followed the KFC site with cart, orders and rewards. Two builds failed on the same error: the

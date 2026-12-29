@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, field_validator
 
 from lib.models import gateway
-from lib.agents import prompts
+from lib.agents import memory, prompts
 from lib.backend.access_matrix import AccessMatrix, DataModel, check_against_model, dump_matrix, plain_words
 from lib.backend.secret_scan import scrub
 from lib.models.config import TASKS
@@ -36,6 +36,13 @@ class Route(BaseModel):
 
 class LinkRoute(Route):
     follow_link: bool = Field(False, description="the owner wants the new site to look or work like the linked website")
+
+
+class FollowUp(LinkRoute):
+    """A message with a conversation before it."""
+    full_request: str = Field("", description="the newest message as one request that is clear without the conversation")
+    rules: list[str] = Field(default_factory=list, description="the owner's earlier lasting instructions that apply, copied exactly")
+    ask: str = Field("", description="a short question, only when it is not clear what should change")
 
 
 class Question(BaseModel):
@@ -139,15 +146,21 @@ def spec_problems(spec: Spec) -> list[str]:
 
 
 def route_message(message: str, has_site: bool, use_model: bool, budget_usd: float | None = None,
-                  has_link: bool = False) -> tuple[Route, str, list[str]]:
+                  has_link: bool = False, history: str = "") -> tuple[Route, str, list[str]]:
     """(route, the message without pasted keys, the kinds of keys removed). `has_link`: also ask whether the new site
-    should follow the website the owner links to."""
+    should follow the website the owner links to. `history`: the project's conversation so far (lib/agents/memory.py);
+    with it the route also says what the message means and which earlier rules apply."""
     clean, removed = scrub(message)
     if not use_model:
         return Route(kind="edit" if has_site else "new_site", reason="router off"), clean, removed
     site = "A site already exists for this project." if has_site else "There is no site yet."
-    route, _ = gateway.call_structured(TASKS["router"], LinkRoute if has_link else Route,
-                                       prompts.ROUTER + (prompts.ROUTER_LINK if has_link else ""), f"{site}\n\nThe message:\n{clean}", budget_usd)
+    schema = FollowUp if history else LinkRoute if has_link else Route
+    system = prompts.ROUTER + (prompts.ROUTER_LINK if has_link else "") + (prompts.ROUTER_MEMORY if history else "")
+    before = f"The conversation so far:\n{history}\n\n" if history else ""
+    route, _ = gateway.call_structured(TASKS["router"], schema, system,
+                                       f"{before}{site}\n\nThe {'newest ' if history else ''}message:\n{clean}", budget_usd)
+    if history:
+        route.rules = memory.owner_rules(history, route.rules)
     if not has_site and route.kind == "edit":
         route.kind = "new_site"                           # nothing to edit yet
     return route, clean, removed

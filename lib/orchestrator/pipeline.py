@@ -37,6 +37,7 @@ class Context:
     runlog: RunLog
     config: AgenticConfig
     has_site: bool = False             # the project already had a built site before this run
+    history: str = ""                  # the project's conversation before this run (lib/agents/memory.py)
 
     def left(self) -> float:
         """What the run may still spend."""
@@ -45,6 +46,8 @@ class Context:
 
 class RunState(TypedDict, total=False):
     message: str                       # the owner's message, without pasted keys
+    meaning: str                       # the same request made clear from the conversation; "" when it was clear alone
+    rules: list[str]                   # what the owner said earlier that applies to this request, in their words
     kind: str                          # new_site | edit | question
     needs_backend: bool
     link: str                          # the website the new site should follow, or ""
@@ -74,6 +77,17 @@ class RunState(TypedDict, total=False):
     failure: str
 
 
+def _request(state: RunState) -> str:
+    """What the agents work from. Never the whole conversation: an old request the Builder does not see cannot be
+    built again, and its prompt is sent again at every step."""
+    parts = [state["message"]]
+    if state.get("meaning"):
+        parts.append(f"What this means, from the conversation so far (the owner's words above win if the two disagree):\n{state['meaning']}")
+    if state.get("rules"):
+        parts.append("The owner said earlier. Follow it in what you change now, and change nothing else because of it:\n" + "\n".join(f"- {rule}" for rule in state["rules"]))
+    return "\n\n".join(parts)
+
+
 def _fail(ctx: Context, why: str) -> dict:
     ctx.runlog.add("failed", role="run", ok=False, reason=why)
     return {"status": "failed", "failure": why}
@@ -87,16 +101,21 @@ def route(state: RunState, ctx: Context) -> dict:
     with ctx.runlog.role("router"):
         try:
             found, clean, removed = planner.route_message(state["message"], ctx.has_site, ctx.config.agents.router, ctx.left(),
-                                                             **({"has_link": True} if links else {}))
+                                                             **({"has_link": True} if links else {}), **({"history": ctx.history} if ctx.history else {}))
         except gateway.ModelCallError as error:
             return _fail(ctx, f"The request could not be read: {str(error)[:200]}")
+        meaning = getattr(found, "full_request", "").strip()
+        meaning = "" if meaning == clean.strip() else meaning
+        rules, ask = getattr(found, "rules", []), getattr(found, "ask", "").strip()
         ctx.runlog.add("route", found.kind, ok=True, needs_backend=found.needs_backend, reason=found.reason,
-                       keys_removed=removed)
+                       keys_removed=removed, **({"meaning": meaning, "rules": rules, "ask": ask} if ctx.history else {}))
+        if ask and found.kind != "question":               # a wrong guess costs a whole build, a question costs seconds
+            return {"message": clean, "kind": "question", "status": "answered", "summary": ask}
         link = field or (links[0] if links and getattr(found, "follow_link", False) else "")
         if link and found.kind != "new_site":
             ctx.runlog.add("link_skipped", ok=True)
             link = ""
-    return {"link": link, "message": clean, "kind": found.kind, "needs_backend": found.needs_backend, "base": ctx.sandbox.head(),
+    return {"link": link, "message": clean, "meaning": meaning, "rules": rules, "kind": found.kind, "needs_backend": found.needs_backend, "base": ctx.sandbox.head(),
             "round": 0, "review_rounds": 0}
 
 
@@ -118,10 +137,9 @@ def answer(state: RunState, ctx: Context) -> dict:
     """A question gets an answer, not a build."""
     with ctx.runlog.role("router"):
         try:
-            text, _ = gateway.call_text(TASKS["router"], "Answer the owner's question about their website in a few "
-                                        "plain sentences. You cannot change the site in this answer. Write plain text: "
-                                        "no Markdown, no asterisks, no code, no file names.",
-                                        f"{builder.site_overview(ctx.sandbox)}\n\n{_pages_text(ctx.sandbox)}\n\n"
+            before = f"The conversation so far:\n{ctx.history}\n\n" if ctx.history else ""
+            text, _ = gateway.call_text(TASKS["router"], prompts.ANSWER + (prompts.ANSWER_MEMORY if ctx.history else ""),
+                                        f"{before}{builder.site_overview(ctx.sandbox)}\n\n{_pages_text(ctx.sandbox)}\n\n"
                                         f"The question:\n{state['message']}", ctx.left())
         except gateway.ModelCallError as error:
             return _fail(ctx, f"The question could not be answered: {str(error)[:200]}")
@@ -157,7 +175,7 @@ def questions(state: RunState, ctx: Context) -> dict:
         first = [about.model_dump()]
     with ctx.runlog.role("planner"):
         try:
-            asked = [q.model_dump() for q in planner.ask_questions(state["message"], ctx.left(), **({"look": seen} if seen else {}))]
+            asked = [q.model_dump() for q in planner.ask_questions(_request(state), ctx.left(), **({"look": seen} if seen else {}))]
         except gateway.ModelCallError:
             asked = []                                    # questions are a help, never a reason to stop
         asked = (first + asked)[:5]
@@ -186,7 +204,7 @@ def plan(state: RunState, ctx: Context) -> dict:
     seen = state.get("look")
     with ctx.runlog.role("planner"):
         try:
-            spec = planner.write_plan(state["message"], state.get("answers", ""), state.get("change", ""), ctx.left(),
+            spec = planner.write_plan(_request(state), state.get("answers", ""), state.get("change", ""), ctx.left(),
                                       has_database=bool(state.get("needs_backend")) and ctx.config.backend, **({"look": seen} if seen else {}))
         except (gateway.ModelCallError, ValueError) as error:
             return _fail(ctx, f"The site could not be planned: {str(error)[:300]}")
@@ -200,7 +218,7 @@ def plan(state: RunState, ctx: Context) -> dict:
             card += f"\nIt follows the structure and style of {seen['host']}, with your own words, photos, name and logo."
         if state.get("needs_backend") and ctx.config.backend:           # Phase 2: who may see and change what
             try:
-                view["data"] = planner.write_backend_plan(ctx.sandbox, state["message"], state.get("answers", ""), ctx.left())
+                view["data"] = planner.write_backend_plan(ctx.sandbox, _request(state), state.get("answers", ""), ctx.left())
             except (gateway.ModelCallError, ValueError) as error:
                 return _fail(ctx, f"The site's data could not be planned: {str(error)[:300]}")
             card += "\nData:\n" + "\n".join(f"- {line}" for line in view["data"])
@@ -231,19 +249,19 @@ def approve(state: RunState, ctx: Context) -> dict:
 def build(state: RunState, ctx: Context) -> dict:
     overview = builder.site_overview(ctx.sandbox)
     if state["kind"] == "edit":
-        targets = builder.edit_targets(ctx.sandbox, state["message"])
+        targets = builder.edit_targets(ctx.sandbox, f"{state['message']}\n{state.get('meaning', '')}")
         where = "\n\nPlaces that mention what the owner named:\n" + "\n".join(targets) if targets else ""
-        task = f"The owner wants this change to the existing site:\n{state['message']}{where}\n\n{overview}"
+        task = f"The owner wants this change to the existing site:\n{_request(state)}{where}\n\n{overview}"
     else:
         spec_written = (ctx.sandbox.root / "spec" / "sitemap.json").is_file()
-        task = planner.builder_task(state["message"], state.get("answers", ""), spec_written or None, overview, bool(state.get("look")))
+        task = planner.builder_task(_request(state), state.get("answers", ""), spec_written or None, overview, bool(state.get("look")))
     if state.get("needs_backend") and ctx.config.backend:              # Phase 2: the Supabase files and the rules
         added = ctx.sandbox.overlay(TEMPLATE.with_name("supabase"))
         ctx.runlog.add("backend_overlay", role="run", ok=True, files=added)
         first = None
         if ctx.config.backend_split and state["kind"] != "edit":       # stint 1: the database, before any page
             first = builder.run_builder(
-                ctx.sandbox, f"The owner's request:\n{state['message']}\n\n{state.get('answers', '')}\n\n"
+                ctx.sandbox, f"The owner's request:\n{_request(state)}\n\n{state.get('answers', '')}\n\n"
                 f"{BUILDER_BACKEND_RULES}\n{builder.site_overview(ctx.sandbox)}", ctx.config, ctx.runlog,
                 system=prompts.BUILDER_DATABASE, max_steps=ctx.config.limits.fix_steps, browser=False)
             if first.gate_ok:                  # a saved migration may never be edited again: save only a passing one
@@ -276,7 +294,7 @@ def _original(ctx: Context) -> list[bytes]:
 
 def check_qa(state: RunState, ctx: Context) -> dict:
     with ctx.runlog.role("qa"):
-        report = qa.run_qa(ctx.sandbox, planner.load_tests(ctx.sandbox), state.get("routes") or ["/"], state["message"],
+        report = qa.run_qa(ctx.sandbox, planner.load_tests(ctx.sandbox), state.get("routes") or ["/"], _request(state),
                            ctx.config.agents.judge, ctx.config.agents.axe, ctx.left(),
                            **({"original": _original(ctx)} if state.get("look") else {}))
         if state.get("needs_backend") and ctx.config.backend and state["build"]["gate_ok"]:
@@ -299,7 +317,7 @@ def check_qa(state: RunState, ctx: Context) -> dict:
 def fix(state: RunState, ctx: Context) -> dict:
     """A Builder turn on a ticket list (from QA or from the Reviewer)."""
     tickets = "\n".join(f"{n}. {t}" for n, t in enumerate(state["tickets"], 1))
-    task = f"The owner's request, for context:\n{state['message']}\n\nTickets:\n{tickets}\n\n{builder.site_overview(ctx.sandbox)}"
+    task = f"The owner's request, for context:\n{_request(state)}\n\nTickets:\n{tickets}\n\n{builder.site_overview(ctx.sandbox)}"
     outcome = builder.run_builder(ctx.sandbox, task, ctx.config, ctx.runlog, prompts.BUILDER + "\n\n" + prompts.BUILDER_FIX,
                                   ctx.config.limits.fix_steps, planned=True)
     sha = ctx.sandbox.commit(f"Builder fix: {outcome.status}")
@@ -320,7 +338,7 @@ def keep_best(state: RunState, ctx: Context) -> dict:
 def check_review(state: RunState, ctx: Context) -> dict:
     with ctx.runlog.role("reviewer"):
         try:
-            result = qa.review(ctx.sandbox, state["base"], state["message"], True, ctx.left())
+            result = qa.review(ctx.sandbox, state["base"], _request(state), True, ctx.left())
         except gateway.ModelCallError:
             result = qa.Review(findings=qa.program_findings(ctx.sandbox, state["base"]))   # the program checks still count
         tickets = qa.review_tickets(result)
@@ -428,7 +446,7 @@ def advance(state: RunState, ctx: Context, save: Callable[[RunState], None] = la
     return state
 
 
-KEPT = ("message", "kind", "needs_backend", "link", "look", "look_problem", "answers", "plan", "plan_view", "plans", "routes", "base")
+KEPT = ("message", "meaning", "rules", "kind", "needs_backend", "link", "look", "look_problem", "answers", "plan", "plan_view", "plans", "routes", "base")
 UNFINISHED = ("The site does not build yet. Call check to see why, and fix it. Then compare the site with the plan in spec/ and finish "
               "every page and section that is missing or only half there.")
 
