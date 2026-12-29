@@ -145,8 +145,8 @@ export function Conversation({
                 {inProgress
                   ? "You can write again when this build finishes."
                   : wide
-                    ? "A full build takes 2 to 4 minutes."
-                    : "A change takes about a minute."}
+                    ? "A full build takes about 5 to 15 minutes."
+                    : "A change takes about 1 to 4 minutes."}
               </p>
               {!inProgress && (
                 <Button type="submit" variant="primary" busy={sending} disabled={!message.trim()}>

@@ -12,14 +12,15 @@ the site, qa/report.json): the roles talk through files. The live objects (sandb
 Context and are never saved. The two pauses (the Planner's questions, plan approval) are steps that return Wait: the
 run stops with `waiting` set, and goes on when the owner's `reply` is put in the state.
 """
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from pydantic import BaseModel, Field
 
 from lib import capture, settings
-from lib.agents import builder, codemap, planner, prompts, qa
+from lib.agents import builder, codemap, guide, planner, prompts, qa
 from lib.backend.prompts import BUILDER_BACKEND_RULES
 from lib.models import gateway
 from lib.models.config import TASKS, AgenticConfig
@@ -41,6 +42,7 @@ class Context:
     has_site: bool = False             # the project already had a built site before this run
     history: str = ""                  # the project's conversation before this run (lib/agents/memory.py)
     facts: Callable[[], str] = lambda: ""                  # what the site's files cannot show; looked up only for a question
+    guide: Callable[[], str] = lambda: guide.text(guide.Now())             # FORGE itself, for the person who asks
 
     def left(self) -> float:
         """What the run may still spend."""
@@ -129,6 +131,7 @@ def route(state: RunState, ctx: Context) -> dict:
 
 
 class Picked(BaseModel):
+    about: Literal["site", "forge", "both"] = "both"
     read: list[str] = Field(default_factory=list, description="file names, or file#part, from the map")
 
 
@@ -140,6 +143,9 @@ def _site_code(ctx: Context, question: str) -> str:
         return "There are no site files yet."
     try:
         found, _ = gateway.call_structured(TASKS["router"], Picked, prompts.PICK, f"{question}\n\nThe map:\n{site.text}", ctx.left(), quick=True)
+        if found.about == "forge":
+            ctx.runlog.add("picked", ok=True, read=[], about="forge")
+            return f"The map of the site:\n{site.text}\n\n[The site's code was not read: the question is about FORGE.]"
         known = [name for name in found.read if name.strip().partition("#")[0] in site.files]
         code = codemap.gather(site, known) if known or not found.read else codemap.whole(site)
         ctx.runlog.add("picked", ok=bool(known) or not found.read, read=known, dropped=len(found.read) - len(known), characters=len(code))
@@ -159,12 +165,23 @@ def answer(state: RunState, ctx: Context) -> dict:
         try:
             before = f"The conversation so far:\n{ctx.history}\n\n" if ctx.history else ""
             question = f"The question:\n{state['message']}"
-            text, _ = gateway.call_text(TASKS["router"], prompts.ANSWER + (prompts.ANSWER_MEMORY if ctx.history else ""),
-                                        f"{before}Facts about the site, checked just now:\n{ctx.facts() or 'none'}\n\n"
-                                        f"{_site_code(ctx, before + question)}\n\n{question}", ctx.left())
+            code = _site_code(ctx, before + question)
+            system = f"{prompts.ANSWER}{prompts.ANSWER_MEMORY if ctx.history else ''}{prompts.ANSWER_GUIDE}\n\n{ctx.guide()}"
+            asked = f"{before}Facts about the site, checked just now:\n{ctx.facts() or 'none'}\n\n{code}\n\n{question}"
+            if all("LATIN" in unicodedata.name(c, "") for c in state["message"] if c.isalpha()):      # Roman Urdu stays Roman Urdu
+                asked += "\n\nThe question is written in Latin letters. If it is in English, answer in English. If it is in another language, such as Urdu, answer in that language, in Latin letters only."
+            text, _ = gateway.call_text(TASKS["router"], system, asked, ctx.left())
+            wrong = guide.invented(text, code)
+            if wrong or not text.strip():                 # one more try; after that no answer is better than an invented button
+                again = f"\n\nYour first answer named {', '.join(wrong)}. FORGE has no such button or screen. Answer again with names from the guide only."
+                text, _ = gateway.call_text(TASKS["router"], system, asked + (again if wrong else ""), ctx.left())
+                still = guide.invented(text, code)
+                ctx.runlog.add("invented" if wrong else "empty", ok=bool(text.strip()) and not still, names=wrong, again=still)
+                if still or not text.strip():
+                    text = prompts.NOT_SURE
         except gateway.ModelCallError as error:
             return _fail(ctx, f"The question could not be answered: {str(error)[:200]}")
-    return {"status": "answered", "summary": text.strip()}
+    return {"status": "answered", "summary": guide.unmarked(text.strip())}
 
 
 def look(state: RunState, ctx: Context) -> dict:

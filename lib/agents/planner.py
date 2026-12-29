@@ -156,7 +156,7 @@ def route_message(message: str, has_site: bool, use_model: bool, budget_usd: flo
         return Route(kind="edit" if has_site else "new_site", reason="router off"), clean, removed
     site = "A site already exists for this project." if has_site else "There is no site yet."
     schema = FollowUp if history else LinkRoute if has_link else Route
-    system = prompts.ROUTER + (prompts.ROUTER_LINK if has_link else "") + (prompts.ROUTER_MEMORY if history else "")
+    system = prompts.ROUTER + prompts.ROUTER_FORGE + (prompts.ROUTER_LINK if has_link else "") + (prompts.ROUTER_MEMORY if history else "")
     before = f"The conversation so far:\n{history}\n\n" if history else ""
     route, _ = gateway.call_structured(TASKS["router"], schema, system,
                                        f"{before}{site}\n\nThe {'newest ' if history else ''}message:\n{clean}", budget_usd)

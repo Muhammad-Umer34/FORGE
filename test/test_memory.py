@@ -114,7 +114,7 @@ def test_a_question_is_answered_with_the_conversation(talk, monkeypatch):
     ctx.facts = lambda: "- Not published."
     monkeypatch.setattr(gateway, "call_text", lambda task, system, user, budget_usd=None: (asked.append(user), ("Red.", gateway.CallUsage()))[1])
     assert pipeline.run_once("what did I say?", ctx)["summary"] == "Red."
-    assert "never use red" in asked[0] and "- Not published." in asked[0] and asked[0].endswith("The question:\nwhat did I say?")
+    assert "never use red" in asked[0] and "- Not published." in asked[0] and "The question:\nwhat did I say?" in asked[0]
 
 
 def test_the_worker_reads_this_project_only_and_only_what_came_before(studio):  # noqa: F811
@@ -151,19 +151,24 @@ def test_the_facts_come_from_the_records_and_say_what_is_unknown(studio, monkeyp
         db.run("INSERT INTO runs (id, project_id, user_id, message, status, config, created_at, queued_at, state) VALUES (?,'p1',?,'m',?,'{}','t','t',?)",
                run, user, status, json.dumps(state))
         return db.one("SELECT * FROM runs WHERE id = ?", run)
-    data = {"has_database": True, "connected": False, "problem": "", "pending": ["1.sql"]}
-    monkeypatch.setattr(worker.connect, "overview", lambda project_id, user: data)
+    data = {"has_database": True, "connected": False, "problem": "", "pending": ["1.sql"], "can_push": True,
+            "supabase": {"available": True, "linked": True, "dashboard": ""}}
+    monkeypatch.setattr(worker.connect, "overview", lambda project_id, user, wait: data)
+
+    def facts(run):
+        return worker._facts(run, worker._database(run))
     add("a", "done", {"qa": {"steps_passed": 9, "steps_total": 10}})
     add("b", "answered", {})
-    text = worker._facts(add("c", "running", {}))
-    assert "passed 9 of 10 steps" in text and "not connected" in text and "1 database change(s) are not live" in text and "https://x.example" in text
+    text = facts(add("c", "running", {}))
+    assert "passed 9 of 10 steps" in text and "account is connected to FORGE" in text and "not joined to a live one" in text and "1 database change(s) are not live" in text and "https://x.example" in text
+    data["supabase"]["linked"] = False
     data["problem"] = "Add X to .env"                        # how the server is set up is not the owner's business
-    assert ".env" not in worker._facts(db.one("SELECT * FROM runs WHERE id = 'c'"))
+    assert ".env" not in facts(db.one("SELECT * FROM runs WHERE id = 'c'"))
     data |= {"connected": True, "problem": "Supabase did not answer."}
     add("d", "done", {"restore": "abc"})
-    text = worker._facts(add("e", "running", {}))
+    text = facts(add("e", "running", {}))
     assert "going back to an earlier version" in text and "unknown: Supabase did not answer." in text and "9 of 10" not in text
-    monkeypatch.setattr(worker.connect, "overview", lambda project_id, user: 1 / 0)
+    monkeypatch.setattr(worker.connect, "overview", lambda project_id, user, wait: 1 / 0)
     db.run("UPDATE projects SET built = 0, published_url = ''")
-    text = worker._facts(add("f", "running", {}))
+    text = facts(add("f", "running", {}))
     assert "state of the database is unknown" in text and "not published" in text and "not been built" in text

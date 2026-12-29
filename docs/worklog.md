@@ -1,5 +1,26 @@
 # Work log
 
+## 2026-12-30: the chat knows FORGE itself (branch `feat/memory`)
+
+- Before this, the chat knew nothing about FORGE's own screens: it looked for FORGE's buttons in the site's code.
+- Now one file, `lib/agents/guide.py`, lists every button, the flows, how the parts depend on each other, what FORGE cannot do,
+  and the approved sentences on cost, data and help. The chat gets it for the person who asks: what they see now, and why they cannot see the rest (B-042, steps 1 to 3 of `plans/guide-plan.md`).
+- `test/test_guide.py` reads the studio's code and the API and fails when the guide and the screens differ. Tried by renaming
+  "Sign out": both directions failed as they should.
+- The model marks the FORGE names in its answer and a program checks them. A wrong name gets one more try, then an honest "not sure".
+- "Connect my site with Supabase", "publish it" and "undo the last change" are now answered with the right button and no longer start a build.
+- Fixed: "Am I connected to Supabase?" was "no" when the account was connected but the database not live; the chat waited up to
+  90 seconds for each answer from Supabase (now 8); it said that only the owner can open the preview; long answers were cut in the middle (the limit was
+  2,000 tokens, now 6,000).
+- Screen texts corrected: build times (5 to 15 minutes, a change 1 to 4), "after midnight UTC", and what stays online after deleting a site.
+- New: `eval/ask_guide.py`, 58 kept questions about FORGE and 16 messages to sort. Last run, three times each with the real model: 174 of 174
+  and 48 of 48, about 8 seconds and $0.0003 each. A program grades by patterns, and some patterns were widened after correct
+  answers had failed them. One name was wrong at first and was corrected by the second try.
+- Tests: 378 on the server and 44 in the studio pass.
+- Known issues: no test can see that a button keeps its name and does something else, or is shown at another time. The conditions in the guide are a
+  copy of the ones on the screens. Nobody has walked through the screens in a browser with the guide yet (step 4). The chat box exists only on
+  a site's page (step 5). The sentences on cost, data and help wait for approval.
+
 ## 2026-12-29: the chat answers from the site's code (branch `feat/memory`)
 
 - Before this, a question was answered from the first 24,000 characters of the pages, so on a normal site several pages,

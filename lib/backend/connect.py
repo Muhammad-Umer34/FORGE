@@ -160,10 +160,10 @@ def _access(user_id: str) -> str:
         return answer["access_token"]
 
 
-def _call(user_id: str, method: str, path: str, **kw) -> httpx.Response:
+def _call(user_id: str, method: str, path: str, wait: float = 90, **kw) -> httpx.Response:
     token = _access(user_id)
     try:
-        reply = httpx.request(method, API + path, headers={"Authorization": f"Bearer {token}"}, timeout=90, **kw)
+        reply = httpx.request(method, API + path, headers={"Authorization": f"Bearer {token}"}, timeout=wait, **kw)
     except httpx.HTTPError:
         raise ConnectError("Supabase cannot be reached right now. Try again in a minute.") from None
     if reply.status_code == 401:                  # the owner took the access back in Supabase
@@ -190,11 +190,11 @@ def approval_of(pending: list[dict]) -> str:
     return hashlib.sha256(json.dumps(pending, sort_keys=True).encode()).hexdigest()
 
 
-def _applied(user_id: str, ref: str) -> list[str]:
-    reply = _call(user_id, "GET", f"/v1/projects/{ref}/database/migrations")
+def _applied(user_id: str, ref: str, wait: float) -> list[str]:
+    reply = _call(user_id, "GET", f"/v1/projects/{ref}/database/migrations", wait)
     if reply.is_success:
         return sorted(f"{m['name']}.sql" for m in reply.json() if m.get("name"))
-    found = _call(user_id, "GET", f"/v1/projects/{ref}")
+    found = _call(user_id, "GET", f"/v1/projects/{ref}", wait)
     if found.status_code in (403, 404):
         raise ConnectError("This site's Supabase project is not in the account you connected. It was deleted, or it "
                            "belongs to another account. If it is another account, disconnect and connect that one.")
@@ -207,9 +207,9 @@ def _applied(user_id: str, ref: str) -> list[str]:
     raise ConnectError("This site's database could not be read: " + _why(reply))
 
 
-def status(root, project_id: str, user_id: str) -> dict:
+def status(root, project_id: str, user_id: str, wait: float = 90) -> dict:
     row = site(project_id)
-    applied = _applied(user_id, row["ref"]) if row and row["configured"] else []
+    applied = _applied(user_id, row["ref"], wait) if row and row["configured"] else []
     pending = waiting(root, applied)
     applied = [p.name for p in sorted((root / "supabase" / "migrations").glob("*.sql")) if p.name in applied]
     return {"applied": applied, "pending": pending, "approval": approval_of(pending)}
@@ -312,10 +312,10 @@ def set_address(user_id: str, project_id: str, address: str) -> bool:
 
 
 # ---------------------------------------------------------------- what the studio and the chat show
-def overview(project_id: str, user: dict) -> dict:
+def overview(project_id: str, user: dict, wait: float = 90) -> dict:
     """The state of a site's database, for the studio's Database card and the chat. An owner who connected
     Supabase gets a project of their own; the team's shared project (one site at a time) is for team members who did not
-    connect."""
+    connect. `wait`: seconds Supabase has for each answer."""
     root = settings.PROJECTS / project_id
     names = sorted(p.name for p in (root / "supabase" / "migrations").glob("*.sql")) if root.is_dir() else []
     view = {"has_database": bool(names), "rules": [], "migrations": names, "can_push": False, "applied": [],
@@ -333,7 +333,7 @@ def overview(project_id: str, user: dict) -> dict:
         view["connected"] = view["connected"] and own["ref"] in (root / ".env.local").read_text(encoding="utf-8")
     if view["supabase"]["linked"]:
         try:
-            now = status(root, project_id, user["id"])
+            now = status(root, project_id, user["id"], wait)
             view.update(applied=now["applied"], pending=[p["name"] for p in now["pending"]], sql=now["pending"],
                         approval=now["approval"], can_push=bool(now["pending"]) or not view["connected"])
         except ConnectError as error:

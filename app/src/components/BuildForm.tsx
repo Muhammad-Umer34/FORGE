@@ -28,7 +28,7 @@ const MODES: { value: BuildMode; title: string; text: string }[] = [
   {
     value: "full",
     title: "Full team",
-    text: "2 to 4 min",
+    text: "5 to 15 minutes",
   },
   {
     value: "quick",
@@ -64,7 +64,7 @@ export function BuildForm({
   const reason = blocked
     ? "Builds cannot start right now. See the message at the top of this page."
     : buildsLeft === 0
-      ? "You have used all of your builds for today. You can build again tomorrow."
+      ? "You have used all of your builds for today. You can build again after midnight UTC."
       : "";
 
   async function submit(event: FormEvent) {
@@ -160,7 +160,7 @@ export function BuildForm({
               ))}
             </fieldset>
           ) : (
-            <p className="text-muted">{links && link.trim() ? "Takes about 10 minutes" : "Takes 2 to 4 minutes"}</p>
+            <p className="text-muted">Takes about 5 to 15 minutes</p>
           )}
           {mode === "full" && (
             <label className="flex min-h-8 cursor-pointer items-center gap-2.5">

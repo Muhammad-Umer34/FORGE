@@ -35,8 +35,8 @@ function workingText(run: Run): string {
   if (run.status === "queued" && run.queue_position > 0) return `${plural(run.queue_position, "build")} ahead of yours.`;
   if (run.kind === "restore") return "This takes a few seconds.";
   if (run.kind === "question") return "This usually takes less than a minute.";
-  if (run.kind === "edit") return "This usually takes about a minute.";
-  return `A ${run.mode === "single-agent" ? "quick build takes about 1 minute" : "full build takes 2 to 4 minutes"}. You can leave this page and come back.`;
+  if (run.kind === "edit") return "This usually takes 1 to 4 minutes.";
+  return `A ${run.mode === "single-agent" ? "quick build takes about 1 minute" : "full build takes about 5 to 15 minutes"}. You can leave this page and come back.`;
 }
 
 export function RunBlock({

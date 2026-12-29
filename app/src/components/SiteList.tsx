@@ -108,7 +108,7 @@ export function SiteList({ projects, onDeleted }: { projects: Project[]; onDelet
         onCancel={() => setToDelete(null)}
       >
         &quot;{toDelete?.name}&quot; will be removed from the studio, together with its conversation. This cannot be
-        undone.
+        undone. A copy you published and a project in your Supabase account stay online.
       </ConfirmDialog>
     </section>
   );

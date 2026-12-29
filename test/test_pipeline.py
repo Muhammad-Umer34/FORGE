@@ -4,7 +4,7 @@ the two pauses, and that an evaluation arm is only a config."""
 import json
 import pytest
 from lib.models import gateway
-from lib.agents import codemap, planner, qa
+from lib.agents import codemap, planner, prompts, qa
 from lib.models.config import AgenticConfig, Agents, single_agent
 from lib.orchestrator import pipeline
 from lib.orchestrator.pipeline import Context, advance, run_once
@@ -194,6 +194,25 @@ def test_edit_skips_planner_and_qa_and_question_gets_an_answer(world, monkeypatc
     monkeypatch.setattr(codemap, "MAX_CODE", 10)             # too large for that: say it, do not guess
     run_once("How many pages?", world.ctx(has_site=True))
     assert "No other code was read" in asked[-1]
+
+
+def test_a_question_about_forge_reads_the_guide_and_never_shows_an_invented_button(world, monkeypatch):
+    world.route, replies, asked = planner.Route(kind="question"), [], []
+    monkeypatch.setattr(gateway, "call_text", lambda task, system, user, budget_usd=None: (asked.append((system, user)), (replies.pop(0), gateway.CallUsage()))[1])
+    monkeypatch.setattr(pipeline, "_site_code", lambda ctx, question: "[code] <button>Order now</button>")
+
+    def ask(question, *answers):
+        replies[:], asked[:] = answers, []
+        return run_once(question, world.ctx(has_site=True))["summary"]
+    assert ask("Where is it?", "Press [[Publish]].") == 'Press "Publish".' and "[[Connect Supabase]]" in asked[0][0]
+    assert ask("Where is it?", "Press [[Report a problem]].", "Press [[Download full log]].") == 'Press "Download full log".'
+    assert "named Report a problem" in asked[1][1]
+    assert ask("Where is it?", "Press [[A]].", "Press [[B]].") == ask("Where is it?", "", " ") == prompts.NOT_SURE
+    assert ask("Where is it?", "", "Here.") == "Here."
+    ask("button kahan hai?", "x")
+    assert "Latin letters" in asked[0][1]
+    ask("بٹن کہاں ہے؟", "x")
+    assert "Latin letters" not in asked[0][1]
 
 
 def test_the_plan_says_what_forge_added(world):

@@ -15,3 +15,9 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## The chat's guide
+
+The chat explains these screens from `lib/agents/guide.py`. When you add, rename or remove a button, link, field, tab or page, change the guide in the
+same commit; `test/test_guide.py` fails until you do. When something keeps its name but now does something else, is shown at another time, or a
+flow runs in another order, no test can see it: read the entry, FLOWS and CONNECTED again. After that run `python eval/ask_guide.py`.

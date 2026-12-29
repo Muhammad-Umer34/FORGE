@@ -10,9 +10,12 @@ import json
 import threading
 import time
 import traceback
+from dataclasses import replace
+from functools import cache
 
 from lib import capture, db, settings
-from lib.agents import memory
+from lib.agents import guide, memory
+from lib.auth import accounts
 from lib.backend import connect
 from lib.models.config import AgenticConfig
 from lib.orchestrator.pipeline import Context, advance
@@ -53,24 +56,47 @@ def _history(run: dict) -> str:
     return memory.conversation(before, asked)
 
 
-def _facts(run: dict) -> str:
+def _database(run: dict) -> dict | None:
+    """The state of the site's database and of the person's Supabase account. None: it could not be read."""
+    try:
+        return connect.overview(run["project_id"], db.one("SELECT * FROM users WHERE id = ?", run["user_id"]), wait=8)
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
+def _guide(run: dict, data: dict | None) -> str:
+    """The guide to FORGE for the person who asks, as things are now."""
+    project = db.one("SELECT * FROM projects WHERE id = ?", run["project_id"])
+    user = db.one("SELECT * FROM users WHERE id = ?", run["user_id"])
+    now = guide.Now(team=bool(user["is_team"]), builds_left=accounts.builds_left(user), built=bool(project["built"]),
+                    published=bool(project["published_url"]), known=data is not None)
+    if data:
+        account = data["supabase"]
+        now = replace(now, has_database=data["has_database"], supabase=account["available"], linked=account["linked"], project=bool(account["dashboard"]),
+                      waiting=len(data["pending"]), can_push=data["can_push"], problem=bool(data["problem"]))
+    return guide.text(now)
+
+
+def _facts(run: dict, data: dict | None) -> str:
     """What the chat must know about the site that is not in its files. What cannot be checked is called unknown."""
     project = db.one("SELECT * FROM projects WHERE id = ?", run["project_id"])
     lines = [] if project["built"] else ["The site has not been built successfully yet; any files are an unfinished start."]
-    try:
-        data = connect.overview(project["id"], db.one("SELECT * FROM users WHERE id = ?", run["user_id"]))
+    if data is None:
+        lines.append("The state of the database is unknown: it could not be checked just now.")
+    else:
+        if data["supabase"]["available"]:
+            lines.append("This person's Supabase account is connected to FORGE." if data["supabase"]["linked"] else
+                         "This person's Supabase account is not connected to FORGE.")
         if not data["has_database"]:
             lines.append("The site has no database.")
         else:
             lines.append("The site's pages are connected to its live database." if data["connected"] else
-                         "The site has a planned database, but it is not connected: nothing is saved in it.")
-            if data["problem"] and data["connected"]:
+                         "The site has a planned database, but the site is not joined to a live one yet: nothing is saved in it.")
+            if data["problem"] and (data["connected"] or data["supabase"]["linked"]):
                 lines.append(f"Which database tables are live is unknown: {data['problem']}")
             elif data["pending"]:
                 lines.append(f"{len(data['pending'])} database change(s) are not live yet; they wait for the owner.")
-    except Exception as error:
-        traceback.print_exc()
-        lines.append(f"The state of the database is unknown ({type(error).__name__}).")
     before = db.rows("SELECT * FROM runs WHERE project_id = ? AND rowid < (SELECT rowid FROM runs WHERE id = ?) "
                      "AND status IN ('done', 'failed', 'cancelled') ORDER BY rowid DESC LIMIT 1", project["id"], run["id"])
     if before:
@@ -86,7 +112,7 @@ def _facts(run: dict) -> str:
             elif status == "done":
                 lines.append("It was not tested in a browser by FORGE's tests.")
     lines.append(f"The site is published at {project['published_url']}; later changes show there only after publishing again."
-                 if project["published_url"] else "The site is not published: only the owner sees the preview.")
+                 if project["published_url"] else "The site is not published. Its preview opens for whoever has the preview address.")
     return "\n".join(f"- {line}" for line in lines)
 
 
@@ -98,7 +124,7 @@ def run_one(run: dict) -> None:
     log = RunLog(run_id, db.event_sink(run_id, run["user_id"]), jsonl_sink(settings.RUNS / f"{run_id}.jsonl"), events=earlier)
     has_site = (settings.PROJECTS / run["project_id"] / "src").is_dir() and bool(
         db.one("SELECT built FROM projects WHERE id = ?", run["project_id"])["built"])
-    sandbox = None
+    sandbox, database = None, cache(lambda: _database(run))
 
     def save(current: dict) -> None:
         db.run("UPDATE runs SET state = ? WHERE id = ?", json.dumps(current, ensure_ascii=False, default=str), run_id)
@@ -115,7 +141,8 @@ def run_one(run: dict) -> None:
             state = {**state, "status": "done", "summary": "Your site is back to how it was after that request. "
                      "Nothing was deleted: you can go to any other version in the same way."}
         else:
-            state = advance(state, Context(sandbox, log, config, has_site, _history(run), lambda: _facts(run)), save)
+            state = advance(state, Context(sandbox, log, config, has_site, _history(run), lambda: _facts(run, database()),
+                                           lambda: _guide(run, database())), save)
         status = "waiting" if state.get("waiting") else state.get("status") or "failed"
         if status == "done":                       # the folder served as the preview must match the final files
             built = sandbox.exec(["npm", "run", "build"], timeout=300)
