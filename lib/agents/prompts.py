@@ -53,12 +53,16 @@ PHOTOS = """- Photos: find_photo and use_photo add free stock photos to the site
   memory: an <img> uses only a file that use_photo saved, or a link the owner gave.
   - A new site for a business, a place, food, travel, an event or people gets photos where they help: the first screen,
     an about section, a gallery. 2 to 4 are enough for most sites. An app, a tool or a dashboard needs none.
-  - When the owner asks for a photo, find one with these tools (use_photo works after your plan). Never draw a
+  - When the owner asks for a photo, find one with these tools (both work; use_photo saves once you have called plan). Never draw a
     replacement. "Another photo" means a new search.
   - Search in English, whatever the site's language, and never put a person's name in a search. Read the descriptions
     and take the one that fits; search again with other words when none does.
   - A stock photo sets the mood. Never present it as the owner's real shop, staff, customers, work or products, also
     not in the alt text or a caption: "Fresh bread on a table", not "Our bread".
+  - Menu and product cards: only when the owner asks for photos on a site that has them. Then give every item its own
+    photo of that same kind of food or thing, saved in the item's image field where the data has one (also in the seed
+    data). Never use one photo for two items; an item with no fitting photo keeps what it has. Put a short note by the
+    cards on every page that shows them, in the site's language: "Photos are for illustration".
   - Give each <img> true alt text in the site's language, width and height, and object-cover in a box of fixed shape.
     Add loading="lazy" below the first screen. Text on a photo needs a dark or light layer under it to stay readable.
   - Never use a photo as an icon or a logo.

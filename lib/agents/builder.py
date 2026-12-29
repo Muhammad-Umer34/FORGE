@@ -30,7 +30,8 @@ from lib.models.gateway import AgentMessage, ToolResult, ToolSpec
 
 MAX_VIEW_LINES = 400
 MAX_SEARCH_HITS = 40
-MAX_PHOTOS, MAX_PHOTO_SEARCHES, PHOTO_OPTIONS = 6, 12, 5        # per turn, per turn, per search
+MAX_PHOTOS, MAX_PHOTO_SEARCHES, PHOTO_OPTIONS = 12, 20, 5       # per turn (enough for a small menu), per turn, per search
+PHOTO_STEPS = 8                          # extra steps in a turn that may add photos: searching and saving takes several
 PHOTO_LIST = "src/photos.json"           # every stock photo of the site: file, description, photographer, page
 _TEXT_FILES = (".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".json", ".md", ".yaml", ".yml", ".svg", ".txt", ".sql", ".toml")
 
@@ -161,7 +162,8 @@ class Toolbox:
             return [EXPLAIN]
         if self.planned:
             return [*ALL_TOOLS, *self.extra]
-        return [PLAN, *READ_TOOLS, *(t for t in self.extra if t is FIND_PHOTO)]      # or it plans as if there were no photos
+        # Both photo tools from the first step: a Builder that did not see them there never used them later.
+        return [PLAN, *READ_TOOLS, *(t for t in self.extra if t in (FIND_PHOTO, USE_PHOTO))]
 
     def run(self, name: str, args: BaseModel) -> ToolResult:
         try:
@@ -297,6 +299,8 @@ class Toolbox:
         return ToolResult("\n".join(f"{p['id']}: {p['description']} ({p['width']}x{p['height']})" for p in options))
 
     def _use_photo(self, args: UsePhotoArgs) -> ToolResult:
+        if not self.planned:
+            return ToolResult("Not saved yet: call plan first, then use_photo with this number.")
         if args.id not in self.found:
             return ToolResult("Not saved: find_photo did not list that number in this turn.")
         listed = self._photo_list()
@@ -317,8 +321,10 @@ class Toolbox:
         self.sandbox.write_file(PHOTO_LIST, json.dumps(listed, indent=2, ensure_ascii=False) + "\n")
         self.photos_saved += 1
         self.edit_seq += 1
+        credit = "" if any(h.startswith("src/") and not h.startswith(PHOTO_LIST) for h in search_files(self.sandbox, "pixabay.com")) \
+            else ' The site has no photo credit yet: add the footer link "Photos from Pixabay" to https://pixabay.com/.'
         return ToolResult(f'Saved. Use src="{path}" width={{{photo["width"]}}} height={{{photo["height"]}}}. '
-                          f'It shows: {photo["description"]}')
+                          f'It shows: {photo["description"]}.{credit}')
 
     def _explain(self, args: ExplainArgs) -> ToolResult:
         self.explained = args.explanation
@@ -377,7 +383,7 @@ def run_builder(sandbox: Sandbox, task: str, config: AgenticConfig, runlog: RunL
                   browser=config.agents.browser if browser is None else browser, database=database)
     guard, usage = LoopGuard(), gateway.CallUsage()
     messages = [AgentMessage(role="user", content=task)]
-    max_steps = max_steps or config.limits.builder_steps
+    max_steps = (max_steps or config.limits.builder_steps) + (PHOTO_STEPS if stock else 0)
     status, reason, step = "step_limit", f"it used all {max_steps} steps", 0
     by_name = {t.name: t for t in [*ALL_TOOLS, *box.extra, EXPLAIN]}
     explain_asked = False

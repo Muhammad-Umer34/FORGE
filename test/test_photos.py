@@ -98,13 +98,13 @@ def test_the_same_search_is_remembered_for_a_day(pixabay):
     assert len(pixabay.asked) == 3
 
 
-def test_only_listed_photos_and_at_most_six(tools, pixabay):
+def test_only_listed_photos_and_at_most_the_limit(tools, pixabay):
     assert "did not list" in use(tools, 1)
-    for number in range(1, 8):
+    for number in range(1, builder.MAX_PHOTOS + 2):
         pixabay.hits = [hit(number)]
         find(tools, f"bread {number}")
         answer = use(tools, number)
-    assert "at most 6" in answer and len(tools._photo_list()) == 6
+    assert f"at most {builder.MAX_PHOTOS}" in answer and len(tools._photo_list()) == builder.MAX_PHOTOS
     for number in range(20):
         last = find(tools, f"cake {number}")
     assert "no photo searches are left" in last
@@ -120,6 +120,23 @@ def test_a_failed_search_is_told_without_the_key(tools, pixabay, answer, caplog)
     with pytest.raises(photos.PhotoError) as error:
         photos.search("bread", "wide")
     assert KEY not in str(error.value) and error.value.__suppress_context__ | (error.value.__context__ is None)
+
+
+def test_saving_waits_for_the_plan_and_asks_for_the_credit_once(tools, box, pixabay):
+    tools.planned = False
+    find(tools)
+    assert "call plan first" in use(tools, 1) and tools.edit_seq == 0
+    tools.planned = True
+    assert "no photo credit yet" in use(tools, 1)
+    box.write_file("src/components/Footer.tsx", '<a href="https://pixabay.com/">Photos from Pixabay</a>')
+    assert "credit" not in use(tools, 2)
+
+
+@pytest.mark.parametrize("config, steps", [(AgenticConfig(), 2 + builder.PHOTO_STEPS), (single_agent(), 2)])
+def test_a_turn_with_photos_has_more_steps(box, monkeypatch, pixabay, config, steps):
+    script = [say("", PLAN)] + [say("", ("search", {"query": f"word {n}"})) for n in range(20)]
+    outcome, _, _ = _run(box, monkeypatch, *script, config=config, max_steps=2)
+    assert outcome.steps == steps
 
 
 def test_nothing_found(tools, pixabay):
@@ -151,8 +168,7 @@ def test_the_builder_uses_a_photo_and_never_sees_the_key(box, monkeypatch, pixab
                                say("", ("use_photo", {"id": 2})), say("", page), say("", ("check", {})),
                                say("", ("complete", {"summary": "Done.", "criteria_met": ["c1"]})), config=AgenticConfig())
     assert (box.root / "public/images/fresh-bread-2.jpg").read_bytes() == JPEG
-    assert "find_photo" in model.offered[0] and "use_photo" not in model.offered[0]       # searching changes nothing
-    assert {"find_photo", "use_photo"} <= set(model.offered[1])
+    assert all({"find_photo", "use_photo"} <= set(offered) for offered in model.offered)     # from the first step on
     site = "".join(p.read_text(encoding="utf-8", errors="replace") for p in box.root.rglob("*") if p.is_file() and ".git" not in p.parts)
     assert KEY not in repr(model.seen) + repr(log.events) + site and "pixabay.com/get" not in repr(model.seen) + site
 

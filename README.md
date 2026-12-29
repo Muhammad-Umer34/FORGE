@@ -33,7 +33,7 @@ Needs Python 3.11+, Node 20+, git, and Edge or Chrome (QA drives a real browser)
 studio does not offer it now: set `QUICK_BUILD = True` in `lib/settings.py` and restart to bring it back.
 A change to an existing site skips the plan and the tests.
 
-**Photos.** With `PIXABAY_API_KEY` set, the Builder can search free stock photos on Pixabay and save up to six per turn
+**Photos.** With `PIXABAY_API_KEY` set, the Builder can search free stock photos on Pixabay and save up to twelve per turn
 in the site's `public/images/`, in a new build or when you ask in the chat. To go back to sites without photos, set
 `PHOTOS = False` in `lib/settings.py` and restart; sites that already have photos keep them.
 

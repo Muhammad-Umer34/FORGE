@@ -11,6 +11,15 @@
   address, and no key in a site or a log.
 - Fixed during the test: `find_photo` was hidden until the Builder had a plan, so it planned without photos and drew a
   picture. It is now offered from the first step.
+- Fixed after the owner's first test ("add real photos" changed nothing they could see): `use_photo` appeared one step
+  later than `find_photo`, so the Builder believed it could not save photos; both are now there from the first step. The
+  fix after the review then ran out of its 12 steps and was undone; a turn with photos now has 8 more steps, and
+  `use_photo` asks for the Pixabay link at once. The same request then worked on four of four copies of that site
+  (3 photos each, 116 to 292 s, $0.008 to $0.018).
+- Menu and product cards may now show stock photos when the owner asks (owner's decision): one matching photo per item,
+  never the same one twice, with the note "Photos are for illustration". The limits went from 6 to 12 photos and from 12
+  to 20 searches per turn. Two real requests on copies of the owner's site gave all 8 menu items their own photo
+  (191 and 194 s, $0.017 each).
 - Not checked: photos in a real Docker container (Docker is not on this machine; a test checks that the bytes are sent
   unchanged), and the zip and publishing of a real site with photos (a test covers the zip).
 - Known issues: the Builder cannot see a photo, only its description. Pixabay's AI mark can be missing on a photo that
