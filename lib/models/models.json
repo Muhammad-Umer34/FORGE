@@ -10,7 +10,8 @@
     "planner":  {"model": "openai/gpt-6-luna", "fallback": "anthropic/claude-sonnet-5.5", "max_tokens": 12000},
     "builder":  {"model": "openai/gpt-6-luna", "fallback": "anthropic/claude-sonnet-5.5", "max_tokens": 16000},
     "judge":    {"model": "anthropic/claude-haiku-5.5", "fallback": "openai/gpt-6-luna", "max_tokens": 2000},
-    "reviewer": {"model": "anthropic/claude-haiku-5.5", "fallback": "openai/gpt-6-luna", "max_tokens": 6000}
+    "reviewer": {"model": "anthropic/claude-haiku-5.5", "fallback": "openai/gpt-6-luna", "max_tokens": 6000},
+    "reader":   {"model": "anthropic/claude-haiku-5.5", "fallback": "openai/gpt-6-luna", "max_tokens": 5000}
   },
   "prices_usd_per_million": {
     "_note": "[input, output]. Used only when the provider does not report the cost of a call itself."

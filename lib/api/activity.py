@@ -11,7 +11,7 @@ STAGES = ("understand", "plan", "build", "test", "review")       # the steps sho
 
 
 def stage_of(event: dict) -> str:
-    return {"router": "understand", "planner": "plan", "builder": "build", "gate": "build", "qa": "test",
+    return {"router": "understand", "reader": "understand", "planner": "plan", "builder": "build", "gate": "build", "qa": "test",
             "reviewer": "review"}.get(event["role"], "")
 
 
@@ -20,6 +20,16 @@ def describe(event: dict) -> str:
     if kind == "route":
         what = {"new_site": "a new website", "edit": "a change to the site", "question": "a question"}.get(name, name)
         return f"Understood the request as {what}" + (" that needs saved data" if p.get("needs_backend") else "")
+    if kind == "opened":
+        return f"Opened {p.get('address', 'the site')}"
+    if kind == "popups":
+        if p.get("place"):
+            return f"Chose {p['place']} in its popup, to see the site"
+        return "Closed what was covering it" if p.get("steps") else ""
+    if kind == "look":
+        return f"Read the design of {name}" if event["ok"] else f"Could not follow {name}: {p.get('reason', '')}"
+    if kind == "link_skipped":
+        return "Following another website works only for new sites for now, so the link was not opened"
     if kind == "questions":
         return f"Has {len(p.get('questions', []))} question(s) for you"
     if kind == "answers":

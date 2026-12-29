@@ -148,7 +148,7 @@ def run_axe(page, source: str) -> list[dict]:
     return [{**v, "page": page.url} for v in found]
 
 
-def _launch(p):
+def _launch(p, **options):
     """Playwright's own Chromium when it is installed, else a browser the machine already has (Edge, then Chrome),
     so QA works with no download. BUILDER_QA_BROWSER names one channel to use instead."""
     from playwright.sync_api import Error
@@ -156,7 +156,7 @@ def _launch(p):
     last: Exception | None = None
     for channel in ([wanted] if wanted else [None, "msedge", "chrome"]):
         try:
-            return p.chromium.launch(channel=channel)
+            return p.chromium.launch(channel=channel, **options)
         except Error as error:
             last = error
     raise last
@@ -165,6 +165,16 @@ def _launch(p):
 # Photos further down load only when a visitor scrolls: load them now, or the screenshots show empty boxes.
 _LOAD_PHOTOS = """() => Promise.race([new Promise(r => setTimeout(r, 5000)), Promise.all([...document.images].map(i => {
   i.loading = 'eager'; return i.decode().catch(() => {}) }))]).then(() => null)"""
+
+
+def _whole_page(page) -> list[bytes]:
+    """The page in one picture, or in pieces when it is so tall that the Judge's model could refuse it (8,000 px)."""
+    height = page.evaluate("document.documentElement.scrollHeight")
+    if height <= 7000:
+        return [page.screenshot(full_page=True)]
+    width = page.viewport_size["width"]
+    return [page.screenshot(full_page=True, clip={"x": 0, "y": top, "width": width, "height": min(3000, height - top)})
+            for top in range(0, min(height, 12000), 3000)]
 
 
 def browse(base: str, tests: list[Test], routes: list[str], axe: str = "") -> tuple[QaReport, list[bytes]]:
@@ -191,10 +201,10 @@ def browse(base: str, tests: list[Test], routes: list[str], axe: str = "") -> tu
                     watch(page)
                     page.goto(base + route, wait_until="networkidle", timeout=15000)
                     page.evaluate(_LOAD_PHOTOS)
-                    shots.append(page.screenshot(full_page=True))
+                    shots += _whole_page(page)
                     report.axe += run_axe(page, axe)
                     page.set_viewport_size(PHONE)
-                    shots.append(page.screenshot(full_page=True))
+                    shots += _whole_page(page)
                     page.close()
                 report.console_errors = list(dict.fromkeys(errors))
             finally:
@@ -230,15 +240,20 @@ def runtime_errors(base: str, routes: list[str], limit: int = 5) -> list[str]:
     return list(dict.fromkeys(found))[:limit]
 
 
-def judge(request: str, shots: list[bytes], budget_usd: float | None = None, stock_photos: bool = False) -> Verdict:
-    verdict, _ = gateway.call_vision(TASKS["judge"], Verdict, prompts.JUDGE + (prompts.JUDGE_PHOTOS if stock_photos else ""),
+def judge(request: str, shots: list[bytes], budget_usd: float | None = None, stock_photos: bool = False,
+          original: list[bytes] = ()) -> Verdict:
+    """`original`: pictures of the website the owner wants to follow, to compare with."""
+    system = prompts.JUDGE + (prompts.JUDGE_PHOTOS if stock_photos else "")
+    if original:
+        system += prompts.JUDGE_FOLLOWS.format(count=len(original))
+    verdict, _ = gateway.call_vision(TASKS["judge"], Verdict, system,
                                      f"What the owner asked for:\n{request}\n\nThe screenshots follow, for each page "
-                                     "the desktop one and then the phone one.", shots, budget_usd)
+                                     "the desktop one and then the phone one.", [*original, *shots], budget_usd)
     return verdict
 
 
 def run_qa(sandbox: Sandbox, tests: list[Test], routes: list[str], request: str, use_judge: bool = True,
-           use_axe: bool = True, budget_usd: float | None = None) -> QaReport:
+           use_axe: bool = True, budget_usd: float | None = None, original: list[bytes] = ()) -> QaReport:
     """One QA round on the site as it is now. Never raises for a site or model problem: it goes in the report."""
     try:
         base = sandbox.start_preview()
@@ -248,7 +263,7 @@ def run_qa(sandbox: Sandbox, tests: list[Test], routes: list[str], request: str,
     if use_judge and shots and not report.problem:
         try:
             stock = (sandbox.root / "src" / "photos.json").is_file()
-            verdict = judge(request, shots, budget_usd, stock)
+            verdict = judge(request, shots, budget_usd, stock, **({"original": original} if original else {}))
             report.judge_score, report.judge_fixes = verdict.score, verdict.fixes
         except gateway.ModelCallError as error:
             report.problem = f"the judge could not be reached: {str(error)[:200]}"

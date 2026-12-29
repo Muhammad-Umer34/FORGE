@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 # The roles that call a model. lib/models/models.json holds each role's default model.
-TASKS = {role: role for role in ("router", "planner", "builder", "judge", "reviewer")}
+TASKS = {role: role for role in ("router", "planner", "builder", "judge", "reviewer", "reader")}
 
 
 class Agents(BaseModel):
@@ -25,6 +25,7 @@ class Agents(BaseModel):
     reviewer: bool = True
     browser: bool = True           # the Builder sees errors that only show in a real browser (component 8)
     photos: bool = True            # the Builder may add stock photos (needs PIXABAY_API_KEY); off in the evaluation
+    links: bool = True             # a new site may follow the look of a website the owner links to; off in the evaluation
 
 
 class Limits(BaseModel):
@@ -60,7 +61,7 @@ class AgenticConfig(BaseModel):
 def single_agent() -> AgenticConfig:
     """The step 1.2 baseline: the Builder and the Gate only."""
     return AgenticConfig(name="single-agent", agents=Agents(router=False, planner=False, qa=False, judge=False,
-                                                           axe=False, reviewer=False, photos=False))
+                                                           axe=False, reviewer=False, photos=False, links=False))
 
 
 def load_config(path: str | Path) -> AgenticConfig:

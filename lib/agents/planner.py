@@ -10,6 +10,7 @@ spec/design-tokens.json and spec/acceptance.yaml. The acceptance tests are steps
 own QA needs no model to click through them. Code checks the spec before anyone builds from it.
 """
 import json
+import re
 from typing import Literal
 
 import yaml
@@ -31,6 +32,10 @@ class Route(BaseModel):
     kind: Literal["new_site", "edit", "question"]
     needs_backend: bool = False
     reason: str = ""
+
+
+class LinkRoute(Route):
+    follow_link: bool = Field(False, description="the owner wants the new site to look or work like the linked website")
 
 
 class Question(BaseModel):
@@ -133,22 +138,78 @@ def spec_problems(spec: Spec) -> list[str]:
     return problems
 
 
-def route_message(message: str, has_site: bool, use_model: bool, budget_usd: float | None = None) -> tuple[Route, str, list[str]]:
-    """(route, the message without pasted keys, the kinds of keys removed)."""
+def route_message(message: str, has_site: bool, use_model: bool, budget_usd: float | None = None,
+                  has_link: bool = False) -> tuple[Route, str, list[str]]:
+    """(route, the message without pasted keys, the kinds of keys removed). `has_link`: also ask whether the new site
+    should follow the website the owner links to."""
     clean, removed = scrub(message)
     if not use_model:
         return Route(kind="edit" if has_site else "new_site", reason="router off"), clean, removed
     site = "A site already exists for this project." if has_site else "There is no site yet."
-    route, _ = gateway.call_structured(TASKS["router"], Route, prompts.ROUTER, f"{site}\n\nThe message:\n{clean}", budget_usd)
+    route, _ = gateway.call_structured(TASKS["router"], LinkRoute if has_link else Route,
+                                       prompts.ROUTER + (prompts.ROUTER_LINK if has_link else ""), f"{site}\n\nThe message:\n{clean}", budget_usd)
     if not has_site and route.kind == "edit":
         route.kind = "new_site"                           # nothing to edit yet
     return route, clean, removed
 
 
-def ask_questions(request: str, budget_usd: float | None = None) -> list[Question]:
+def ask_questions(request: str, budget_usd: float | None = None, look: dict | None = None) -> list[Question]:
     found, _ = gateway.call_structured(TASKS["planner"], Questions, prompts.PLANNER_QUESTIONS,
-                                       f"The owner's request:\n{request}", budget_usd)
+                                       f"The owner's request:\n{request}{_followed(look)}", budget_usd)
     return found.questions[:5]
+
+
+# ---------------------------------------------------------------- a website to follow (lib/capture)
+ALL, NO_DATA, DESIGN = "All of them", "Only what needs no saved data", "Only the design"
+
+
+def _followed(look: dict | None) -> str:
+    """The other site as the Planner sees it. Its name stays out: the new site must not use it."""
+    if not look:
+        return ""
+    return f"\n\n{prompts.FOLLOWED}\n{json.dumps(reference(look), ensure_ascii=False)}"
+
+
+def reference(look: dict) -> dict:
+    return {k: v for k, v in look.items() if k not in ("address", "host", "brand", "place", "phone_seen")}
+
+
+def features_question(look: dict) -> Question | None:
+    names = [f["name"] for f in look.get("features", [])]
+    if not names:
+        return None
+    options = [ALL, NO_DATA, DESIGN] if any(f.get("keeps_data") for f in look["features"]) else [ALL, DESIGN]
+    return Question(text=f"The site you gave has: {'; '.join(names[:8])}. What should yours have?", options=options)
+
+
+def look_question(link: str, problem: str) -> Question:
+    return Question(text=f"I could not follow {link[:80]}. {problem} What do you like about that site?",
+                    options=["Its layout", "Its colours", "Its features"])
+
+
+def wants_saved_data(look: dict, questions: list[dict], answers: list[str]) -> bool:
+    asked = features_question(look)
+    return any(q["text"] == asked.text and a == ALL for q, a in zip(questions, answers)) if asked and NO_DATA in asked.options else False
+
+
+def _light(colour: str) -> float:
+    parts = [int(colour[n:n + 2], 16) / 255 for n in (1, 3, 5)]
+    r, g, b = (c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in parts)
+    return .2126 * r + .7152 * g + .0722 * b
+
+
+def readable(text: str, background: str) -> str:
+    """`text`, made darker or lighter until it can be read on `background` (contrast 4.5). Copied palettes often cannot."""
+    if not all(re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in (text, background)):
+        return text
+    back = _light(background)
+    towards = 0 if back > .18 else 255
+    for step in range(11):
+        mixed = "#" + "".join(f"{round(int(text[n:n + 2], 16) * (1 - step / 10) + towards * step / 10):02x}" for n in (1, 3, 5))
+        high, low = max(_light(mixed), back), min(_light(mixed), back)
+        if (high + .05) / (low + .05) >= 4.5:
+            return mixed if step else text
+    return "#000000" if towards == 0 else "#ffffff"
 
 
 def answers_text(questions: list[dict], answers: list[str]) -> str:
@@ -166,9 +227,9 @@ NO_ACCOUNT_TESTS = ("This site saves data and has sign-in. It is tested before i
 
 
 def write_plan(request: str, answers: str = "", change: str = "", budget_usd: float | None = None,
-               has_database: bool = False) -> Spec:
+               has_database: bool = False, look: dict | None = None) -> Spec:
     """The spec for a request. One repair round when code finds problems; a spec that is still wrong raises ValueError."""
-    user = f"The owner's request:\n{request}"
+    user = f"The owner's request:\n{request}{_followed(look)}"
     if has_database:
         user += f"\n\n{NO_ACCOUNT_TESTS}"
     if answers:
@@ -183,6 +244,8 @@ def write_plan(request: str, answers: str = "", change: str = "", budget_usd: fl
         problems = spec_problems(spec)
         if problems:
             raise ValueError("The plan could not be made buildable: " + " ".join(problems[:3]))
+    if look:
+        spec.design_tokens.foreground = readable(spec.design_tokens.foreground, spec.design_tokens.background)
     return spec
 
 
@@ -192,6 +255,19 @@ def save_spec(sandbox: Sandbox, spec: Spec) -> None:
     sandbox.write_file("spec/design-tokens.json", json.dumps(spec.design_tokens.model_dump(), indent=2, ensure_ascii=False) + "\n")
     tests = [t.model_dump(exclude_none=True) for t in spec.acceptance]
     sandbox.write_file("spec/acceptance.yaml", yaml.safe_dump({"tests": tests}, sort_keys=False, allow_unicode=True))
+
+
+# Site names that are also ordinary words on a page: finding one proves nothing.
+_ORDINARY = {"next", "home", "shop", "menu", "store", "gap", "target", "apple", "express", "order", "open", "contact", "about",
+             "search", "save", "more", "today", "daily", "first", "best", "fresh", "food", "news", "book", "time", "life", "style"}
+
+
+def save_reference(sandbox: Sandbox, look: dict, request: str) -> None:
+    """spec/reference.json: what the Builder follows, and the names the Gate does not allow in the result."""
+    names = [n for n in (look["brand"], look["host"]) if len(n) > 2 and n.lower() not in _ORDINARY]
+    without_link = re.sub(r"\S*" + re.escape(look["host"]) + r"\S*", " ", request, flags=re.I)
+    never = [n for n in names if n.lower() not in without_link.lower()]           # the owner may be that brand
+    sandbox.write_file("spec/reference.json", json.dumps({**reference(look), "never_use": never}, indent=2, ensure_ascii=False) + "\n")
 
 
 def load_tests(sandbox: Sandbox) -> list[Test]:
@@ -233,6 +309,14 @@ def write_backend_plan(sandbox: Sandbox, request: str, answers: str = "", budget
     return plain_words(found.access)
 
 
+def reference_view(look: dict) -> dict:
+    """The plan card's part about the other site."""
+    took = ["The order of its sections" if look["sections"] else "", "Its colours, or close to them", look["style"]]
+    unseen = list(look["unseen"][:4]) + ([] if look["phone_seen"] else ["How it looks on a phone"])
+    return {"address": look["address"], "took": [t for t in took if t], "features": [f["name"] for f in look["features"][:10]],
+            "yours": ["The words", "The photos", "The name and logo"], "unseen": unseen}
+
+
 def plan_view(spec: Spec) -> dict:
     """The same plan as data, for the studio's plan card."""
     t = spec.design_tokens
@@ -244,7 +328,7 @@ def plan_view(spec: Spec) -> dict:
             "tests": [test.name for test in spec.acceptance]}
 
 
-def builder_task(request: str, answers: str, spec: Spec | None, overview: str) -> str:
+def builder_task(request: str, answers: str, spec: Spec | None, overview: str, followed: bool = False) -> str:
     parts = [f"The owner's request:\n{request}"]
     if answers:
         parts.append(answers)
@@ -252,5 +336,7 @@ def builder_task(request: str, answers: str, spec: Spec | None, overview: str) -
         parts.append("The plan is in spec/sitemap.json, spec/design-tokens.json and spec/acceptance.yaml. Read them "
                      "first and build exactly that: every page and section, the tokens as the theme, and the exact "
                      "visible words the acceptance tests use.")
+    if followed:
+        parts.append(prompts.BUILDER_FOLLOWS)
     parts.append(overview)
     return "\n\n".join(parts)

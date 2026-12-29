@@ -40,17 +40,21 @@ const MODES: { value: BuildMode; title: string; text: string }[] = [
 export function BuildForm({
   buildsLeft,
   quickBuild,
+  links,
   blocked,
   onCreated,
 }: {
   buildsLeft: number | null;
   /** Offer the quick build next to the full team. */
   quickBuild: boolean;
+  /** Offer the "Website to follow" field. */
+  links: boolean;
   /** Builds cannot start (the reason is shown in the banner at the top of the page). */
   blocked: boolean;
   onCreated: (projectId: string) => void;
 }) {
   const [message, setMessage] = useState("");
+  const [link, setLink] = useState("");
   const [mode, setMode] = useState<BuildMode>("full");
   const [questions, setQuestions] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -66,7 +70,8 @@ export function BuildForm({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (reason) return;
-    if (!message.trim()) {
+    const follow = links && mode === "full" ? link.trim() : "";
+    if (!message.trim() && !follow) {
       setError("Describe your site first, or pick an example.");
       box.current?.focus();
       return;
@@ -75,12 +80,14 @@ export function BuildForm({
     setError("");
     try {
       const created = await api.createProject({
-        message: message.trim(),
+        // The server looks for this line (FIELD in lib/capture/__init__.py).
+        message: [message.trim(), follow && `Website to follow: ${follow}`].filter(Boolean).join("\n\n"),
         mode,
         questions: mode === "full" && questions,
       });
       // Next keeps this page as it was left, so clear it for the next visit.
       setMessage("");
+      setLink("");
       onCreated(created.project.id);
     } catch (e) {
       setError(errorText(e));
@@ -106,6 +113,31 @@ export function BuildForm({
           aria-describedby="describe-privacy"
           className="field-sizing-content max-h-[50vh] min-h-28 w-full resize-none text-lg leading-[1.55] outline-none placeholder:text-muted"
         />
+        {links && mode === "full" && (
+          <div className="border-t border-line pt-3.5">
+            <label htmlFor="follow" className="mb-1.5 block font-semibold">
+              Website to follow <span className="font-normal text-muted">(optional)</span>
+            </label>
+            <input
+              id="follow"
+              type="text"
+              inputMode="url"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={300}
+              pattern="\s*\S+\s*"
+              title="One web address, without spaces"
+              value={link}
+              onChange={(e) => setLink(e.target.value)}
+              placeholder="www.example.com"
+              aria-describedby="follow-note"
+              className="field"
+            />
+            <p id="follow-note" className="hint mt-1.5">
+              FORGE opens this site and follows its layout and style. The words, photos, name and logo will be yours.
+            </p>
+          </div>
+        )}
         <ErrorNote>{error}</ErrorNote>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-line pt-3.5">
           {quickBuild ? (
@@ -128,7 +160,7 @@ export function BuildForm({
               ))}
             </fieldset>
           ) : (
-            <p className="text-muted">Takes 2 to 4 minutes</p>
+            <p className="text-muted">{links && link.trim() ? "Takes about 10 minutes" : "Takes 2 to 4 minutes"}</p>
           )}
           {mode === "full" && (
             <label className="flex min-h-8 cursor-pointer items-center gap-2.5">

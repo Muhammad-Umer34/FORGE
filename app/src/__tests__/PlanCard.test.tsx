@@ -70,6 +70,15 @@ describe("PlanCard", () => {
     expect(screen.getByText("five")).toBeInTheDocument();
   });
 
+  it("shows what was taken from the website the owner gave", () => {
+    const reference = { address: "https://example.com/", took: ["9 sections in the same order"], yours: ["The words"], features: ["Search"], unseen: [] };
+    setup({ ...RUN, plan: { ...RUN.plan!, reference } });
+    expect(screen.getByRole("heading", { name: "From the site you gave" })).toBeInTheDocument();
+    expect(screen.getByText("https://example.com/")).toBeInTheDocument();
+    expect(screen.getByText("9 sections in the same order")).toBeInTheDocument();
+    expect(screen.queryByText("What FORGE could not see")).not.toBeInTheDocument();
+  });
+
   it("approves the plan through the API and passes the updated build on", async () => {
     const { fetchMock, onRun, user } = setup(RUN);
     await user.click(screen.getByRole("button", { name: "Approve and build" }));

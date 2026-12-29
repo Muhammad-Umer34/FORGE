@@ -37,6 +37,13 @@ A change to an existing site skips the plan and the tests.
 in the site's `public/images/`, in a new build or when you ask in the chat. To go back to sites without photos, set
 `PHOTOS = False` in `lib/settings.py` and restart; sites that already have photos keep them.
 
+**A website to follow.** Give the address of a public website in the "Website to follow" field, or write "like
+www.example.com" in the description. FORGE opens it in its own browser, gets past cookie boxes and "choose your city"
+popups, reads its design and features, and shows them on the plan card. The new site follows the structure and style, with
+new words, photos, name and logo. It stops at logins, phone numbers, robot checks and age checks, follows `robots.txt`,
+and then asks what you like about the site instead. It works for new sites and reads one page. The code is in
+`lib/capture/`. To switch it off, set `LINKS = False` in `lib/settings.py` and restart.
+
 **Undo.** Every finished request is a version of the site. The latest change has an "Undo this change" button, and each
 older version has "Go back to this version". It is free, takes a few seconds and deletes nothing: you can go forward again the same way.
 

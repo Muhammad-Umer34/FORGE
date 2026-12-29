@@ -1,5 +1,29 @@
 # Work log
 
+## 2026-12-29: a website to follow (branch `feat/link`)
+
+- The owner can give the address of a public website. FORGE looks at it, shows what it learned on the plan card and
+  builds a new site in the same structure and style (B-036, plan in `plans/link-plan.md`).
+- New: `lib/capture/` (filter, visit, popup, measure, reader), a "look" step in the pipeline, the model role "reader",
+  a "copied name" check in the Gate, pictures of the original for the Judge, the "Website to follow" field, "From the
+  site you gave" on the plan card, `test/test_capture.py`, `test/test_follow.py`.
+- Real looks at 21 addresses. 14 opened, some only after a fix below: Cheezious, Domino's, OPTP, Gul Ahmed, IKEA, Khaadi,
+  Sapphire, The Guardian, BBC Urdu, Al Jazeera (Arabic), Starbucks, Nike, Daraz, Stripe. 7 did not, each with its reason:
+  Foodpanda, McDonald's, Zara and H&M block programs, Pizza Hut has a bad certificate, KFC was blank, Savour's address
+  does not exist. A look took 47 to 98 seconds and cost at most $0.004.
+- Three real builds. A burger page following OPTP: 556 s, $0.045, look 4/5. A shawl shop following Khaadi: 786 s, $0.060,
+  look 3/5. The burger page from words only: 276 s, $0.018, look 4/5. The scores do not compare directly: with a link the
+  Judge also compares with the original. Neither followed site has the other brand's name in its files.
+- Fixed during the test: a popup that closed at the moment of the choice cost 30 seconds; one slow tracker made BBC Urdu
+  and Al Jazeera fail; cookie boxes used up model calls; hidden backgrounds counted as colours; a site was named after
+  the link line; nothing stopped a page whose script never ends (the browser is now closed after 90 seconds).
+- Tests: 326 on the server and 43 in the studio pass.
+- Not checked: a real build after the last prompt change (photos on product cards when the followed site has them), a
+  build that adds saved data because of a followed feature, and the capture browser on Linux.
+- Known issues: a build with a link takes two to three times as long and costs about $0.03 to $0.04 more. Only one page is
+  read. Heavy pages can run out of time before the phone pictures (Nike did). Films are not loaded, so a banner made of
+  a film can look empty. Shops that block programs cannot be followed.
+
 ## 2026-12-28: stock photos from Pixabay (branch `feat/photos`)
 
 - The Builder can search Pixabay and save photos in the site's own files, in a new build and in a chat request (B-035).

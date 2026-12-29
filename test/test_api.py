@@ -217,6 +217,13 @@ def test_a_running_build_is_queued_again_after_a_restart(studio, monkeypatch):
     assert studio.get(f"/api/runs/{run_id}").json()["status"] == "done"   # quick mode: no questions, no approval
 
 
+def test_a_site_is_not_named_after_the_link_line(studio):
+    sign_up(studio)
+    name = lambda message: studio.post("/api/projects", json={"message": message}).json()["project"]["name"]
+    assert name("A burger page\n\nWebsite to follow: www.crusty.example") == "A burger page"
+    assert name("Website to follow: www.crusty.example") == "Like www.crusty.example"
+
+
 def test_users_never_see_each_others_work(studio):
     sign_up(studio)
     made = studio.post("/api/projects", json={"message": "Mine", "mode": "quick"}).json()

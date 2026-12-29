@@ -19,6 +19,8 @@ export type Plan = {
   tests: string[];
   /** Only for sites that keep data in a database: the access rules in plain words. */
   data?: string[];
+  /** Only when the site follows another website. */
+  reference?: { address: string; took: string[]; yours: string[]; features: string[]; unseen: string[] };
 };
 
 export type RunResult = {
@@ -85,6 +87,8 @@ export type User = {
   can_publish: boolean;
   /** The server offers "Quick build" (QUICK_BUILD in lib/settings.py). */
   quick_build: boolean;
+  /** A new site may follow another website (LINKS in lib/settings.py). */
+  links: boolean;
   builds_left_today: number | null;
   builds_per_day: number;
 };

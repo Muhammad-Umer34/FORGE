@@ -18,7 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from lib import db, settings
+from lib import capture, db, settings
 from lib.api import activity, publish
 from lib.auth import accounts as auth
 from lib.auth import links, mailer
@@ -28,7 +28,7 @@ from lib.models.config import AgenticConfig, Agents, single_agent
 from lib.queue import worker
 from lib.sandbox.sandbox import safe_rel
 
-MAX_MESSAGE = 4000
+MAX_MESSAGE = 4400                 # 4000 in the studio's box, and its "Website to follow" line
 
 
 @asynccontextmanager
@@ -228,7 +228,7 @@ def logout(request: Request, response: Response) -> dict:
 @app.get("/api/me")
 def me(user: dict = Depends(current_user)) -> dict:
     return {**auth.public(user), "builds_left_today": auth.builds_left(user), "builds_per_day": settings.BUILDS_PER_DAY,
-            "can_publish": bool(user["is_team"]), "quick_build": settings.QUICK_BUILD}
+            "can_publish": bool(user["is_team"]), "quick_build": settings.QUICK_BUILD, "links": settings.LINKS}
 
 
 # ---------------------------------------------------------------- projects
@@ -315,7 +315,8 @@ def list_projects(user: dict = Depends(current_user)) -> list[dict]:
 def create_project(body: ProjectBody, user: dict = Depends(current_user)) -> dict:
     """A new project and its first build, from one description."""
     project_id, now = "s" + uuid.uuid4().hex[:11], db.now()
-    words = " ".join(body.message.split())
+    followed = capture.link_field(body.message)
+    words = " ".join(body.message.replace(f"{capture.FIELD} {followed}", "").split()) or f"Like {followed}"
     name = words[:48].rsplit(" ", 1)[0] if len(words) > 48 else words
     db.run("INSERT INTO projects (id, user_id, name, created_at, updated_at) VALUES (?,?,?,?,?)", project_id, user["id"],
            name or "New site", now, now)
@@ -595,6 +596,7 @@ def cancel_run(run_id: str, user: dict = Depends(current_user)) -> dict:
         return _run_view(run)
     if run["status"] == "waiting":
         db.run("UPDATE runs SET status = 'cancelled', waiting = '', summary = 'You stopped this build.', finished_at = ? WHERE id = ?", db.now(), run_id)
+        capture.forget(run_id)
     else:                                  # queued or running: the worker stops it at the next step
         db.run("UPDATE runs SET cancel = 1 WHERE id = ?", run_id)
     return _run_view(db.one("SELECT * FROM runs WHERE id = ?", run_id))

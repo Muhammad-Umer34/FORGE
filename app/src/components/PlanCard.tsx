@@ -51,6 +51,34 @@ function LookSample({ plan }: { plan: Plan }) {
   );
 }
 
+/** What was learned from the website the owner gave, and what will be different. */
+function FromTheSite({ site }: { site: NonNullable<Plan["reference"]> }) {
+  const lists = [
+    { title: "What FORGE follows", items: site.took },
+    { title: "What will be yours", items: site.yours },
+    { title: "Features it has", items: site.features },
+    { title: "What FORGE could not see", items: site.unseen },
+  ].filter((list) => list.items.length > 0);
+  return (
+    <div>
+      <h3 className="text-lg font-bold">From the site you gave</h3>
+      <p className="mb-3 text-[15px] break-all text-muted">{site.address}</p>
+      <div className="grid gap-x-12 gap-y-5 @2xl:grid-cols-2">
+        {lists.map((list) => (
+          <div key={list.title}>
+            <h4 className="mb-1 font-semibold">{list.title}</h4>
+            <ul className="list-disc pl-5">
+              {list.items.map((item) => (
+                <li key={item}>{item}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function PlanCard({
   plan,
   changesLeft,
@@ -111,6 +139,8 @@ export function PlanCard({
           </p>
         </div>
       </div>
+
+      {plan.reference && <FromTheSite site={plan.reference} />}
 
       {plan.data && plan.data.length > 0 && (
         <div>

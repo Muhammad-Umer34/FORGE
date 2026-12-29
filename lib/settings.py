@@ -45,6 +45,7 @@ BUILDS_PER_DAY = _int("BUILDER_BUILDS_PER_DAY", 20)              # per user
 RUNS_PER_MINUTE = _int("BUILDER_RUNS_PER_MINUTE", 6)             # per user, on the run endpoint
 QUICK_BUILD = False                                              # True: offer "Quick build" on the home page again
 PHOTOS = True                                                    # False: sites are built without photos, as before
+LINKS = True                                                     # False: a link in the message is only text, as before
 PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY", "")               # empty: the same as PHOTOS = False
 SESSION_DAYS = _int("BUILDER_SESSION_DAYS", 14)
 # Email for "Forgot password?" and for confirming new accounts. Empty SMTP_HOST: no email, and neither of the two.

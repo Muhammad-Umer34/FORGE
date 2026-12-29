@@ -78,6 +78,7 @@ export default function HomePage() {
           <BuildForm
             buildsLeft={data.user.builds_left_today}
             quickBuild={data.user.quick_build}
+            links={data.user.links}
             blocked={problems.length > 0}
             onCreated={(id) => router.push(`/projects/${id}`)}
           />

@@ -11,7 +11,7 @@ import threading
 import time
 import traceback
 
-from lib import db, settings
+from lib import capture, db, settings
 from lib.models.config import AgenticConfig
 from lib.orchestrator.pipeline import Context, advance
 from lib.orchestrator.runlog import RunLog, jsonl_sink
@@ -85,6 +85,8 @@ def run_one(run: dict) -> None:
     finally:
         if sandbox:
             sandbox.stop()
+    if status in ENDED:
+        capture.forget(run_id)
     totals = log.totals()
     db.run("UPDATE runs SET status = ?, waiting = ?, state = ?, summary = ?, failure = ?, requests = ?, tokens = ?, "
            "cost_usd = ?, seconds = ?, finished_at = ? WHERE id = ?", status, state.get("waiting") or "",
@@ -119,5 +121,6 @@ def start() -> None:
     if _thread and _thread.is_alive():
         return
     db.run("UPDATE runs SET status = 'queued' WHERE status = 'running'")
+    capture.forget_all_but({r["id"] for r in db.rows("SELECT id FROM runs WHERE status IN ('queued', 'waiting')")})
     _thread = threading.Thread(target=_loop, name="build-queue", daemon=True)
     _thread.start()

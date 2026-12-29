@@ -171,6 +171,24 @@ def photo_issues(sandbox: Sandbox) -> list[Issue]:
     return issues
 
 
+def copied_name_issues(sandbox: Sandbox) -> list[Issue]:
+    """The name or address of the website the owner wanted to follow, left in the new site (spec/reference.json)."""
+    try:
+        names = json.loads(_read(sandbox, "spec/reference.json") or "{}").get("never_use", [])
+    except ValueError:
+        return []
+    issues = []
+    for rel in sandbox.list_files() if names else ():
+        if not (rel.startswith("src/") or rel == "index.html") or not rel.endswith((*_CODE, ".css", ".html", ".json")):
+            continue
+        for number, line in enumerate(sandbox.read_file(rel).split("\n"), 1):
+            for name in names:
+                if re.search(rf"(?<!\w){re.escape(name)}(?!\w)", line, re.I if "." in name else 0):
+                    issues.append(Issue(rel, number, 0, f'"{name}" belongs to the website this one only follows: use this '
+                                        "owner's own name, words and links", "COPIED"))
+    return issues
+
+
 _DUMP_DIST = ("const fs=require('fs'),path=require('path'),out={};(function walk(d){for(const n of fs.readdirSync(d)){"
               "const p=path.join(d,n),s=fs.statSync(p);if(s.isDirectory())walk(p);else if(/\\.(js|css|html|json|txt)$/"
               ".test(n)&&s.size<3e6)out[p.split(path.sep).join('/')]=fs.readFileSync(p,'utf8')}})('dist');"
@@ -264,6 +282,7 @@ def run_gate(sandbox: Sandbox, typecheck_timeout: float = 180, build_timeout: fl
         return result
 
     for name, found in (("secrets", secret_issues(sandbox)), ("photos", photo_issues(sandbox)),
+                        ("other site's name", copied_name_issues(sandbox)),
                         ("migrations", migration_issues(sandbox))):
         if found or name == "secrets":
             result.steps.append(Step(name, not found, 0.0, found))

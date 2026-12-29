@@ -1,7 +1,7 @@
 """
 One run of the agentic pipeline, as a small state machine of our own (the plan's flow):
 
-    route -> questions -> answers -> plan -> approve -> build -> qa <-> fix (at most qa_rounds) -> keep the best round -> review -> finish
+    route -> look -> questions -> answers -> plan -> approve -> build -> qa <-> fix (at most qa_rounds) -> keep the best round -> review -> finish
 
 Only the Builder writes code; the Gate, QA and the Reviewer check it. Small edits skip the Planner and QA. Every
 role's switch and model comes from the run's AgenticConfig, so an evaluation arm is only a different config.
@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypedDict
 
+from lib import capture, settings
 from lib.agents import builder, planner, prompts, qa
 from lib.backend.prompts import BUILDER_BACKEND_RULES
 from lib.models import gateway
@@ -46,6 +47,9 @@ class RunState(TypedDict, total=False):
     message: str                       # the owner's message, without pasted keys
     kind: str                          # new_site | edit | question
     needs_backend: bool
+    link: str                          # the website the new site should follow, or ""
+    look: dict                         # what FORGE learned about it (lib/capture/reader.py)
+    look_problem: str                  # or why it could not, in one sentence
     questions: list[dict]
     answers: str
     plan: str                          # the plan card, in plain words
@@ -77,14 +81,22 @@ def _fail(ctx: Context, why: str) -> dict:
 
 # ---------------------------------------------------------------- the steps
 def route(state: RunState, ctx: Context) -> dict:
+    links_on = settings.LINKS and ctx.config.agents.links and ctx.config.agents.planner
+    field = capture.link_field(state["message"]) if links_on else ""
+    links = capture.links_in(state["message"]) if links_on and not field else []
     with ctx.runlog.role("router"):
         try:
-            found, clean, removed = planner.route_message(state["message"], ctx.has_site, ctx.config.agents.router, ctx.left())
+            found, clean, removed = planner.route_message(state["message"], ctx.has_site, ctx.config.agents.router, ctx.left(),
+                                                             **({"has_link": True} if links else {}))
         except gateway.ModelCallError as error:
             return _fail(ctx, f"The request could not be read: {str(error)[:200]}")
         ctx.runlog.add("route", found.kind, ok=True, needs_backend=found.needs_backend, reason=found.reason,
                        keys_removed=removed)
-    return {"message": clean, "kind": found.kind, "needs_backend": found.needs_backend, "base": ctx.sandbox.head(),
+        link = field or (links[0] if links and getattr(found, "follow_link", False) else "")
+        if link and found.kind != "new_site":
+            ctx.runlog.add("link_skipped", ok=True)
+            link = ""
+    return {"link": link, "message": clean, "kind": found.kind, "needs_backend": found.needs_backend, "base": ctx.sandbox.head(),
             "round": 0, "review_rounds": 0}
 
 
@@ -116,14 +128,39 @@ def answer(state: RunState, ctx: Context) -> dict:
     return {"status": "answered", "summary": text.strip()}
 
 
-def questions(state: RunState, ctx: Context) -> dict:
-    if not (ctx.config.agents.planner and ctx.config.agents.questions):
+def look(state: RunState, ctx: Context) -> dict:
+    """See how the website looks that the owner wants to follow. A failure never ends the run: the owner is asked instead."""
+    if not state.get("link"):
         return {}
+    from lib.capture import reader                        # brings the browser with it
+    from lib.capture.filter import LinkProblem
+    with ctx.runlog.role("reader"):
+        try:
+            found = reader.look(state["link"], capture.folder(ctx.runlog.run_id), ctx.left(), ctx.runlog.add)
+        except Exception as error:
+            known = isinstance(error, LinkProblem)
+            why = str(error) if known else "Something went wrong while opening it."
+            ctx.runlog.add("look", state["link"], ok=False, reason=why, error="" if known else repr(error)[:300])
+            return {"look_problem": why}
+        ctx.runlog.add("look", found["host"], ok=True, address=found["address"], found=found)
+    return {"look": found}
+
+
+def questions(state: RunState, ctx: Context) -> dict:
+    first = []
+    if state.get("look_problem"):                         # asked also with questions off: a guess would be worse
+        first = [planner.look_question(state["link"], state["look_problem"]).model_dump()]
+    if not (ctx.config.agents.planner and ctx.config.agents.questions):
+        return {"questions": first} if first else {}
+    seen = state.get("look")
+    if seen and (about := planner.features_question(seen)):
+        first = [about.model_dump()]
     with ctx.runlog.role("planner"):
         try:
-            asked = [q.model_dump() for q in planner.ask_questions(state["message"], ctx.left())]
+            asked = [q.model_dump() for q in planner.ask_questions(state["message"], ctx.left(), **({"look": seen} if seen else {}))]
         except gateway.ModelCallError:
             asked = []                                    # questions are a help, never a reason to stop
+        asked = (first + asked)[:5]
         if asked:
             ctx.runlog.add("questions", ok=True, questions=asked)
     return {"questions": asked}
@@ -136,24 +173,31 @@ def answers(state: RunState, ctx: Context) -> dict:
         return {}
     if state.get("reply") is None:
         return Wait("questions")
-    text = planner.answers_text(state["questions"], list(state["reply"] or []))
+    replies = list(state["reply"] or [])
+    text = planner.answers_text(state["questions"], replies)
     ctx.runlog.add("answers", role="planner", ok=True, answers=text)
-    return {"answers": text, "reply": None}
+    more = {"needs_backend": True} if state.get("look") and planner.wants_saved_data(state["look"], state["questions"], replies) else {}
+    return {"answers": text, "reply": None, **more}
 
 
 def plan(state: RunState, ctx: Context) -> dict:
     if not ctx.config.agents.planner:
         return {}
+    seen = state.get("look")
     with ctx.runlog.role("planner"):
         try:
             spec = planner.write_plan(state["message"], state.get("answers", ""), state.get("change", ""), ctx.left(),
-                                      has_database=bool(state.get("needs_backend")) and ctx.config.backend)
+                                      has_database=bool(state.get("needs_backend")) and ctx.config.backend, **({"look": seen} if seen else {}))
         except (gateway.ModelCallError, ValueError) as error:
             return _fail(ctx, f"The site could not be planned: {str(error)[:300]}")
         card = planner.plan_card(spec)
         ctx.runlog.add("plan", ok=True, pages=len(spec.sitemap), tests=len(spec.acceptance), card=card)
         planner.save_spec(ctx.sandbox, spec)
         view = planner.plan_view(spec)
+        if seen:
+            planner.save_reference(ctx.sandbox, seen, f"{state['message']}\n{state.get('answers', '')}\n{state.get('change', '')}")
+            view["reference"] = planner.reference_view(seen)
+            card += f"\nIt follows the structure and style of {seen['host']}, with your own words, photos, name and logo."
         if state.get("needs_backend") and ctx.config.backend:           # Phase 2: who may see and change what
             try:
                 view["data"] = planner.write_backend_plan(ctx.sandbox, state["message"], state.get("answers", ""), ctx.left())
@@ -192,7 +236,7 @@ def build(state: RunState, ctx: Context) -> dict:
         task = f"The owner wants this change to the existing site:\n{state['message']}{where}\n\n{overview}"
     else:
         spec_written = (ctx.sandbox.root / "spec" / "sitemap.json").is_file()
-        task = planner.builder_task(state["message"], state.get("answers", ""), spec_written or None, overview)
+        task = planner.builder_task(state["message"], state.get("answers", ""), spec_written or None, overview, bool(state.get("look")))
     if state.get("needs_backend") and ctx.config.backend:              # Phase 2: the Supabase files and the rules
         added = ctx.sandbox.overlay(TEMPLATE.with_name("supabase"))
         ctx.runlog.add("backend_overlay", role="run", ok=True, files=added)
@@ -224,10 +268,17 @@ def build(state: RunState, ctx: Context) -> dict:
     return {"build": outcome.__dict__, "summary": outcome.summary, **({"good": sha} if outcome.gate_ok else {})}
 
 
+def _original(ctx: Context) -> list[bytes]:
+    """The other site's first screen, the top of its page, and its phone view."""
+    run = ctx.runlog.run_id
+    return capture.pictures(run, "first", 1) + capture.pictures(run, "desktop", 2) + capture.pictures(run, "phone", 1)
+
+
 def check_qa(state: RunState, ctx: Context) -> dict:
     with ctx.runlog.role("qa"):
         report = qa.run_qa(ctx.sandbox, planner.load_tests(ctx.sandbox), state.get("routes") or ["/"], state["message"],
-                           ctx.config.agents.judge, ctx.config.agents.axe, ctx.left())
+                           ctx.config.agents.judge, ctx.config.agents.axe, ctx.left(),
+                           **({"original": _original(ctx)} if state.get("look") else {}))
         if state.get("needs_backend") and ctx.config.backend and state["build"]["gate_ok"]:
             from lib.backend import provider
             try:
@@ -299,7 +350,7 @@ def finish(state: RunState, ctx: Context) -> dict:
 def _after_route(state: RunState, ctx: Context) -> str:
     if state.get("status"):
         return "end"
-    return {"question": "answer", "edit": "build"}.get(state["kind"], "questions")
+    return {"question": "answer", "edit": "build"}.get(state["kind"], "look")
 
 
 def _after_plan(state: RunState, ctx: Context) -> str:
@@ -345,7 +396,7 @@ def _after_review(state: RunState, ctx: Context) -> str:
 
 
 STEPS = {"route": (route, _after_route), "answer": (answer, lambda s, c: "end"),
-         "questions": (questions, lambda s, c: "answers"), "answers": (answers, lambda s, c: "plan"),
+         "look": (look, lambda s, c: "questions"), "questions": (questions, lambda s, c: "answers"), "answers": (answers, lambda s, c: "plan"),
          "plan": (plan, _after_plan), "approve": (approve, _after_approve), "build": (build, _after_build),
          "check_qa": (check_qa, _after_qa), "fix": (fix, _after_fix), "keep_best": (keep_best, _after_best),
          "check_review": (check_review, _after_review), "finish": (finish, lambda s, c: "end")}
@@ -407,6 +458,7 @@ def run_project(prompt: str, config, project: str | None = None, run_id: str | N
         state = run_once(prompt, Context(sandbox, log, config, has_site), run_id)
     finally:
         sandbox.stop()                      # nothing keeps running once the run is over (idle shutdown)
+        capture.forget(run_id)
     return {"run_id": run_id, "project": project, "config": config.name, "status": state.get("status"),
             "summary": state.get("summary", ""), "failure": state.get("failure", ""),
             "checks": (state.get("build") or {}).get("checks", 0), "qa_rounds": state.get("round", 0),
