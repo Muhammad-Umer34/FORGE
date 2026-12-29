@@ -48,6 +48,14 @@ def test_sql_errors_come_back_as_plain_lines(database):
     assert len(problems) == 1 and problems[0].startswith("20260101000000_bad.sql:") and "nowhere" in problems[0]
 
 
+def test_a_key_the_site_would_have_to_invent_is_caught(database):
+    table = "CREATE TABLE IF NOT EXISTS {0} (id uuid PRIMARY KEY{1}, n int); ALTER TABLE {0} ENABLE ROW LEVEL SECURITY; GRANT {2} ON {0} TO authenticated;"
+    assert database.apply_migrations({"20260101000000_a.sql": table.format("orders", "", "INSERT") + table.format("fine", " DEFAULT gen_random_uuid()", "INSERT")
+                                      + table.format("catalogue", "", "SELECT")}) == []
+    found = [p.message for p in database.advisors() if p.check == "ids_without_default"]
+    assert len(found) == 1 and "'orders'" in found[0] and "SET DEFAULT gen_random_uuid()" in found[0]
+
+
 def test_weakened_policies_are_caught(database):
     """Each mutant removes or loosens one rule. The checks are worth something only if they notice."""
     mutants = policy_mutants(MIGRATION)

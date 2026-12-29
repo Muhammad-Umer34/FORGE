@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from lib import capture, db, settings
+from lib.orchestrator import pipeline
 from lib.api import activity, publish
 from lib.auth import accounts as auth
 from lib.auth import links, mailer
@@ -263,6 +264,7 @@ class RunBody(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_MESSAGE)
     mode: str = Field("full", pattern="^(full|quick)$")
     questions: bool = True             # full mode: may the Planner ask before planning
+    retry: bool = False                # "Try again": go on from the last build of this project, which did not work
 
 
 class ProjectBody(RunBody):
@@ -295,10 +297,15 @@ def _start_run(project_id: str, user: dict, body: RunBody) -> dict:
         raise fail(429, f"You have used today's {settings.BUILDS_PER_DAY} builds. The count resets at midnight UTC.")
     if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting')", project_id):
         raise fail(409, "This project already has a build in progress. Wait for it to finish, or stop it.")
-    run_id, now = uuid.uuid4().hex[:12], db.now()
-    db.run("INSERT INTO runs (id, project_id, user_id, message, status, config, created_at, queued_at) VALUES (?,?,?,?,?,?,?,?)",
+    run_id, now, state = uuid.uuid4().hex[:12], db.now(), {}
+    last = body.retry and db.one("SELECT * FROM runs WHERE project_id = ? AND status IN ('failed', 'cancelled') "
+                                 "ORDER BY created_at DESC, rowid DESC LIMIT 1", project_id)
+    if last:
+        body = body.model_copy(update={"message": last["message"], "questions": json.loads(last["config"])["agents"]["questions"]})
+        state = pipeline.go_on(json.loads(last["state"] or "{}"))
+    db.run("INSERT INTO runs (id, project_id, user_id, message, status, config, state, created_at, queued_at) VALUES (?,?,?,?,?,?,?,?,?)",
            run_id, project_id, user["id"], body.message.strip(), "queued",
-           _config(body, (settings.PROJECTS / project_id / "dist").is_dir()).model_dump_json(), now, now)
+           _config(body, (settings.PROJECTS / project_id / "dist").is_dir()).model_dump_json(), json.dumps(state, ensure_ascii=False), now, now)
     db.run("UPDATE projects SET updated_at = ? WHERE id = ?", now, project_id)
     worker.enqueue(run_id)
     return _run_view(db.one("SELECT * FROM runs WHERE id = ?", run_id))

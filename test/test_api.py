@@ -206,6 +206,23 @@ def test_a_build_pauses_twice_and_survives_a_restart(studio):
     assert project["built"] and project["preview_url"] == f"http://p-{project_id}.localhost:8100"
 
 
+def test_try_again_keeps_the_request_and_the_questions(studio, monkeypatch):
+    sign_up(studio)
+    made = studio.post("/api/projects", json={"message": "A shop"}).json()
+    project, first = made["project"]["id"], made["run"]["id"]
+    state = {"message": "A shop", "kind": "new_site", "answers": "Which pages? Menu", "next": "end", "build": {"status": "failed", "gate_ok": False}}
+    db.run("UPDATE runs SET status = 'failed', state = ? WHERE id = ?", json.dumps(state), first)
+    again = lambda: studio.post(f"/api/projects/{project}/runs", json={"message": "ignored", "retry": True}).json()["id"]
+    second = again()
+    drain()
+    run = studio.get(f"/api/runs/{second}").json()
+    assert run["message"] == "A shop" and run["status"] == "done" and "Menu" in run["summary"]      # no second round of questions
+    db.run("UPDATE runs SET status = 'failed', state = '{}' WHERE id = ?", second)                    # it stopped before a plan
+    third = again()
+    drain()
+    assert studio.get(f"/api/runs/{third}").json()["waiting"] == "questions"
+
+
 def test_a_running_build_is_queued_again_after_a_restart(studio, monkeypatch):
     sign_up(studio)
     run_id = studio.post("/api/projects", json={"message": "A page", "mode": "quick"}).json()["run"]["id"]

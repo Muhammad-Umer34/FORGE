@@ -428,6 +428,23 @@ def advance(state: RunState, ctx: Context, save: Callable[[RunState], None] = la
     return state
 
 
+KEPT = ("message", "kind", "needs_backend", "link", "look", "look_problem", "answers", "plan", "plan_view", "plans", "routes", "base")
+UNFINISHED = ("The site does not build yet. Call check to see why, and fix it. Then compare the site with the plan in spec/ and finish "
+              "every page and section that is missing or only half there.")
+
+
+def go_on(old: RunState) -> RunState:
+    """The state of a new run that continues one that did not work, with the owner's answers and approved plan. Empty
+    when that run stopped before its plan was approved: then the request starts again."""
+    built = old.get("build")
+    if old.get("kind") != "new_site" or not (built or old.get("next") == "build"):
+        return {}
+    state: RunState = {**{k: old[k] for k in KEPT if k in old}, "round": 0, "review_rounds": 0, "next": "build"}
+    if built and built["status"] in ("step_limit", "stuck"):
+        state |= {"next": "fix", "tickets": [UNFINISHED], "build": built}
+    return state
+
+
 def run_once(message: str, ctx: Context, thread_id: str = "run") -> RunState:
     """Run to the end with nobody to ask (the CLI and the evaluation): questions get no answers and the plan is
     approved as written."""

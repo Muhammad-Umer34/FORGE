@@ -137,4 +137,4 @@ export type CostRow = {
   cost_usd: number;
 };
 
-export type NewRun = { message: string; mode: BuildMode; questions: boolean };
+export type NewRun = { message: string; mode: BuildMode; questions: boolean; /** Go on from the last build, which did not work. */ retry?: boolean };

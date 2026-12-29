@@ -105,7 +105,8 @@ export function Conversation({
                 onStart({
                   message: failed.message,
                   mode: toBuildMode(failed.mode),
-                  questions: failed.questions.length > 0,
+                  questions: true,
+                  retry: true,
                 })
               }
             />

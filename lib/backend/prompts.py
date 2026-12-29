@@ -9,6 +9,8 @@ Migrations
 - Name it <14-digit timestamp>_<short_snake_case_description>.sql, for example 20260101120000_create_notes.sql.
 - Never edit, rename or delete a migration that already exists. To change something, add a new file.
 - Write CREATE TABLE IF NOT EXISTS, never a bare CREATE TABLE.
+- Give every uuid key DEFAULT gen_random_uuid(), unless it is a person's id from auth.users. Give created-at times
+  DEFAULT now(). The site then adds a row without inventing these values.
 - Do not write BEGIN, COMMIT, ROLLBACK or START TRANSACTION. Each file already runs in one transaction.
 - No destructive SQL: no DROP, no TRUNCATE, no DROP COLUMN, no DELETE or UPDATE without a WHERE, and never
   DISABLE ROW LEVEL SECURITY. If the task truly needs one of these, stop and ask the user first.

@@ -6,6 +6,7 @@ import pytest
 from lib.models import gateway
 from lib.agents import planner, qa
 from lib.models.config import AgenticConfig, Agents, single_agent
+from lib.orchestrator import pipeline
 from lib.orchestrator.pipeline import Context, advance, run_once
 from lib.orchestrator.runlog import RunLog
 from fakes import ScriptedModel, say
@@ -84,6 +85,16 @@ def world(tmp_path, monkeypatch):
 
 def kinds(log):
     return [e["kind"] for e in log.events if e["role"] != "builder" and e["kind"] not in ("model_call", "gate")]
+
+
+def test_trying_again_goes_on_with_the_answers_and_the_plan(world):
+    old = {"message": "A shop", "kind": "new_site", "needs_backend": True, "answers": "All of them", "plan": "5 pages", "look": {"brand": "X"}, "next": "end",
+           "status": "failed", "failure": "It does not build", "build": {"status": "step_limit", "gate_ok": False}, "round": 2}
+    state = pipeline.go_on(old)
+    assert state["next"] == "fix" and state["answers"] == "All of them" and state["needs_backend"] and state["round"] == 0
+    assert "status" not in state and "failure" not in state and state["tickets"]
+    assert pipeline.go_on({**old, "build": {"status": "failed", "gate_ok": False}})["next"] == "build"
+    assert pipeline.go_on({**old, "build": None}) == {} and pipeline.go_on({**old, "kind": "edit"}) == {} and pipeline.go_on({}) == {}
 
 
 def test_full_run_passes_first_time(world):

@@ -2,6 +2,7 @@
 the run log. No model and no network: the Builder runs on a scripted model (test/fakes.py) and a sandbox whose
 commands are scripted. One test builds the real golden template and is skipped when its packages are not installed."""
 import shutil
+import subprocess
 
 import pytest
 
@@ -251,6 +252,53 @@ def test_builder_step_limit_checks_what_it_leaves(box, monkeypatch):
     outcome, _, log = _run(box, monkeypatch, say("", PLAN), say("", EDIT), max_steps=2)
     assert outcome.status == "step_limit" and outcome.gate_ok and outcome.checks == 1
     assert log.events[-1]["kind"] == "turn_end"
+
+
+def test_a_site_that_fails_at_the_last_step_gets_a_few_more(tmp_path, monkeypatch):
+    box = ScriptedSandbox(tmp_path / "site", checks=[ERROR]).create()
+    fixed = say("", ("write", {"path": "src/a.ts", "content": "export const a = 1\n"}))
+    outcome, model, _ = _run(box, monkeypatch, say("", PLAN), say("", EDIT), fixed, say("", ("check", {})), max_steps=2)
+    assert outcome.gate_ok and outcome.steps == 4
+    assert any(m[0] == "user" and "only to make it pass" in m[1] and "TS2304" in m[1] for m in model.seen[2])
+
+
+def test_a_type_error_keeps_its_reason():
+    from lib.verify.gate import parse_tsc
+    issue, other = parse_tsc("src/a.tsx(22,5): error TS2345: Argument of type '" + "x" * 400 + "' is wrong.\n  Type 'A' is not 'B'.\n    Property 'id' is missing.\n"
+                             "src/b.tsx(1,1): error TS2304: Cannot find name 'y'.\n")
+    assert issue.message.endswith("Reason: Property 'id' is missing.") and other.message == "Cannot find name 'y'."
+
+
+def test_names_a_package_does_not_have_are_told_at_once(tmp_path):
+    from lib.verify.names import imported, unknown_names
+    code = """import React, { useState, type FC as F } from "react";\nimport {\n  Heart,\n  ShopingCart,\n} from 'lucide-react';\nimport { mine } from "@/lib/mine";"""
+    assert imported(code) == {"react": ["useState", "FC"], "lucide-react": ["Heart", "ShopingCart"]}
+
+    class Box:
+        calls = 0
+        def exec(self, command, timeout=0):
+            self.calls += 1
+            return type("R", (), {"ok": True, "output": '{"react": ["useState", "FC"], "lucide-react": ["Heart", "ShoppingCart"]}'})()
+
+    box, known = Box(), {}
+    told = unknown_names(box, code, known)
+    assert "nothing called ShopingCart" in told and "ShoppingCart" in told.split("have:")[1] and "Heart " not in told
+    assert unknown_names(box, code, known) == told and box.calls == 1          # read once per package
+
+
+def test_the_names_come_from_the_installed_packages():
+    from lib.sandbox.sandbox import TEMPLATE
+    from lib.verify.names import unknown_names
+    if not (TEMPLATE / "node_modules" / "lucide-react").exists():
+        pytest.skip("the template's packages are not installed")
+
+    class Box:
+        def exec(self, command, timeout=60):
+            done = subprocess.run(command, cwd=TEMPLATE, capture_output=True, text=True, timeout=timeout)
+            return type("R", (), {"ok": done.returncode == 0, "output": done.stdout})()
+
+    told = unknown_names(Box(), 'import { Heart, NoSuchIcon } from "lucide-react"; import { Link, useRoute } from "react-router-dom"; import { a } from "not-installed";', {})
+    assert [line.split(". ")[0] for line in told.splitlines()] == ["lucide-react has nothing called NoSuchIcon", "react-router-dom has nothing called useRoute"]
 
 
 def test_builder_stops_at_the_spending_limit(box, monkeypatch):

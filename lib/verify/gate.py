@@ -56,8 +56,13 @@ _TSC = re.compile(r"^(?P<file>[^\s(][^(]*)\((?P<line>\d+),(?P<col>\d+)\): error 
 
 def parse_tsc(output: str) -> list[Issue]:
     """`src/App.tsx(12,5): error TS2322: ...` lines of the type checker."""
-    found = [m for m in map(_TSC.match, (line.strip() for line in output.splitlines())) if m]
-    return [Issue(m["file"].replace("\\", "/"), int(m["line"]), int(m["col"]), m["message"][:300], m["code"]) for m in found]
+    issues: list[Issue] = []
+    for line in output.splitlines():
+        if m := _TSC.match(line.strip()):
+            issues.append(Issue(m["file"].replace("\\", "/"), int(m["line"]), int(m["col"]), m["message"][:300], m["code"]))
+        elif issues and line.startswith("  ") and line.strip():   # the lines under an error go deeper; the last one is the reason
+            issues[-1].message = f"{issues[-1].message.split(' Reason: ')[0]} Reason: {line.strip()[:300]}"
+    return issues
 
 
 @dataclass

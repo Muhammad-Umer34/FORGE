@@ -1,5 +1,21 @@
 # Work log
 
+## 2026-12-29: a followed site with a database did not build (branch `feat/link`)
+
+- The owner's first test followed the KFC site with cart, orders and rewards. Two builds failed on the same error: the
+  tables had no default for their uuid key, so the code that adds a row did not pass the type check. The Builder ran out
+  of its 33 steps with one error left. "Try again" then started over without the owner's answers, on the old files.
+- Fixed: a database check for keys the site would have to invent, and a rule for the Builder; type errors keep the line
+  with the reason; 8 more steps for a site whose check still fails; "Try again" continues the build (B-038).
+- Two of the first five errors were icons that the icon package does not have. Names imported from any package are now
+  compared with what that package exports, when the file is written (B-037).
+- Real test in a scratch folder: the owner's failed build was continued and finished (478 s, $0.037, 20 of 20 test steps,
+  look 4/5). A new build with the same answers finished too (761 s, $0.083, 23 of 23, look 3/5).
+- Tests: 333 on the server and 43 in the studio pass.
+- Not checked: signing in and saving an order on these sites with a real Supabase project; the name check did not have to
+  step in during the two real builds, so only tests cover it.
+- Known issues: both sites still have serious accessibility problems (3 and 1). The computer going to sleep pauses a build.
+
 ## 2026-12-29: a website to follow (branch `feat/link`)
 
 - The owner can give the address of a public website. FORGE looks at it, shows what it learned on the plan card and

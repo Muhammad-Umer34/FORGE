@@ -162,6 +162,24 @@ def empty_tables(conn, schema: str = "public") -> list[Problem]:
     return problems
 
 
+def ids_without_default(conn, schema: str = "public") -> list[Problem]:
+    """Tables the site adds rows to whose uuid key the database does not fill in, so every insert would fail."""
+    tables = _rows(conn, """
+        SELECT c.relname, a.attname
+        FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+        JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[0]
+        WHERE n.nspname = %s AND i.indisprimary AND i.indnatts = 1 AND a.atttypid = 'uuid'::regtype AND NOT a.atthasdef
+          AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype = 'f' AND a.attnum = ANY (k.conkey))
+          AND EXISTS (SELECT 1 FROM aclexplode(c.relacl) g LEFT JOIN pg_roles r ON r.oid = g.grantee
+                      WHERE g.privilege_type = 'INSERT' AND (g.grantee = 0 OR r.rolname IN ('anon', 'authenticated')))
+        ORDER BY 1
+    """, (schema,))
+    return [Problem("ids_without_default", "error", (
+        f"'{table}' has no default for its key '{column}', so the site cannot add a row to it. In a new migration: "
+        f"ALTER TABLE {schema}.{table} ALTER COLUMN {column} SET DEFAULT gen_random_uuid();"
+    )) for table, column in tables]
+
+
 def run_all(conn, schema: str = "public", matrix: AccessMatrix | None = None) -> list[Problem]:
     return [
         *rls_status(conn, schema),
@@ -169,4 +187,5 @@ def run_all(conn, schema: str = "public", matrix: AccessMatrix | None = None) ->
         *unsafe_views(conn, schema),
         *security_definer_functions(conn, schema),
         *empty_tables(conn, schema),
+        *ids_without_default(conn, schema),
     ]

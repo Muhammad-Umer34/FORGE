@@ -21,6 +21,7 @@ from lib import photos
 from lib.models import gateway
 from lib.agents import prompts
 from lib.verify import gate
+from lib.verify.names import unknown_names
 from lib.models.config import TASKS, AgenticConfig
 from lib.edits.engine import apply_edit
 from lib.orchestrator.loop_detect import CircuitBreaker, LoopGuard
@@ -31,6 +32,7 @@ from lib.models.gateway import AgentMessage, ToolResult, ToolSpec
 MAX_VIEW_LINES = 400
 MAX_SEARCH_HITS = 40
 MAX_PHOTOS, MAX_PHOTO_SEARCHES, PHOTO_OPTIONS = 12, 20, 5       # per turn (enough for a small menu), per turn, per search
+RESCUE_STEPS = 8                         # after the last step, only for a site whose check still fails
 PHOTO_STEPS = 8                          # extra steps in a turn that may add photos: searching and saving takes several
 PHOTO_LIST = "src/photos.json"           # every stock photo of the site: file, description, photographer, page
 _TEXT_FILES = (".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".json", ".md", ".yaml", ".yml", ".svg", ".txt", ".sql", ".toml")
@@ -152,6 +154,8 @@ class Toolbox:
         self.done: CompleteArgs | None = None
         self.explained = ""
         self.edit_misses: dict[str, int] = {}
+        self.known_names: dict[str, list[str]] = {}       # package -> what it exports, read once
+        self.last_report = ""
 
     @property
     def gate_ok(self) -> bool:
@@ -204,20 +208,28 @@ class Toolbox:
         self.sandbox.write_file(args.path, result.content)
         self.edit_misses.pop(args.path, None)
         self.edit_seq += 1
-        return ToolResult(f"Changed {args.path}.")
+        return ToolResult(f"Changed {args.path}.{self._unknown(args.path, args.replace)}")
 
     def _write(self, args: WriteArgs) -> ToolResult:
         if not args.path.endswith(_TEXT_FILES):
             return ToolResult("Not written: only text files (code, styles, JSON, SVG) can be written.")
         self.sandbox.write_file(args.path, args.content)
         self.edit_seq += 1
-        return ToolResult(f"Wrote {args.path} ({len(args.content.splitlines())} lines).")
+        return ToolResult(f"Wrote {args.path} ({len(args.content.splitlines())} lines).{self._unknown(args.path, args.content)}")
+
+    def _unknown(self, path: str, changed: str) -> str:
+        """Told at once, not at the next check: names the file imports that their packages do not have."""
+        if not path.endswith((".ts", ".tsx")) or "import" not in changed:
+            return ""
+        wrong = unknown_names(self.sandbox, changed, self.known_names)
+        return f"\nFix this now:\n{wrong}" if wrong else ""
 
     def _install(self, args: InstallArgs) -> ToolResult:
         bad = [p for p in args.packages if not gate._PACKAGE.match(p)]
         if bad:
             return ToolResult(f"Not installed: not a package name: {', '.join(bad)}.")
         done = self.sandbox.install(args.packages)
+        self.known_names.clear()
         self.edit_seq += 1
         tail = (done.output.strip().splitlines() or [""])[-1][:300]
         return ToolResult(f"Installed {', '.join(args.packages)}." if done.ok else f"Install failed: {tail}")
@@ -234,7 +246,8 @@ class Toolbox:
         self.checked_at = self.edit_seq
         if result.ok:
             self.passed_at = self.edit_seq
-        return ToolResult(gate.report(result))
+        self.last_report = gate.report(result)
+        return ToolResult(self.last_report)
 
     def _complete(self, args: CompleteArgs) -> ToolResult:
         if not self.gate_ok:
@@ -390,10 +403,20 @@ def run_builder(sandbox: Sandbox, task: str, config: AgenticConfig, runlog: RunL
 
     with runlog.role("builder"):
         runlog.add("turn_start", task=task, max_steps=max_steps)
-        for step in range(1, max_steps + 1):
+        for step in range(1, max_steps + RESCUE_STEPS + 1):
             if runlog.cost() >= config.limits.max_cost_usd:
                 status, reason = "budget", f"the run reached its spending limit of ${config.limits.max_cost_usd:.2f}"
                 break
+            if step > max_steps:
+                if step == max_steps + 1 and box.checked_at != box.edit_seq:
+                    box._check(NoArgs())
+                if box.gate_ok or box.breaker.open:
+                    step -= 1
+                    break
+                if step == max_steps + 1:
+                    box.breaker = CircuitBreaker(config.limits.check_failures)
+                    messages.append(AgentMessage(role="user", content=f"Your steps are used up, but the check does not pass yet. You have {RESCUE_STEPS} "
+                                                                      f"more, only to make it pass: fix exactly this, then call check.\n{box.last_report}"))
             if box.breaker.open and not explain_asked:
                 messages.append(AgentMessage(role="user", content=prompts.BUILDER_EXPLAIN))
                 explain_asked = True
