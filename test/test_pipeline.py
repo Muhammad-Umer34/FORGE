@@ -4,7 +4,7 @@ the two pauses, and that an evaluation arm is only a config."""
 import json
 import pytest
 from lib.models import gateway
-from lib.agents import planner, qa
+from lib.agents import codemap, planner, qa
 from lib.models.config import AgenticConfig, Agents, single_agent
 from lib.orchestrator import pipeline
 from lib.orchestrator.pipeline import Context, advance, run_once
@@ -52,6 +52,7 @@ def world(tmp_path, monkeypatch):
         reviews: list = []
         route = planner.Route(kind="new_site")
         structured: list = []
+        pick: list | Exception = ["src/pages/Home.tsx", "src/pages/MadeUp.tsx"]
 
         def ctx(self, config=None, has_site=False):
             return Context(self.box, self.log, config or AgenticConfig(), has_site)
@@ -64,10 +65,14 @@ def world(tmp_path, monkeypatch):
     w = World()
     w.box.start_preview = lambda: "http://site"
 
-    def structured(task, schema, system, user, budget_usd=None):
+    def structured(task, schema, system, user, budget_usd=None, quick=False):
         w.structured.append(schema.__name__)
         if issubclass(schema, planner.Route):
             return w.route, gateway.CallUsage()
+        if schema is pipeline.Picked:
+            if isinstance(w.pick, Exception):
+                raise w.pick
+            return pipeline.Picked(read=w.pick), gateway.CallUsage()
         if schema is planner.Spec:
             w.asked_for_plan = user
             return SPEC, gateway.CallUsage()
@@ -179,6 +184,28 @@ def test_edit_skips_planner_and_qa_and_question_gets_an_answer(world, monkeypatc
     monkeypatch.setattr(gateway, "call_text", lambda task, system, user, budget_usd=None: (asked.append(user), ("It has one page.", gateway.CallUsage()))[1])
     assert run_once("How many pages?", world.ctx(has_site=True)) ["summary"] == "It has one page."
     assert "--- src/pages/Home.tsx ---" in asked[0]          # answered from the page code, not the file list alone
+    assert "The map of the site:" in asked[0] and "MadeUp" not in asked[0] and "--- src/main.tsx ---" not in asked[0]
+    picked = next(e for e in world.log.events if e["kind"] == "picked")["payload"]
+    assert picked["read"] == ["src/pages/Home.tsx"] and picked["dropped"] == 1
+    for nothing_picked in (gateway.ModelCallError("no"), ["src/pages/MadeUp.tsx"]):        # then the whole code is read
+        world.pick = nothing_picked
+        run_once("How many pages?", world.ctx(has_site=True))
+        assert "--- src/main.tsx ---" in asked[-1] and "--- src/pages/Home.tsx ---" in asked[-1]
+    monkeypatch.setattr(codemap, "MAX_CODE", 10)             # too large for that: say it, do not guess
+    run_once("How many pages?", world.ctx(has_site=True))
+    assert "No other code was read" in asked[-1]
+
+
+def test_the_plan_says_what_forge_added(world):
+    asked, added = SPEC.sitemap[0].model_copy(deep=True), SPEC.sitemap[0].model_copy(deep=True)
+    asked.route, asked.why = "/menu", planner.Why(source="owner", asked="a menu", reason="You asked for it.")
+    added.route, added.why = "/blog", planner.Why(source="FORGE", reason="Visitors like news.")
+    spec = SPEC.model_copy(update={"sitemap": [SPEC.sitemap[0], asked, added]})
+    assert [p["added"] for p in planner.plan_view(spec)["pages"]] == [False, False, True]
+    card = planner.plan_card(spec).splitlines()
+    assert card[3].endswith("Added by FORGE. Visitors like news.") and sum("Added by" in line for line in card) == 1
+    planner.save_spec(world.box, spec)
+    assert json.loads(world.box.read_file("spec/sitemap.json"))[1]["why"] == {"source": "owner", "reason": "You asked for it.", "asked": "a menu"}
 
 
 def test_pasted_keys_never_reach_a_model(world):

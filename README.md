@@ -54,7 +54,7 @@ FORGE/
 ├─ app/                    the studio (Next.js): accounts, home, the project page with chat, preview, code, details
 ├─ lib/                    the server (Python)
 │  ├─ orchestrator/        pipeline.py (the state machine), loop_detect.py, runlog.py
-│  ├─ agents/              planner.py (Router + Planner), memory.py (the conversation), builder.py, qa.py (QA + Reviewer), prompts.py
+│  ├─ agents/              planner.py (Router + Planner), memory.py (the conversation), codemap.py (the map of a site's code), builder.py, qa.py (QA + Reviewer), prompts.py
 │  ├─ edits/               search/replace with fuzzy matching
 │  ├─ models/              gateway.py (one client for every provider), models.json, config.py (per-run config)
 │  ├─ sandbox/             where a site's code lives and runs: local folder or Docker container

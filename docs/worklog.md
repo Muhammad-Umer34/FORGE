@@ -1,5 +1,26 @@
 # Work log
 
+## 2026-12-29: the chat answers from the site's code (branch `feat/memory`)
+
+- Before this, a question was answered from the first 24,000 characters of the pages, so on a normal site several pages,
+  the shared code and the database rules were never seen.
+- Now a program makes a map of the site for every question, a model picks what to read, the program adds what those parts
+  use and the database rules, and a second call answers (B-040, plan in `plans/answer-plan.md`).
+- Every page and table in a new plan carries why it is there, and the plan card marks pages "Added by FORGE" (B-041). The
+  chat also gets the state of the database, the last build and its tests, and whether the site is published.
+- New: `lib/agents/codemap.py`, `test/test_codemap.py`, the packages `tree-sitter` and `tree-sitter-typescript`. The database
+  state moved from `lib/api/app.py` to `connect.overview`, so the studio and the chat use the same code.
+- Tried with the real model: 34 questions on three real sites, three times: 100 of 102 right, about 10 seconds and $0.001
+  each. 10 questions on a made-up large site, twice: 20 of 20 (an earlier run of the same code). A model graded them.
+- A real build of a tutoring site finished (321 s, $0.025, 16 of 16 test steps), and 8 questions about it were read by hand.
+- Found and fixed in the trials: one part of a large page brought in the whole page; "why is the site red?" did not read the
+  notes about the followed site; a question in Roman Urdu was answered in Hindi letters.
+- Tests: 354 on the server and 44 in the studio pass.
+- Known issues: an answer takes about 4 seconds longer than sending the whole code. Sites planned before today have no
+  recorded reasons, so "why" depends on the conversation. An answer can still be wrong or open with "Yes" when the rest says
+  no. When the Planner does not quote the owner's words exactly, a page the owner did ask for is marked "Added by FORGE".
+  The sites' `.env.local` is still missing from their ignore list; the map leaves it out.
+
 ## 2026-12-29: the chat remembers the whole conversation, part A (branch `feat/memory`)
 
 - Before this, the model got only the newest message. Now it gets every earlier message of the project, the answers, the
@@ -15,8 +36,7 @@
 - Tests: 344 on the server pass.
 - Known issues: when an offer needs a fact FORGE does not have (a phone number), "yes, do it" sometimes gets a question
   first. Past about 20,000 tokens FORGE's old replies are cut, and then the oldest requests are left out: summaries, the
-  search over old messages and the stored rules are part B. The chat still does not know FORGE's own buttons or whether
-  Supabase is connected.
+  search over old messages and the stored rules are part B. The chat still does not know FORGE's own buttons.
 
 ## 2026-12-29: a followed site with a database did not build (branch `feat/link`)
 

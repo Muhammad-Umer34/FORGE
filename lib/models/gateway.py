@@ -237,7 +237,7 @@ def _parse(schema: type[T], text: str) -> T:
     return schema.model_validate_json(text[start:end + 1] if start >= 0 and end > start else text)
 
 
-def _typed(task: str, schema: type[T], system: str, content: Any, budget_usd: float | None) -> tuple[T, CallUsage]:
+def _typed(task: str, schema: type[T], system: str, content: Any, budget_usd: float | None, quick: bool = False) -> tuple[T, CallUsage]:
     """Ask for JSON matching `schema`. The schema goes in the prompt and the reply is checked here, so it works with
     every provider; a reply that does not match gets one correction."""
     _check_budget(task, budget_usd)
@@ -245,9 +245,10 @@ def _typed(task: str, schema: type[T], system: str, content: Any, budget_usd: fl
     system = (f"{system}\n\nReply with one JSON object and nothing else. It must match this JSON schema:\n"
               f"{json.dumps(schema.model_json_schema(), ensure_ascii=False)}")
     messages = [{"role": "system", "content": system}, {"role": "user", "content": content}]
+    effort = {"reasoning": {"effort": "low"}} if quick and provider() == "openrouter" else {}
     problem = ""
     for _ in range(2):
-        reply = _send(task, {"messages": messages, "response_format": {"type": "json_object"}}, usage).get("content") or ""
+        reply = _send(task, {"messages": messages, "response_format": {"type": "json_object"}, **effort}, usage).get("content") or ""
         try:
             return _parse(schema, reply), usage
         except ValueError as error:
@@ -258,8 +259,9 @@ def _typed(task: str, schema: type[T], system: str, content: Any, budget_usd: fl
 
 
 def call_structured(task: str, schema: type[T], system: str, user: str,
-                    budget_usd: float | None = None) -> tuple[T, CallUsage]:
-    return _typed(task, schema, system, user, budget_usd)
+                    budget_usd: float | None = None, quick: bool = False) -> tuple[T, CallUsage]:
+    """`quick`: the model thinks little before it answers, for a simple choice the owner waits for."""
+    return _typed(task, schema, system, user, budget_usd, quick)
 
 
 def call_vision(task: str, schema: type[T], system: str, user: str, images: list[bytes],

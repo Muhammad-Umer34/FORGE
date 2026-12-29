@@ -13,6 +13,7 @@ import traceback
 
 from lib import capture, db, settings
 from lib.agents import memory
+from lib.backend import connect
 from lib.models.config import AgenticConfig
 from lib.orchestrator.pipeline import Context, advance
 from lib.orchestrator.runlog import RunLog, jsonl_sink
@@ -52,6 +53,43 @@ def _history(run: dict) -> str:
     return memory.conversation(before, asked)
 
 
+def _facts(run: dict) -> str:
+    """What the chat must know about the site that is not in its files. What cannot be checked is called unknown."""
+    project = db.one("SELECT * FROM projects WHERE id = ?", run["project_id"])
+    lines = [] if project["built"] else ["The site has not been built successfully yet; any files are an unfinished start."]
+    try:
+        data = connect.overview(project["id"], db.one("SELECT * FROM users WHERE id = ?", run["user_id"]))
+        if not data["has_database"]:
+            lines.append("The site has no database.")
+        else:
+            lines.append("The site's pages are connected to its live database." if data["connected"] else
+                         "The site has a planned database, but it is not connected: nothing is saved in it.")
+            if data["problem"] and data["connected"]:
+                lines.append(f"Which database tables are live is unknown: {data['problem']}")
+            elif data["pending"]:
+                lines.append(f"{len(data['pending'])} database change(s) are not live yet; they wait for the owner.")
+    except Exception as error:
+        traceback.print_exc()
+        lines.append(f"The state of the database is unknown ({type(error).__name__}).")
+    before = db.rows("SELECT * FROM runs WHERE project_id = ? AND rowid < (SELECT rowid FROM runs WHERE id = ?) "
+                     "AND status IN ('done', 'failed', 'cancelled') ORDER BY rowid DESC LIMIT 1", project["id"], run["id"])
+    if before:
+        state, status = json.loads(before[0]["state"] or "{}"), before[0]["status"]
+        if state.get("restore"):
+            lines.append("The last thing done was going back to an earlier version of the site.")
+        else:
+            lines.append("The last build or change " + {"done": "finished and the site builds.", "failed": "failed.",
+                                                       "cancelled": "was stopped by the owner."}[status])
+            tests = (state.get("qa") or {}) if status == "done" else {}
+            if tests.get("steps_total"):
+                lines.append(f"Its browser tests passed {tests['steps_passed']} of {tests['steps_total']} steps.")
+            elif status == "done":
+                lines.append("It was not tested in a browser by FORGE's tests.")
+    lines.append(f"The site is published at {project['published_url']}; later changes show there only after publishing again."
+                 if project["published_url"] else "The site is not published: only the owner sees the preview.")
+    return "\n".join(f"- {line}" for line in lines)
+
+
 def run_one(run: dict) -> None:
     """Take a queued run as far as it goes."""
     run_id, config = run["id"], AgenticConfig.model_validate_json(run["config"])
@@ -77,7 +115,7 @@ def run_one(run: dict) -> None:
             state = {**state, "status": "done", "summary": "Your site is back to how it was after that request. "
                      "Nothing was deleted: you can go to any other version in the same way."}
         else:
-            state = advance(state, Context(sandbox, log, config, has_site, _history(run)), save)
+            state = advance(state, Context(sandbox, log, config, has_site, _history(run), lambda: _facts(run)), save)
         status = "waiting" if state.get("waiting") else state.get("status") or "failed"
         if status == "done":                       # the folder served as the preview must match the final files
             built = sandbox.exec(["npm", "run", "build"], timeout=300)

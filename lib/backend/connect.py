@@ -6,6 +6,7 @@
     status              which migrations are live and which wait for the owner's approval
     go_live             create the project if there is none, set it up, send the waiting migrations
     disconnect          give the access back to Supabase and forget it
+    overview            the state of a site's database, in the owner's Supabase or the team's
 
 The two tokens give full control of the owner's projects, so they are stored encrypted, and they never reach the
 browser, a prompt, a sandbox or a log. The project's address and publishable key are public values.
@@ -26,6 +27,7 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
 from lib import db, settings
+from lib.backend import hosted
 
 API = "https://api.supabase.com"
 APPROVAL_MINUTES = 10
@@ -307,3 +309,50 @@ def set_address(user_id: str, project_id: str, address: str) -> bool:
         return _call(user_id, "PATCH", f"/v1/projects/{row['ref']}/config/auth", json={"site_url": address}).is_success
     except ConnectError:
         return False
+
+
+# ---------------------------------------------------------------- what the studio and the chat show
+def overview(project_id: str, user: dict) -> dict:
+    """The state of a site's database, for the studio's Database card and the chat. An owner who connected
+    Supabase gets a project of their own; the team's shared project (one site at a time) is for team members who did not
+    connect."""
+    root = settings.PROJECTS / project_id
+    names = sorted(p.name for p in (root / "supabase" / "migrations").glob("*.sql")) if root.is_dir() else []
+    view = {"has_database": bool(names), "rules": [], "migrations": names, "can_push": False, "applied": [],
+            "pending": [], "problem": "", "connected": (root / ".env.local").is_file(), "sql": [], "approval": "",
+            "supabase": {"available": available(), "linked": linked(user["id"]), "dashboard": ""}}
+    if not names:
+        return view
+    try:
+        from lib.backend.access_matrix import load_matrix, plain_words
+        view["rules"] = plain_words(load_matrix((root / "spec" / "access-matrix.yaml").read_text(encoding="utf-8")))
+    except Exception:
+        pass                                              # a site with no written matrix still has a database
+    if own := site(project_id):
+        view["supabase"]["dashboard"] = dashboard(own["ref"])
+        view["connected"] = view["connected"] and own["ref"] in (root / ".env.local").read_text(encoding="utf-8")
+    if view["supabase"]["linked"]:
+        try:
+            now = status(root, project_id, user["id"])
+            view.update(applied=now["applied"], pending=[p["name"] for p in now["pending"]], sql=now["pending"],
+                        approval=now["approval"], can_push=bool(now["pending"]) or not view["connected"])
+        except ConnectError as error:
+            view["problem"] = str(error)
+            view["supabase"]["linked"] = linked(user["id"])      # Supabase may have ended it just now
+    elif own:
+        view["problem"] = "The site keeps working, but FORGE is no longer connected to its Supabase project."
+    elif not user["is_team"]:
+        if not available():
+            view["problem"] = "Only team members can put a database live. Until then the site shows its pages without saved data."
+    elif problem := hosted.setup_problem():
+        view["problem"] = problem
+    else:
+        try:
+            now = hosted.status(root, project_id)
+            view.update(applied=now["applied"], pending=now["pending"], can_push=bool(now["pending"]) and not now["other_project"])
+            if now["other_project"]:
+                view["problem"] = ("The team's Supabase project already holds another site. It can hold one site at "
+                                   "a time: empty it in Supabase first.")
+        except hosted.HostedError as error:
+            view["problem"] = str(error)
+    return view

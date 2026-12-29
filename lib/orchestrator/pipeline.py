@@ -16,8 +16,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypedDict
 
+from pydantic import BaseModel, Field
+
 from lib import capture, settings
-from lib.agents import builder, planner, prompts, qa
+from lib.agents import builder, codemap, planner, prompts, qa
 from lib.backend.prompts import BUILDER_BACKEND_RULES
 from lib.models import gateway
 from lib.models.config import TASKS, AgenticConfig
@@ -38,6 +40,7 @@ class Context:
     config: AgenticConfig
     has_site: bool = False             # the project already had a built site before this run
     history: str = ""                  # the project's conversation before this run (lib/agents/memory.py)
+    facts: Callable[[], str] = lambda: ""                  # what the site's files cannot show; looked up only for a question
 
     def left(self) -> float:
         """What the run may still spend."""
@@ -88,6 +91,12 @@ def _request(state: RunState) -> str:
     return "\n\n".join(parts)
 
 
+def _said(state: RunState, ctx: Context) -> str:
+    """The owner's own words so far, one text per line, as proof for what they asked for."""
+    texts = [state["message"], state.get("answers", ""), state.get("change", ""), *state.get("rules", [])]
+    return "\n".join([ctx.history, *(f"Owner: {' '.join(text.split())}" for text in texts if text)])
+
+
 def _fail(ctx: Context, why: str) -> dict:
     ctx.runlog.add("failed", role="run", ok=False, reason=why)
     return {"status": "failed", "failure": why}
@@ -119,18 +128,29 @@ def route(state: RunState, ctx: Context) -> dict:
             "round": 0, "review_rounds": 0}
 
 
-def _pages_text(sandbox, limit: int = 24000) -> str:
-    """The site's plan and page code, so a question is answered from what the site really contains.
-    shortcut: cut at `limit` characters, pages first; a very large site is answered from its first pages only."""
-    wanted = [f for f in sandbox.list_files() if f == "spec/sitemap.json" or f == "src/App.tsx" or f.startswith("src/pages/")]
-    parts, used = [], 0
-    for rel in sorted(wanted, key=lambda f: (not f.startswith("spec/"), f)):
-        text = sandbox.read_file(rel)[: max(0, limit - used)]
-        if not text:
-            break
-        parts.append(f"--- {rel} ---\n{text}")
-        used += len(text)
-    return "\n\n".join(parts)
+class Picked(BaseModel):
+    read: list[str] = Field(default_factory=list, description="file names, or file#part, from the map")
+
+
+def _site_code(ctx: Context, question: str) -> str:
+    """The map of the site and the code that belongs to the question, read now. When the model cannot pick, all of the
+    code; when that is too much, the plan."""
+    site = codemap.read(ctx.sandbox)
+    if not site.text:
+        return "There are no site files yet."
+    try:
+        found, _ = gateway.call_structured(TASKS["router"], Picked, prompts.PICK, f"{question}\n\nThe map:\n{site.text}", ctx.left(), quick=True)
+        known = [name for name in found.read if name.strip().partition("#")[0] in site.files]
+        code = codemap.gather(site, known) if known or not found.read else codemap.whole(site)
+        ctx.runlog.add("picked", ok=bool(known) or not found.read, read=known, dropped=len(found.read) - len(known), characters=len(code))
+    except gateway.BudgetExceededError:
+        raise
+    except gateway.ModelCallError as error:
+        known, code = [], codemap.whole(site)
+        ctx.runlog.add("picked", ok=False, read=[], error=str(error)[:200], characters=len(code))
+    if not code and not known:
+        code = codemap.gather(site, [f for f in site.files if f.startswith("spec/")]) + "\n\n[No other code was read for this question.]"
+    return f"The map of the site:\n{site.text}\n\nThe code for this question:\n{code}"
 
 
 def answer(state: RunState, ctx: Context) -> dict:
@@ -138,9 +158,10 @@ def answer(state: RunState, ctx: Context) -> dict:
     with ctx.runlog.role("router"):
         try:
             before = f"The conversation so far:\n{ctx.history}\n\n" if ctx.history else ""
+            question = f"The question:\n{state['message']}"
             text, _ = gateway.call_text(TASKS["router"], prompts.ANSWER + (prompts.ANSWER_MEMORY if ctx.history else ""),
-                                        f"{before}{builder.site_overview(ctx.sandbox)}\n\n{_pages_text(ctx.sandbox)}\n\n"
-                                        f"The question:\n{state['message']}", ctx.left())
+                                        f"{before}Facts about the site, checked just now:\n{ctx.facts() or 'none'}\n\n"
+                                        f"{_site_code(ctx, before + question)}\n\n{question}", ctx.left())
         except gateway.ModelCallError as error:
             return _fail(ctx, f"The question could not be answered: {str(error)[:200]}")
     return {"status": "answered", "summary": text.strip()}
@@ -205,7 +226,8 @@ def plan(state: RunState, ctx: Context) -> dict:
     with ctx.runlog.role("planner"):
         try:
             spec = planner.write_plan(_request(state), state.get("answers", ""), state.get("change", ""), ctx.left(),
-                                      has_database=bool(state.get("needs_backend")) and ctx.config.backend, **({"look": seen} if seen else {}))
+                                      has_database=bool(state.get("needs_backend")) and ctx.config.backend, said=_said(state, ctx),
+                                      **({"look": seen} if seen else {}))
         except (gateway.ModelCallError, ValueError) as error:
             return _fail(ctx, f"The site could not be planned: {str(error)[:300]}")
         card = planner.plan_card(spec)
@@ -218,7 +240,8 @@ def plan(state: RunState, ctx: Context) -> dict:
             card += f"\nIt follows the structure and style of {seen['host']}, with your own words, photos, name and logo."
         if state.get("needs_backend") and ctx.config.backend:           # Phase 2: who may see and change what
             try:
-                view["data"] = planner.write_backend_plan(ctx.sandbox, _request(state), state.get("answers", ""), ctx.left())
+                view["data"] = planner.write_backend_plan(ctx.sandbox, _request(state), state.get("answers", ""), ctx.left(),
+                                                           _said(state, ctx), bool(seen))
             except (gateway.ModelCallError, ValueError) as error:
                 return _fail(ctx, f"The site's data could not be planned: {str(error)[:300]}")
             card += "\nData:\n" + "\n".join(f"- {line}" for line in view["data"])

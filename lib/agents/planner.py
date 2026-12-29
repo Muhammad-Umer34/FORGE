@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from lib.models import gateway
 from lib.agents import memory, prompts
-from lib.backend.access_matrix import AccessMatrix, DataModel, check_against_model, dump_matrix, plain_words
+from lib.backend.access_matrix import AccessMatrix, DataModel, Why, check_against_model, dump_matrix, plain_words
 from lib.backend.secret_scan import scrub
 from lib.models.config import TASKS
 from lib.sandbox.sandbox import Sandbox
@@ -72,6 +72,7 @@ class Page(BaseModel):
     title: str
     purpose: str
     sections: list[Section]
+    why: Why = Field(default_factory=Why)
     _route = field_validator("route", mode="before")(as_route)
 
 
@@ -239,8 +240,16 @@ NO_ACCOUNT_TESTS = ("This site saves data and has sign-in. It is tested before i
                     "work. Who can see and change the data is tested separately, on the database itself.")
 
 
+def check_reasons(reasons: list[Why], said: str, followed: bool) -> None:
+    """A model may not say that the owner asked for something, or that it came from another website, when that is not so.
+    `said`: the owner's words, as lines that start with "Owner: " (lib/agents/memory.py)."""
+    for why in reasons:
+        if (why.source == "owner" and not memory.owner_rules(said, [why.asked])) or (why.source == "followed site" and not followed):
+            why.source, why.reason, why.asked = "FORGE", "", ""
+
+
 def write_plan(request: str, answers: str = "", change: str = "", budget_usd: float | None = None,
-               has_database: bool = False, look: dict | None = None) -> Spec:
+               has_database: bool = False, look: dict | None = None, said: str = "") -> Spec:
     """The spec for a request. One repair round when code finds problems; a spec that is still wrong raises ValueError."""
     user = f"The owner's request:\n{request}{_followed(look)}"
     if has_database:
@@ -257,6 +266,7 @@ def write_plan(request: str, answers: str = "", change: str = "", budget_usd: fl
         problems = spec_problems(spec)
         if problems:
             raise ValueError("The plan could not be made buildable: " + " ".join(problems[:3]))
+    check_reasons([p.why for p in spec.sitemap], said, bool(look))
     if look:
         spec.design_tokens.foreground = readable(spec.design_tokens.foreground, spec.design_tokens.background)
     return spec
@@ -291,11 +301,17 @@ def load_tests(sandbox: Sandbox) -> list[Test]:
     return [Test.model_validate(t) for t in data.get("tests", [])]
 
 
+def added(page: Page) -> bool:
+    """The owner did not ask for this page. Every site has a home page, so that one is never marked."""
+    return page.route != "/" and page.why.source == "FORGE"
+
+
 def plan_card(spec: Spec) -> str:
     """The plan in plain words, for the owner to approve."""
     lines = [f"{len(spec.sitemap)} page(s):"]
     for page in spec.sitemap:
-        lines.append(f"- {page.title} ({page.route}): {page.purpose} Sections: {', '.join(s.name for s in page.sections)}.")
+        lines.append(f"- {page.title} ({page.route}): {page.purpose} Sections: {', '.join(s.name for s in page.sections)}."
+                     + (f" Added by FORGE. {page.why.reason}".rstrip() if added(page) else ""))
     t = spec.design_tokens
     lines.append(f"Look: {t.tone or 'clean'}; main colour {t.primary}, accent {t.accent}; headings in {t.heading_font.split(',')[0]}.")
     lines.append(f"It will be checked with {len(spec.acceptance)} tests, for example: {spec.acceptance[0].name}.")
@@ -307,7 +323,8 @@ class BackendPlan(BaseModel):
     access: AccessMatrix
 
 
-def write_backend_plan(sandbox: Sandbox, request: str, answers: str = "", budget_usd: float | None = None) -> list[str]:
+def write_backend_plan(sandbox: Sandbox, request: str, answers: str = "", budget_usd: float | None = None,
+                       said: str = "", followed: bool = False) -> list[str]:
     """Phase 2: the data model and the access matrix, saved as spec/data-model.json and spec/access-matrix.yaml (the
     database checks read them). Returns the matrix in plain words for the plan card. One repair round."""
     user = f"The owner's request:\n{request}" + (f"\n\n{answers}" if answers else "")
@@ -317,7 +334,8 @@ def write_backend_plan(sandbox: Sandbox, request: str, answers: str = "", budget
         found, _ = gateway.call_structured(TASKS["planner"], BackendPlan, prompts.PLANNER_DATA, fix, budget_usd)
         if problems := check_against_model(found.access, found.data_model):
             raise ValueError("; ".join(problems))
-    sandbox.write_file("spec/data-model.json", json.dumps(found.data_model.model_dump(), indent=2) + "\n")
+    check_reasons([t.why for t in found.data_model.tables], said, followed)
+    sandbox.write_file("spec/data-model.json", json.dumps(found.data_model.model_dump(), indent=2, ensure_ascii=False) + "\n")
     sandbox.write_file("spec/access-matrix.yaml", dump_matrix(found.access))
     return plain_words(found.access)
 
@@ -333,8 +351,8 @@ def reference_view(look: dict) -> dict:
 def plan_view(spec: Spec) -> dict:
     """The same plan as data, for the studio's plan card."""
     t = spec.design_tokens
-    return {"pages": [{"title": p.title, "route": p.route, "purpose": p.purpose, "sections": [s.name for s in p.sections]}
-                      for p in spec.sitemap],
+    return {"pages": [{"title": p.title, "route": p.route, "purpose": p.purpose, "sections": [s.name for s in p.sections],
+                       "added": added(p), "reason": p.why.reason} for p in spec.sitemap],
             "look": {"tone": t.tone or "clean", "primary": t.primary, "secondary": t.secondary, "accent": t.accent,
                      "background": t.background, "foreground": t.foreground,
                      "heading_font": t.heading_font.split(",")[0].strip("'\" "), "body_font": t.body_font.split(",")[0].strip("'\" ")},

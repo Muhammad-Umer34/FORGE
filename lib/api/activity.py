@@ -21,6 +21,8 @@ def describe(event: dict) -> str:
         what = {"new_site": "a new website", "edit": "a change to the site", "question": "a question"}.get(name, name)
         return f"Understood the request as {what}" + (" that needs saved data" if p.get("needs_backend") else "") + (
             f": {p['meaning'][:200]}" if p.get("meaning") and name != "question" else "")
+    if kind == "picked":
+        return "Read the parts of the site's code that the question is about" if p.get("characters") else ""
     if kind == "opened":
         return f"Opened {p.get('address', 'the site')}"
     if kind == "popups":

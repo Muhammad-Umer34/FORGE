@@ -124,6 +124,11 @@ export function PlanCard({
                     </p>
                     <p className="text-[15px] text-muted">{page.purpose}</p>
                     {page.sections.length > 0 && <p className="text-[15px] text-muted">{page.sections.join(", ")}</p>}
+                    {page.added && (
+                      <p className="text-[15px]">
+                        <span className="font-semibold">Added by FORGE.</span> {page.reason}
+                      </p>
+                    )}
                   </li>
                 ))}
           </ul>

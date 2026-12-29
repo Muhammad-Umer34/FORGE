@@ -24,10 +24,18 @@ class Column(BaseModel):
     nullable: bool = True
 
 
+class Why(BaseModel):
+    """Why a page or table is in the plan, kept with the site so the owner can ask later."""
+    source: Literal["owner", "followed site", "FORGE"] = "FORGE"
+    reason: str = Field("", description="one short sentence for the owner")
+    asked: str = Field("", description="only for source owner: the owner's words that ask for it, copied exactly")
+
+
 class Table(BaseModel):
     name: str
     columns: list[Column] = Field(default_factory=list)
     owner_column: str | None = None  # the column that references auth.users, e.g. "owner_id"
+    why: Why = Field(default_factory=Why)
 
 
 class DataModel(BaseModel):

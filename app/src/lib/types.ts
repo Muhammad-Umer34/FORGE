@@ -5,7 +5,7 @@ export type BuildMode = "full" | "quick";
 export type Question = { text: string; options: string[] };
 
 export type Plan = {
-  pages: { title: string; route: string; purpose: string; sections: string[] }[];
+  pages: { title: string; route: string; purpose: string; sections: string[]; added?: boolean; reason?: string }[];
   look: {
     tone: string;
     primary: string;

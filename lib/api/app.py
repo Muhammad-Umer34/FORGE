@@ -439,55 +439,10 @@ def publish_project(project_id: str, user: dict = Depends(current_user)) -> dict
 
 
 # ---------------------------------------------------------------- the site's database (Phase 2)
-def _database_view(project_id: str, user: dict) -> dict:
-    """What the studio's Database card shows. An owner who connected Supabase gets a project of their own; the team's
-    shared project (one site at a time) is for team members who did not connect."""
-    root = settings.PROJECTS / project_id
-    names = sorted(p.name for p in (root / "supabase" / "migrations").glob("*.sql")) if root.is_dir() else []
-    view = {"has_database": bool(names), "rules": [], "migrations": names, "can_push": False, "applied": [],
-            "pending": [], "problem": "", "connected": (root / ".env.local").is_file(), "sql": [], "approval": "",
-            "supabase": {"available": connect.available(), "linked": connect.linked(user["id"]), "dashboard": ""}}
-    if not names:
-        return view
-    try:
-        from lib.backend.access_matrix import load_matrix, plain_words
-        view["rules"] = plain_words(load_matrix((root / "spec" / "access-matrix.yaml").read_text(encoding="utf-8")))
-    except Exception:
-        pass                                              # a site with no written matrix still has a database
-    if own := connect.site(project_id):
-        view["supabase"]["dashboard"] = connect.dashboard(own["ref"])
-        view["connected"] = view["connected"] and own["ref"] in (root / ".env.local").read_text(encoding="utf-8")
-    if view["supabase"]["linked"]:
-        try:
-            now = connect.status(root, project_id, user["id"])
-            view.update(applied=now["applied"], pending=[p["name"] for p in now["pending"]], sql=now["pending"],
-                        approval=now["approval"], can_push=bool(now["pending"]) or not view["connected"])
-        except connect.ConnectError as error:
-            view["problem"] = str(error)
-            view["supabase"]["linked"] = connect.linked(user["id"])      # Supabase may have ended it just now
-    elif own:
-        view["problem"] = "The site keeps working, but FORGE is no longer connected to its Supabase project."
-    elif not user["is_team"]:
-        if not connect.available():
-            view["problem"] = "Only team members can put a database live. Until then the site shows its pages without saved data."
-    elif problem := hosted.setup_problem():
-        view["problem"] = problem
-    else:
-        try:
-            now = hosted.status(root, project_id)
-            view.update(applied=now["applied"], pending=now["pending"], can_push=bool(now["pending"]) and not now["other_project"])
-            if now["other_project"]:
-                view["problem"] = ("The team's Supabase project already holds another site. It can hold one site at "
-                                   "a time: empty it in Supabase first.")
-        except hosted.HostedError as error:
-            view["problem"] = str(error)
-    return view
-
-
 @app.get("/api/projects/{project_id}/database")
 def get_database(project_id: str, user: dict = Depends(current_user)) -> dict:
     _own_project(project_id, user)
-    return _database_view(project_id, user)
+    return connect.overview(project_id, user)
 
 
 @app.get("/api/supabase/connect")
@@ -556,7 +511,7 @@ def push_database(project_id: str, body: PushBody | None = None, user: dict = De
             connected = sandbox.exec(["npm", "run", "build"], timeout=300).ok
         finally:
             sandbox.stop()
-    return {**_database_view(project_id, user), "just_applied": applied, "connected": connected}
+    return {**connect.overview(project_id, user), "just_applied": applied, "connected": connected}
 
 
 # ---------------------------------------------------------------- runs

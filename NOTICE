@@ -10,6 +10,7 @@ licence, named here so readers can find the original work.
   Chef (Convex)    (Apache-2.0)  a backend the model writes behind program checks, and rules given as prompts
   Cloudflare VibeSDK (MIT)       build phases, and safety checks on generated React code before it runs
   OpenHands        (MIT)         detection of an agent that is stuck, and the event log of everything an agent did
+  graphify         (Apache-2.0)  a map of the code read by its grammar, with links a program follows (lib/agents/codemap.py)
   Open Lovable     (MIT)         choosing the files an edit request is about before the model is asked
   WebGen-Agent     (research)    keeping the best of several rounds instead of the last one
   Dyad             (Apache-2.0, src/pro excluded)  rules for Row Level Security given to the model; the

@@ -60,6 +60,14 @@ const planCall = (approved: boolean, change: string) => [
 ];
 
 describe("PlanCard", () => {
+  it("marks a page the owner did not ask for, with the reason", () => {
+    const [home] = RUN.plan!.pages;
+    const pages = [home, { ...home, title: "Blog", route: "/blog", added: true, reason: "Visitors like news." }];
+    setup({ ...RUN, plan: { ...RUN.plan!, pages } });
+    expect(screen.getAllByText("Added by FORGE.")).toHaveLength(1);
+    expect(screen.getByText(/Visitors like news/)).toBeInTheDocument();
+  });
+
   it("shows the pages, the look and the first four checks", async () => {
     const { user } = setup(RUN);
     expect(screen.getByText("Welcome visitors")).toBeInTheDocument();

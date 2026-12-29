@@ -79,7 +79,7 @@ def talk(world, monkeypatch):  # noqa: F811
     seen = []
     said = {"kind": "edit", "full_request": "Make the logo bigger", "rules": ["never use red", "use blue"], "ask": ""}
 
-    def structured(task, schema, system, user, budget_usd=None):
+    def structured(task, schema, system, user, budget_usd=None, quick=False):
         seen.append((schema.__name__, system, user))
         return (schema(**said) if schema is planner.FollowUp else schema()), gateway.CallUsage()
     monkeypatch.setattr(gateway, "call_structured", structured)
@@ -111,9 +111,10 @@ def test_a_question_is_answered_with_the_conversation(talk, monkeypatch):
     world, ctx, said, seen = talk  # noqa: F811
     said |= {"kind": "question", "ask": "Which one?"}                    # a question is never answered with a question
     asked = []
+    ctx.facts = lambda: "- Not published."
     monkeypatch.setattr(gateway, "call_text", lambda task, system, user, budget_usd=None: (asked.append(user), ("Red.", gateway.CallUsage()))[1])
     assert pipeline.run_once("what did I say?", ctx)["summary"] == "Red."
-    assert "never use red" in asked[0] and asked[0].endswith("The question:\nwhat did I say?")
+    assert "never use red" in asked[0] and "- Not published." in asked[0] and asked[0].endswith("The question:\nwhat did I say?")
 
 
 def test_the_worker_reads_this_project_only_and_only_what_came_before(studio):  # noqa: F811
@@ -127,3 +128,42 @@ def test_the_worker_reads_this_project_only_and_only_what_came_before(studio):  
     text = worker._history(db.one("SELECT * FROM runs WHERE id = 'c'"))
     assert "Owner: first\nOwner, about the plan: greener" in text
     assert not any(word in text for word in ("other project", "second", "later"))
+
+
+def test_a_reason_must_be_true():
+    said = "Owner: a burger shop with\nOwner, answering FORGE: - Do you want orders? Yes, online orders\nFORGE: I added a blog"
+    whys = [planner.Why(source="owner", reason="You asked.", asked="Online orders"), planner.Why(source="owner", reason="You asked.", asked="I added a blog"),
+            planner.Why(source="owner", reason="You asked."), planner.Why(source="followed site", reason="The site has it."),
+            planner.Why(source="FORGE", reason="Visitors look for it.")]
+    planner.check_reasons(whys, said, followed=False)
+    assert [(w.source, w.reason) for w in whys] == [("owner", "You asked."), ("FORGE", ""), ("FORGE", ""), ("FORGE", ""), ("FORGE", "Visitors look for it.")]
+    kept = planner.Why(source="followed site", reason="The site has it.")
+    planner.check_reasons([kept], said, followed=True)
+    assert kept.source == "followed site"
+
+
+def test_the_facts_come_from_the_records_and_say_what_is_unknown(studio, monkeypatch):  # noqa: F811
+    sign_up(studio)
+    user = db.one("SELECT id FROM users")["id"]
+    db.run("INSERT INTO projects (id, user_id, name, created_at, updated_at, built, published_url) VALUES ('p1',?,'x','t','t',1,'https://x.example')", user)
+
+    def add(run, status, state):
+        db.run("INSERT INTO runs (id, project_id, user_id, message, status, config, created_at, queued_at, state) VALUES (?,'p1',?,'m',?,'{}','t','t',?)",
+               run, user, status, json.dumps(state))
+        return db.one("SELECT * FROM runs WHERE id = ?", run)
+    data = {"has_database": True, "connected": False, "problem": "", "pending": ["1.sql"]}
+    monkeypatch.setattr(worker.connect, "overview", lambda project_id, user: data)
+    add("a", "done", {"qa": {"steps_passed": 9, "steps_total": 10}})
+    add("b", "answered", {})
+    text = worker._facts(add("c", "running", {}))
+    assert "passed 9 of 10 steps" in text and "not connected" in text and "1 database change(s) are not live" in text and "https://x.example" in text
+    data["problem"] = "Add X to .env"                        # how the server is set up is not the owner's business
+    assert ".env" not in worker._facts(db.one("SELECT * FROM runs WHERE id = 'c'"))
+    data |= {"connected": True, "problem": "Supabase did not answer."}
+    add("d", "done", {"restore": "abc"})
+    text = worker._facts(add("e", "running", {}))
+    assert "going back to an earlier version" in text and "unknown: Supabase did not answer." in text and "9 of 10" not in text
+    monkeypatch.setattr(worker.connect, "overview", lambda project_id, user: 1 / 0)
+    db.run("UPDATE projects SET built = 0, published_url = ''")
+    text = worker._facts(add("f", "running", {}))
+    assert "state of the database is unknown" in text and "not published" in text and "not been built" in text
