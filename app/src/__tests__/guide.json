@@ -1,0 +1,1201 @@
+[
+ {
+  "name": "not built",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": false,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": false,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Describe the site you want"
+  ],
+  "hidden": [
+   "Download zip",
+   "Publish",
+   "Publish again",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "not built, team",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": false,
+   "published_url": ""
+  },
+  "team": true,
+  "database": {
+   "has_database": false,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Describe the site you want"
+  ],
+  "hidden": [
+   "Download zip",
+   "Publish",
+   "Publish again",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "saves no data",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": false,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log"
+  ],
+  "hidden": [
+   "Publish",
+   "Publish again",
+   "Describe the site you want",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "saves no data, team",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": true,
+  "database": {
+   "has_database": false,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Publish",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log"
+  ],
+  "hidden": [
+   "Publish again",
+   "Describe the site you want",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "published",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": "https://x.pages.dev"
+  },
+  "team": true,
+  "database": {
+   "has_database": false,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Publish again",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log"
+  ],
+  "hidden": [
+   "Publish",
+   "Describe the site you want",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "server without Supabase",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "Only team members can put a database live.",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": false,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log"
+  ],
+  "hidden": [
+   "Publish",
+   "Publish again",
+   "Describe the site you want",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "server without Supabase, team",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": true,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": true,
+   "applied": [],
+   "pending": [
+    "1_orders.sql"
+   ],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": false,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Publish",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Put the database live",
+   "Put it live",
+   "Not now"
+  ],
+  "hidden": [
+   "Publish again",
+   "Describe the site you want",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Use the team's project instead",
+   "Connect the site",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "not connected",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Connect Supabase"
+  ],
+  "hidden": [
+   "Publish",
+   "Publish again",
+   "Describe the site you want",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "not connected, team",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": true,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": true,
+   "applied": [],
+   "pending": [
+    "1_orders.sql"
+   ],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Publish",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Connect Supabase",
+   "Use the team's project instead",
+   "Put it live",
+   "Not now"
+  ],
+  "hidden": [
+   "Publish again",
+   "Describe the site you want",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Connect the site",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "not connected, team, project not set up",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": true,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "The team's project is not set up.",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Publish",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Connect Supabase"
+  ],
+  "hidden": [
+   "Publish again",
+   "Describe the site you want",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "not connected, team, all live",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": true,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [
+    "1_orders.sql"
+   ],
+   "pending": [],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Publish",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Connect Supabase"
+  ],
+  "hidden": [
+   "Publish again",
+   "Describe the site you want",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ },
+ {
+  "name": "connected, first time",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": true,
+   "applied": [],
+   "pending": [
+    "1_orders.sql"
+   ],
+   "problem": "",
+   "connected": false,
+   "sql": [
+    {
+     "name": "1_orders.sql",
+     "sql": "CREATE TABLE orders (id int);"
+    }
+   ],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": true,
+    "dashboard": ""
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Put it live",
+   "Not now",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ],
+  "hidden": [
+   "Publish",
+   "Publish again",
+   "Describe the site you want",
+   "Connect Supabase",
+   "Use the team's project instead",
+   "Connect the site",
+   "Open the project in Supabase"
+  ]
+ },
+ {
+  "name": "connected, live",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [
+    "1_orders.sql"
+   ],
+   "pending": [],
+   "problem": "",
+   "connected": true,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": true,
+    "dashboard": "https://supabase.example/p"
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ],
+  "hidden": [
+   "Publish",
+   "Publish again",
+   "Describe the site you want",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now"
+  ]
+ },
+ {
+  "name": "connected, a new change waits",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": true,
+   "applied": [
+    "1_orders.sql"
+   ],
+   "pending": [
+    "1_orders.sql"
+   ],
+   "problem": "",
+   "connected": true,
+   "sql": [
+    {
+     "name": "1_orders.sql",
+     "sql": "CREATE TABLE orders (id int);"
+    }
+   ],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": true,
+    "dashboard": "https://supabase.example/p"
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ],
+  "hidden": [
+   "Publish",
+   "Publish again",
+   "Describe the site you want",
+   "Connect Supabase",
+   "Use the team's project instead",
+   "Connect the site"
+  ]
+ },
+ {
+  "name": "connected, site not joined",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": true,
+   "applied": [
+    "1_orders.sql"
+   ],
+   "pending": [],
+   "problem": "",
+   "connected": false,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": true,
+    "dashboard": "https://supabase.example/p"
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ],
+  "hidden": [
+   "Publish",
+   "Publish again",
+   "Describe the site you want",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead"
+  ]
+ },
+ {
+  "name": "connected, Supabase does not answer",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "No answer.",
+   "connected": true,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": true,
+    "dashboard": "https://supabase.example/p"
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ],
+  "hidden": [
+   "Publish",
+   "Publish again",
+   "Describe the site you want",
+   "Connect Supabase",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now"
+  ]
+ },
+ {
+  "name": "connection ended",
+  "project": {
+   "id": "p1",
+   "name": "Golden Crust",
+   "built": true,
+   "published_url": ""
+  },
+  "team": false,
+  "database": {
+   "has_database": true,
+   "rules": [],
+   "migrations": [
+    "1_orders.sql"
+   ],
+   "can_push": false,
+   "applied": [],
+   "pending": [],
+   "problem": "No longer connected.",
+   "connected": true,
+   "sql": [],
+   "approval": "",
+   "supabase": {
+    "available": true,
+    "linked": false,
+    "dashboard": "https://supabase.example/p"
+   }
+  },
+  "shown": [
+   "Download zip",
+   "Ask for a change, or ask a question",
+   "Undo this change",
+   "Go back to this version",
+   "Go back",
+   "Keep the site as it is",
+   "What you asked for",
+   "Test steps passed",
+   "Look",
+   "Accessibility issues",
+   "Build time",
+   "Hide chat",
+   "Show chat",
+   "Preview",
+   "Desktop",
+   "Tablet",
+   "Phone",
+   "Reload",
+   "Open in new tab",
+   "Code",
+   "Details",
+   "Download full log",
+   "Connect Supabase"
+  ],
+  "hidden": [
+   "Publish",
+   "Publish again",
+   "Describe the site you want",
+   "See the exact SQL that will be sent",
+   "Put the database live",
+   "Use the team's project instead",
+   "Connect the site",
+   "Put it live",
+   "Not now",
+   "Open the project in Supabase",
+   "Disconnect Supabase",
+   "Disconnect",
+   "Stay connected"
+  ]
+ }
+]

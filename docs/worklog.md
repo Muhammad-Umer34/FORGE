@@ -1,5 +1,21 @@
 # Work log
 
+## 2026-12-30: the screens are checked against the chat's guide (branch `feat/memory`)
+
+- Step 4 of `plans/guide-plan.md`. `app/src/__tests__/guide.test.tsx` draws the site page for 17 kinds of accounts and sites, and checks that what the guide
+  calls shown is there and what it calls hidden is not. `test/test_guide.py` writes its data (`guide.json`) and fails when that is out of date.
+  Tried by turning round two conditions in the screens: 15 and 12 of the 17 cases failed.
+- `test/test_guide.py` also compares the order of a build in the guide with the pipeline.
+- New: `eval/walk_guide.py`, run by hand. It walks through all of FORGE in a real browser (sign-up to a new password) with a server, database and
+  copy of the studio of its own, and a builder that only pretends. All 87 names in the guide were seen, with no difference left.
+- Three mistakes in the guide were found and fixed: "Not now" was listed when there was no question to close; "Send answers" is grey until one question is
+  answered; after "Confirm my email" a person still has to sign in.
+- With `--ask` the walk also types 10 questions into the chat and gets answers from the real model, in five of the states.
+- After the changes: 380 server tests and 61 studio tests pass; the 58 kept questions and 16 messages to sort were all right, once each.
+  Of the 34 questions on real built sites 23 were answered before the model key reached its monthly limit: 21 were graded right, 2 wrong.
+- Known issues: the walk's site is a pretended one-page site, and Supabase and publishing are pretended too. The `next dev` server that had run since
+  29 December answered every site page with error 500 (Windows could not start its helper process); it needs a restart.
+
 ## 2026-12-30: the chat knows FORGE itself (branch `feat/memory`)
 
 - Before this, the chat knew nothing about FORGE's own screens: it looked for FORGE's buttons in the site's code.

@@ -21,3 +21,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 The chat explains these screens from `lib/agents/guide.py`. When you add, rename or remove a button, link, field, tab or page, change the guide in the
 same commit; `test/test_guide.py` fails until you do. When something keeps its name but now does something else, is shown at another time, or a
 flow runs in another order, no test can see it: read the entry, FLOWS and CONNECTED again. After that run `python eval/ask_guide.py`.
+
+`src/__tests__/guide.test.tsx` draws the site page for 17 kinds of accounts and sites and checks what the guide says is shown or hidden. After a change to the
+guide, write its data again with `python test/test_guide.py`. After a change to the screens or a flow, run `python eval/walk_guide.py`: it walks through
+all of FORGE in a browser and lists every difference.

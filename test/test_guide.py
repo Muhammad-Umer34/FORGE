@@ -1,15 +1,21 @@
 """The chat's guide to FORGE against the real screens, routes and settings, in both directions: what the guide names must
 exist, and what a person can click must be in the guide."""
+import json
 import re
+import sys
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 import tree_sitter
 import tree_sitter_typescript
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))          # for `python test/test_guide.py`
 from lib import settings
 from lib.agents import guide
 from lib.api.app import app
+from lib.orchestrator import pipeline
+from lib.queue import worker
 
 STUDIO = settings.HOME / "app" / "src"
 SCREENS = {p.name if p.parent.name == "components" else p.relative_to(STUDIO / "app").as_posix(): p
@@ -155,3 +161,68 @@ def test_invented_names_are_found_and_marks_are_removed():
     answer = 'Open [[Details]] and press "[[Show all 12 steps]]", then [[Report a problem]]. On your site, [[Order now]].'
     assert guide.invented(answer, "<Button>Order now</Button>") == ["Report a problem"]
     assert guide.unmarked(answer).startswith('Open "Details" and press "Show all 12 steps", then')
+
+
+def test_the_order_of_a_build_is_the_one_in_the_guide():
+    order = ["route", "look", "questions", "answers", "plan", "approve", "build", "check_qa", "fix", "keep_best", "check_review", "finish"]
+    assert [step for step in pipeline.STEPS if step in order] == order and len(pipeline.STEPS) == len(order) + 1, (
+        "The steps of a build changed. Read FLOWS in lib/agents/guide.py again, then change this list.")
+
+
+# ---------------------------------------------------------------- the same person and site, in the guide and on the real screen
+STATES = STUDIO / "__tests__" / "guide.json"
+SQL = [{"name": "1_orders.sql", "sql": "CREATE TABLE orders (id int);"}]
+
+
+def _database(**changes) -> dict:
+    """The answers lib/backend/connect.py `overview` can give."""
+    available, linked, dashboard = (changes.pop(k, d) for k, d in (("available", True), ("linked", False), ("dashboard", "")))
+    return {"has_database": True, "rules": [], "migrations": ["1_orders.sql"], "can_push": False, "applied": [], "pending": [], "problem": "",
+            "connected": False, "sql": [], "approval": "", **changes, "supabase": {"available": available, "linked": linked, "dashboard": dashboard}}
+
+
+WAITS = {"pending": ["1_orders.sql"], "can_push": True}
+DONE = {"applied": ["1_orders.sql"], "connected": True}
+CASES = {
+    "not built": (0, 0, 0, _database(has_database=False)),
+    "not built, team": (0, 1, 0, _database(has_database=False)),
+    "saves no data": (1, 0, 0, _database(has_database=False)),
+    "saves no data, team": (1, 1, 0, _database(has_database=False)),
+    "published": (1, 1, 1, _database(has_database=False)),
+    "server without Supabase": (1, 0, 0, _database(available=False, problem="Only team members can put a database live.")),
+    "server without Supabase, team": (1, 1, 0, _database(available=False, **WAITS)),
+    "not connected": (1, 0, 0, _database()),
+    "not connected, team": (1, 1, 0, _database(**WAITS)),
+    "not connected, team, project not set up": (1, 1, 0, _database(problem="The team's project is not set up.")),
+    "not connected, team, all live": (1, 1, 0, _database(applied=["1_orders.sql"])),
+    "connected, first time": (1, 0, 0, _database(linked=True, sql=SQL, **WAITS)),
+    "connected, live": (1, 0, 0, _database(linked=True, dashboard="https://supabase.example/p", **DONE)),
+    "connected, a new change waits": (1, 0, 0, _database(linked=True, dashboard="https://supabase.example/p", sql=SQL, **{**DONE, **WAITS})),
+    "connected, site not joined": (1, 0, 0, _database(linked=True, dashboard="https://supabase.example/p", applied=["1_orders.sql"], can_push=True)),
+    "connected, Supabase does not answer": (1, 0, 0, _database(linked=True, dashboard="https://supabase.example/p", connected=True, problem="No answer.")),
+    "connection ended": (1, 0, 0, _database(dashboard="https://supabase.example/p", connected=True, problem="No longer connected.")),
+}
+
+
+def states() -> list[dict]:
+    """Every case, with the buttons the guide says are on the site's page and the ones it says are not."""
+    always, out = guide.Control("", "", "").hidden, []
+    for name, (built, team, published, data) in CASES.items():
+        project = {"id": "p1", "name": "Golden Crust", "built": built, "published_url": "https://x.pages.dev" if published else ""}
+        now = worker.now_of(project, {"id": "u1", "is_team": team}, data)
+        said = [(c.name, not c.hidden(now)) for place, controls in guide.SCREENS.items() if place.startswith("Site page") and "followed" not in place
+                for c in controls if c.hidden not in (always, guide._links)]
+        out.append({"name": name, "project": {**project, "built": bool(built)}, "team": bool(team), "database": data,
+                    "shown": [n for n, shown in said if shown], "hidden": [n for n, shown in said if not shown]})
+    return out
+
+
+def test_the_studio_is_tested_with_what_the_guide_says(monkeypatch):
+    """app/src/__tests__/guide.test.tsx draws the site's page in each of these cases and looks for the buttons."""
+    monkeypatch.setattr(worker.accounts, "builds_left", lambda user: 5)
+    assert json.loads(STATES.read_text(encoding="utf-8")) == states(), "Write the file again with: python test/test_guide.py"
+
+
+if __name__ == "__main__":
+    worker.accounts.builds_left = lambda user: 5
+    STATES.write_text(json.dumps(states(), indent=1) + "\n", encoding="utf-8", newline="\n")

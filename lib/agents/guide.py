@@ -72,6 +72,10 @@ def _sql(now: Now) -> str:
     return _linked(now) or ("" if now.waiting else "no database change is waiting")
 
 
+def _go(now: Now) -> str:
+    return _card(now) or ("nothing can go live now" if now.problem or not now.can_push else "")
+
+
 def _live(label: str) -> Callable[[Now], str]:
     """One button with three names (DatabaseCard.tsx)."""
     def why(now: Now) -> str:
@@ -132,7 +136,7 @@ SCREENS: dict[str, list[Control]] = {
         C("StopBuild.tsx", "Stop this build", "asks first."),
         C("StopBuild.tsx", "Stop build", "in that question: stops this request. Earlier versions stay."),
         C("StopBuild.tsx", "Keep building", "in that question: goes on."),
-        C("QuestionCard.tsx", "Send answers", "sends the answers to FORGE's questions. Empty ones are skipped."),
+        C("QuestionCard.tsx", "Send answers", "sends the answers to FORGE's questions. Grey until at least one is answered; empty ones are skipped."),
         C("QuestionCard.tsx", "Skip the questions", "goes on without answers."),
         C("PlanCard.tsx", "Approve and build", "starts the build from the plan."),
         C("PlanCard.tsx", "Ask for a change", "changes the plan before the build. Possible once."),
@@ -181,9 +185,8 @@ SCREENS: dict[str, list[Control]] = {
         C("DatabaseCard.tsx", "Put the database live", "asks first, then sends the waiting changes. The first time it also creates a free Supabase project, which takes a few minutes.", _live("Put the database live")),
         C("DatabaseCard.tsx", "Use the team's project instead", "for team accounts: the same, in the team's shared project.", _live("Use the team's project instead")),
         C("DatabaseCard.tsx", "Connect the site", "the database is live, and this joins the site to it.", _live("Connect the site")),
-        C("DatabaseCard.tsx", "Put it live", "in the question after one of the three buttons above: does it. It cannot be undone from FORGE.",
-          lambda now: _card(now) or ("nothing can go live now" if now.problem or not (now.can_push or now.waiting and now.linked) else "")),
-        C("DatabaseCard.tsx", "Not now", "in that question: nothing is sent.", _card),
+        C("DatabaseCard.tsx", "Put it live", "in the question after one of the three buttons above: does it. It cannot be undone from FORGE.", _go),
+        C("DatabaseCard.tsx", "Not now", "in that question: nothing is sent.", _go),
         C("DatabaseCard.tsx", "Open the project in Supabase", "shows the saved data: orders, sign-ups and so on.", _opened),
         C("DatabaseCard.tsx", "Disconnect Supabase", "asks first.", _linked),
         C("DatabaseCard.tsx", "Disconnect", "in that question: FORGE loses access for all of this person's sites. Projects, data and live sites stay.", _linked),
@@ -203,7 +206,7 @@ SCREENS: dict[str, list[Control]] = {
         C("ForgotForm.tsx", "Email", "a field."),
         C("ForgotForm.tsx", "Send reset link", "sends a link that works once, for {RESET_MINUTES} minutes."),
         C("CheckEmail.tsx", "Send the link again", "at most {MAILS} emails an hour."),
-        C("ConfirmEmail.tsx", "Confirm my email", "on the page that the email opens."),
+        C("ConfirmEmail.tsx", "Confirm my email", "on the page that the email opens. After it, sign in."),
         C("ResetForm.tsx", "New password", "a field."),
         C("ResetForm.tsx", "Repeat new password", "a field."),
         C("ResetForm.tsx", "Save and sign in", "saves it and signs out every other device."),

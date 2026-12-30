@@ -65,17 +65,21 @@ def _database(run: dict) -> dict | None:
         return None
 
 
-def _guide(run: dict, data: dict | None) -> str:
-    """The guide to FORGE for the person who asks, as things are now."""
-    project = db.one("SELECT * FROM projects WHERE id = ?", run["project_id"])
-    user = db.one("SELECT * FROM users WHERE id = ?", run["user_id"])
+def now_of(project: dict, user: dict, data: dict | None) -> guide.Now:
+    """What the guide needs to know about a person and their site. test/test_guide.py draws the screens from the same three."""
     now = guide.Now(team=bool(user["is_team"]), builds_left=accounts.builds_left(user), built=bool(project["built"]),
                     published=bool(project["published_url"]), known=data is not None)
     if data:
         account = data["supabase"]
         now = replace(now, has_database=data["has_database"], supabase=account["available"], linked=account["linked"], project=bool(account["dashboard"]),
                       waiting=len(data["pending"]), can_push=data["can_push"], problem=bool(data["problem"]))
-    return guide.text(now)
+    return now
+
+
+def _guide(run: dict, data: dict | None) -> str:
+    """The guide to FORGE for the person who asks, as things are now."""
+    return guide.text(now_of(db.one("SELECT * FROM projects WHERE id = ?", run["project_id"]),
+                             db.one("SELECT * FROM users WHERE id = ?", run["user_id"]), data))
 
 
 def _facts(run: dict, data: dict | None) -> str:
