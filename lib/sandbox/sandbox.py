@@ -36,6 +36,9 @@ PROTECTED = {"package.json", "package-lock.json", "vite.config.ts", "tsconfig.js
              "src/lib/utils.ts", "src/vite-env.d.ts"}
 _GIT = ["git", "-c", "user.name=Builder", "-c", "user.email=builder@localhost", "-c", "core.autocrlf=false",
         "-c", "commit.gpgsign=false"]
+# The test copy of a site (start_preview) never gets the owner's live database (plans/tests-plan.md). Vite takes these empty values
+# before the ones in .env.local, so that file stays as it is and the normal build keeps the connection.
+NO_DATABASE = {"VITE_SUPABASE_URL": "", "VITE_SUPABASE_PUBLISHABLE_KEY": ""}
 IMAGES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif", ".ico")         # files that are not text
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
 
@@ -200,7 +203,8 @@ class Sandbox:
     def install(self, packages: list[str]) -> ExecResult:
         raise NotImplementedError
 
-    def start_preview(self) -> str:
+    def start_preview(self, database: dict[str, str] = NO_DATABASE) -> str:
+        """The running site's address. `database`: the connection values it gets, a test database's or none."""
         raise NotImplementedError
 
     def stop(self) -> None:
@@ -214,6 +218,7 @@ class LocalSandbox(Sandbox):
     def __init__(self, project_id: str, root: Path | None = None):
         super().__init__(project_id, root)
         self._server: subprocess.Popen | None = None
+        self._database: dict[str, str] = NO_DATABASE
 
     def _open(self) -> None:
         modules = self.root / "node_modules"
@@ -240,15 +245,18 @@ class LocalSandbox(Sandbox):
             os.rmdir(modules) if sys.platform == "win32" else modules.unlink()
         return self.exec(["npm", "install", "--no-audit", "--no-fund", *packages], timeout=600)
 
-    def start_preview(self) -> str:
+    def start_preview(self, database: dict[str, str] = NO_DATABASE) -> str:
         if self._server and self._server.poll() is None and self.preview_url:
-            return self.preview_url
+            if self._database == database:
+                return self.preview_url
+            self.stop()
+        self._database = database
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         self._server = subprocess.Popen(
             self._command(["npm", "run", "dev", "--", "--host", "127.0.0.1", "--port", str(port), "--strictPort"]),
-            cwd=self.root, env=build_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            cwd=self.root, env={**build_env(), **database}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL)
         if not _wait_for_port(port):
             self.stop()
@@ -288,6 +296,8 @@ class DockerSandbox(Sandbox):
         command = ["run", "-d", "--name", self.name, "--memory", self.memory, "--cpus", self.cpus,
                    "--pids-limit", "512", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
                    "-p", f"127.0.0.1::{PREVIEW_PORT}", "--label", f"builder.project={self.project_id}"]
+        for name in NO_DATABASE:                     # the container's own command is the dev server
+            command += ["-e", f"{name}="]
         if self.network:
             command += ["--network", self.network]
         if self.runtime:
@@ -311,7 +321,8 @@ class DockerSandbox(Sandbox):
             raise SandboxError(f"could not write {rel} in the container: {done.output.strip()[-200:]}")
 
     def exec(self, command: list[str], timeout: float = 300) -> ExecResult:
-        return self._docker("exec", "-w", "/app", self.name, *command, timeout=timeout)
+        connected = ["env", *(part for name in NO_DATABASE for part in ("-u", name))]      # a build keeps .env.local's values
+        return self._docker("exec", "-w", "/app", self.name, *connected, *command, timeout=timeout)
 
     def install(self, packages: list[str]) -> ExecResult:
         done = self.exec(["npm", "install", "--no-audit", "--no-fund", *packages], timeout=600)
@@ -321,8 +332,10 @@ class DockerSandbox(Sandbox):
                 (self.root / rel).write_text(text, encoding="utf-8", newline="\n")
         return done
 
-    def start_preview(self) -> str:
+    def start_preview(self, database: dict[str, str] = NO_DATABASE) -> str:
         """The container's own command is the dev server; this only finds the port Docker gave it."""
+        if database != NO_DATABASE:                  # shortcut: needs a second container; add it when FORGE runs sites in Docker
+            raise SandboxError("sites that run in Docker cannot use a test database yet")
         self._open()
         out = self._docker("port", self.name, str(PREVIEW_PORT)).output.strip().splitlines()
         port = int(out[0].rsplit(":", 1)[1]) if out and ":" in out[0] else 0

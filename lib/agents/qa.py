@@ -17,6 +17,7 @@ import json
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field
 
@@ -59,6 +60,7 @@ class QaReport:
     judge_fixes: list[str] = field(default_factory=list)
     problem: str = ""                                      # QA itself could not run (browser missing, site down)
     access: list[str] = field(default_factory=list)        # Phase 2: access rules that did not hold in the database
+    untested: list[str] = field(default_factory=list)      # what the site does with its database and no test could try
 
     @property
     def steps_passed(self) -> int:
@@ -97,7 +99,25 @@ def describe(step: Step) -> str:
         return f'{step.action} {step.role} "{step.name}"'
     if step.action == "fill":
         return f'fill "{step.label}"'
+    if step.action == "expect_data":
+        return f"expect_data {step.table} {step.change}"
     return f'expect_text "{step.text}"'
+
+
+# What a list offers and what a field holds is on the page for a visitor, and Playwright does not count it as visible text.
+_IN_A_FIELD = """text => [...document.querySelectorAll('select, input:not([type=password]):not([type=hidden]), textarea')].some(e => e.checkVisibility()
+  && (e.tagName === 'SELECT' ? [...e.options].map(o => o.text) : [e.value]).some(v => v.toLowerCase().includes(text.toLowerCase())))"""
+
+
+def _fill(field, value: str) -> None:
+    """Type, or choose in a list, or tick a box: whatever this field takes."""
+    kind = field.evaluate("e => e.tagName === 'SELECT' ? 'list' : e.type === 'checkbox' || e.type === 'radio' ? 'box' : ''", timeout=STEP_TIMEOUT_MS)
+    if kind == "list":
+        field.select_option(value, timeout=STEP_TIMEOUT_MS)          # by its value or its visible text
+    elif kind == "box":
+        field.set_checked(value.strip().lower() not in ("", "no", "false", "off"), timeout=STEP_TIMEOUT_MS)
+    else:
+        field.fill(value, timeout=STEP_TIMEOUT_MS)
 
 
 def run_step(page, base: str, step: Step) -> str | None:
@@ -109,9 +129,13 @@ def run_step(page, base: str, step: Step) -> str | None:
         elif step.action == "click":
             page.get_by_role(step.role, name=step.name).first.click(timeout=STEP_TIMEOUT_MS)
         elif step.action == "fill":
-            page.get_by_label(step.label).first.fill(step.value or "", timeout=STEP_TIMEOUT_MS)
+            _fill(page.get_by_label(step.label).first, step.value or "")
         elif step.action == "expect_text":
-            expect(page.get_by_text(step.text).first).to_be_visible(timeout=STEP_TIMEOUT_MS)
+            try:                     # any one that shows: the first may be in a closed menu
+                expect(page.get_by_text(step.text).filter(visible=True).first).to_be_visible(timeout=STEP_TIMEOUT_MS)
+            except AssertionError:
+                if not page.evaluate(_IN_A_FIELD, step.text):
+                    raise
         elif step.action == "expect_role":
             expect(page.get_by_role(step.role, name=step.name).first).to_be_visible(timeout=STEP_TIMEOUT_MS)
         elif step.action == "expect_url":
@@ -162,6 +186,35 @@ def _launch(p, **options):
     raise last
 
 
+def may_request(base: str, method: str, url: str, database: str = "") -> bool:
+    """While FORGE tests a site, its pages may ask their own address for anything and other addresses only for reading (fonts,
+    pictures, public data). Supabase is refused also for reading: customers' rows would end up in the Judge's pictures. `database`: the address of FORGE's own test database, when the site uses one."""
+    if url == base or url.startswith(base + "/") or (database and url.startswith(database + "/")):
+        return True
+    host = urlsplit(url).hostname or ""
+    return method in ("GET", "HEAD") and not host.endswith((".supabase.co", ".supabase.in"))
+
+
+def safe_context(browser, base: str, refused: set[str], database: str = "", **options):
+    """A browser window for the generated site at `base` that can save nothing outside it. Refused addresses go in `refused`."""
+    def check(route):
+        if may_request(base, route.request.method, route.request.url, database):
+            route.continue_()
+        else:
+            refused.add(route.request.url)
+            route.abort()
+    context = browser.new_context(service_workers="block", **options)     # a service worker's requests skip the check
+    context.route(re.compile(f"^(?!{re.escape(base)}/)"), check)
+    # Never connected to the real server. Not closed: ws.close() in here freezes the browser.
+    context.route_web_socket(re.compile(f"^(?!{re.escape(base.replace('http', 'ws', 1))}/)"), lambda ws: None)
+    return context
+
+
+def _from_refusal(refused: set[str], text: str, url: str = "") -> bool:
+    """An error that only says that `safe_context` refused a request: not a mistake in the site."""
+    return bool(refused) and (url in refused or "Failed to fetch" in text)
+
+
 # Photos further down load only when a visitor scrolls: load them now, or the screenshots show empty boxes.
 _LOAD_PHOTOS = """() => Promise.race([new Promise(r => setTimeout(r, 5000)), Promise.all([...document.images].map(i => {
   i.loading = 'eager'; return i.decode().catch(() => {}) }))]).then(() => null)"""
@@ -186,11 +239,14 @@ def browse(base: str, tests: list[Test], routes: list[str], axe: str = "") -> tu
         with sync_playwright() as p:
             browser = _launch(p)
             try:
-                context = browser.new_context(viewport=DESKTOP)
+                refused: set[str] = set()
+                context = safe_context(browser, base, refused, viewport=DESKTOP)
                 errors: list[str] = []
                 def watch(page):
-                    page.on("console", lambda m: errors.append(m.text[:200]) if m.type == "error" else None)
-                    page.on("pageerror", lambda e: errors.append(f"page crashed: {str(e)[:200]}"))
+                    page.on("console", lambda m: errors.append(m.text[:200])
+                            if m.type == "error" and not _from_refusal(refused, m.text, m.location.get("url", "")) else None)
+                    page.on("pageerror", lambda e: None if _from_refusal(refused, str(e))
+                            else errors.append(f"page crashed: {str(e)[:200]}"))
                 for test in tests:
                     page = context.new_page()
                     watch(page)
@@ -225,14 +281,18 @@ def runtime_errors(base: str, routes: list[str], limit: int = 5) -> list[str]:
             browser = _launch(p)
             try:
                 for route in routes[:3]:
-                    page = browser.new_page(viewport=DESKTOP)
-                    page.on("console", lambda m, r=route: found.append(f"{r}: {m.text[:200]}")
-                            if m.type == "error" and "Failed to load resource" not in m.text else None)
-                    page.on("pageerror", lambda e, r=route: found.append(f"{r}: the page crashed: {str(e)[:200]}"))
+                    refused: set[str] = set()
+                    context = safe_context(browser, base, refused, viewport=DESKTOP)
+                    page = context.new_page()
+                    page.on("console", lambda m, r=route, blocked=refused: found.append(f"{r}: {m.text[:200]}")
+                            if m.type == "error" and "Failed to load resource" not in m.text
+                            and not _from_refusal(blocked, m.text, m.location.get("url", "")) else None)
+                    page.on("pageerror", lambda e, r=route, blocked=refused: None if _from_refusal(blocked, str(e))
+                            else found.append(f"{r}: the page crashed: {str(e)[:200]}"))
                     page.goto(base + route, wait_until="networkidle", timeout=15000)
                     if not page.evaluate("document.body.innerText.trim().length"):
                         found.append(f"{route}: the page is blank, nothing is shown")
-                    page.close()
+                    context.close()
             finally:
                 browser.close()
     except Error:

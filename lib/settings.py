@@ -58,6 +58,8 @@ MAIL_FROM = os.getenv("MAIL_FROM", "")                           # empty: SMTP_U
 SANDBOX = os.getenv("BUILDER_SANDBOX", "local")                  # local | docker
 PREVIEW_IDLE_MINUTES = _int("BUILDER_PREVIEW_IDLE_MINUTES", 15)
 CHECK_DB_URL = os.getenv("BUILDER_CHECK_DB_URL", "")             # Phase 2: a Postgres the checks may create databases in
+# The program that answers a generated site like Supabase does, in front of a test database (plans/testdb-plan.md)
+POSTGREST = os.getenv("BUILDER_POSTGREST") or str(DATA / "bin" / ("postgrest.exe" if os.name == "nt" else "postgrest"))
 # Phase 2, the live demo: the team's own Supabase project. The connection string is a secret (full access); the URL
 # and the publishable key are public and are what a site's browser code uses.
 TEAM_DB_URL = os.getenv("BUILDER_TEAM_DB_URL", "")

@@ -4,7 +4,7 @@ the two pauses, and that an evaluation arm is only a config."""
 import json
 import pytest
 from lib.models import gateway
-from lib.agents import codemap, planner, prompts, qa
+from lib.agents import codemap, datatest, planner, prompts, qa
 from lib.models.config import AgenticConfig, Agents, single_agent
 from lib.orchestrator import pipeline
 from lib.orchestrator.pipeline import Context, advance, run_once
@@ -333,3 +333,30 @@ def test_a_site_with_data_is_built_in_two_stints_database_first(world, monkeypat
     world.reports = [report(True)]
     run_once("A private notes app", world.ctx(AgenticConfig(backend=True, backend_split=False)))
     assert len(turns()) == 1
+
+
+def tried(*failed, untested=()):
+    return datatest.DataReport([qa.TestResult(f"d{n}", name, False, 1, 2, "add to notes: refused") for n, name in enumerate(failed)], [], list(untested))
+
+
+@pytest.mark.parametrize("answers, turns, says", [
+    ([tried(untested=["live updates", "read notes (src/pages/Home.tsx)"])], 1, "Not tested: live updates, read notes."),
+    ([tried("Add a note"), tried()], 2, ""),
+    ([tried("Add a note"), tried("Add a note")], 2, "This does not work with the database yet"),            # one repair, then the owner hears it
+])
+def test_a_change_to_a_site_with_data_is_tried_in_the_test_database(world, monkeypatch, answers, turns, says):
+    monkeypatch.setattr(datatest, "check", lambda box, left: answers.pop(0))
+    world.route = planner.Route(kind="edit")
+    world.box.write_file("supabase/migrations/20260101000000_notes.sql", "-- nothing here: the Gate tries real SQL\n")
+    world.model(*TURN, *(fix_turn(1) if turns == 2 else []))
+    state = run_once("Make the title bigger", world.ctx(AgenticConfig(backend=True), has_site=True))
+    assert state["status"] == "done" and answers == [] and sum(e["kind"] == "turn_start" for e in world.log.events) == turns
+    assert (says in state["summary"]) if says else state["summary"] == "A bakery page."
+    assert "refused" not in state["summary"] and "src/" not in state["summary"]
+
+
+def test_a_change_to_a_site_without_data_needs_no_database(world, monkeypatch):
+    monkeypatch.setattr(datatest, "check", lambda *a: pytest.fail("there is nothing to try"))
+    world.route = planner.Route(kind="edit")
+    world.model(*TURN)
+    assert run_once("Make the title bigger", world.ctx(AgenticConfig(backend=True), has_site=True))["status"] == "done"

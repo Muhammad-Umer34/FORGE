@@ -1,5 +1,68 @@
 # Work log
 
+## 2026-12-30: FORGE tries everything a site does with its data in a test database (branch `feat/memory`)
+
+- Before, nothing checked whether a site's data was really saved. Now the running site is used in a real browser with a throwaway database, through
+  PostgREST 14.18 (`data/bin/`, not in git) and a small sign-in program (`lib/backend/testdb.py`, B-046, `plans/testdb-plan.md`).
+- `lib/agents/datatest.py` lists every place in the code that adds, reads, changes or deletes data, calls a database function or signs people up, in or
+  out. The Planner's model writes the browser steps, and a program looks in the database for the result. The access rules are tried through the same API.
+- It runs in the test rounds of a new site, and in a new step `check_data` after each change to a site with data (one repair, then the owner is told).
+  What no test could try is named as not tested.
+- Each test starts from the same rows, and accounts can be marked as administrator the way an owner would do it in Supabase.
+- `expect_text` in the browser tests now also sees list options and field values, and skips hidden copies of a text.
+- Checks: 431 server tests pass. In `test/test_datatest.py` a small site is broken in six ways (add, read, change, delete, function, no row saved) and its
+  rules in two; each is found.
+- Real model, on copies of old sites: Olive Lane's order is refused (`orders_owner_id_fkey`); Cravv's guests cannot follow an order (no permission to read
+  `orders`), and deleting a menu item that was ordered is refused; Fresh Table's sign-up cannot add the reward membership (`id` is null).
+- Real model, two new sites: a habit tracker (6:48 minutes, $0.030) and a dog salon with bookings (7:54 minutes, $0.036). In the versions FORGE kept, all data
+  tests pass. At the salon the fix for a reviewer's finding broke the booking form; the new test saw it and FORGE kept the version before it.
+- The habit tracker's build reported "sign up" as not tested: the test looked in `auth.users` and was thrown away. Repaired; on a copy of the site sign-up is
+  now tried and passes.
+- Known issues:
+  - The broken old sites are not repaired; only copies were tested.
+  - The tests are written by a model, so two runs on one site can differ. One run on Cravv missed the guest's order page; the prompt was made stricter after it.
+  - A test may add rows the owner has to add by hand. The salon's booking form needs a service in the database, and its migrations add none.
+  - A blocking finding of the reviewer that is left after the last round is still not told to the owner.
+  - Each thing is tried once with good values. Emails, live updates, uploads, sign-in with another company and the Docker sandbox are not tried.
+  - A check takes about one to two minutes the first time for sites like these, when the tests are written.
+
+## 2026-12-30: FORGE's tests cannot reach a live database (branch `feat/memory`)
+
+- Before, the test copy of a site read `.env.local`, so tests used the owner's real Supabase project. A sent form would have saved a fake row, and a page
+  that saves when it opens did so after every change, also a small one.
+- `start_preview` now starts the test copy with empty connection values (`NO_DATABASE` in `lib/sandbox/sandbox.py`). `.env.local` is not changed, and the
+  normal build, so the preview and the published site, keeps the connection (B-045, `plans/tests-plan.md`).
+- `safe_context` in `lib/agents/qa.py` opens every browser window FORGE tests a generated site in. Other addresses can only be read, Supabase not even that,
+  and WebSockets are never connected. What it refuses is not reported as an error of the site.
+- The Judge and the Builder's browser check are told that the database is off on purpose.
+- New: `test/test_isolation.py`, a real browser and a local server in the place of Supabase that writes down each request. With any one of the three parts
+  taken out it fails.
+- Checks: 411 server tests pass. The browser checks open Olive Lane without errors and with its photos. No AI calls were made.
+- Known issues: the tests cannot see whether an order is really saved (that needs a test database, the next step), or errors that only come with real data.
+  The Docker sandbox was tested only by its commands. Whether the Judge follows its new sentence has not been tried with the real model.
+
+## 2026-12-30: live test with the real model, bugs found and not fixed (branch `feat/memory`)
+
+- A full site was built (Olive Lane, a restaurant with orders and an owner page) and the new chat was used on it. AI cost of all tests: about $0.11.
+- Worked: the build (6:39 minutes, 19 of 19 test steps), 58 of 58 guide questions with no invented name, buttons under answers, follow-ups, Undo, Stop,
+  the refusal of a second build while one runs, and the phone view. Sorting: 53 of 60 right, and no miss started a build for a question or a FORGE action.
+- Known issues, sites that save data:
+  - Olive Lane's orders cannot be saved on a live database. They are sent to the test user of `seed.sql`, and the seed is not sent to a live project.
+    Tried on a local database without the seed: the insert is refused. A chat request to fix it was reported as done and the insert is still refused.
+  - The reviewer reported this as blocking. After its one fix round nothing checks the fix, and the owner is not told that a blocking finding is left.
+  - The browser tests pass because they only open pages; none sends an order.
+  - The site has no way to create the owner's account.
+  - Cravv says "Order received!" with no database, and also when the insert fails. An order there cannot be followed from another device.
+- Known issues, FORGE:
+  - A message of only spaces is accepted by the server and starts an edit run.
+  - "i dont like it, take that back" is done as a new edit by the model, not with Undo.
+  - "put it live" is answered only for the database, not for Publish.
+  - The sorter asks back on clear edits ("add a download button for the menu").
+  - An error of the AI provider is shown raw, with account details, and a build that failed because of it still uses a daily build (from the code).
+  - Team accounts see a note about `.env` above a Connect Supabase button that works. On a phone, Details opens out of view after Supabase.
+  - A project's name is the first words of the request, cut off. Cravv's tab title is "New site".
+- Not tried: a connected Supabase account, Publish, daily limits (the account is a team account).
+
 ## 2026-12-30: any message is sorted by what the owner wants, not by known sentences (branch `feat/memory`)
 
 - Before, a message was a new site, an edit or a question, and the actions of FORGE were a few examples typed into the prompt. Now there is a fourth

@@ -2,6 +2,7 @@
 One run of the agentic pipeline, as a small state machine of our own (the plan's flow):
 
     route -> look -> questions -> answers -> plan -> approve -> build -> qa <-> fix (at most qa_rounds) -> keep the best round -> review -> finish
+    a change to a site with data: build -> data <-> fix (once) -> review -> finish
 
 Only the Builder writes code; the Gate, QA and the Reviewer check it. Small edits skip the Planner and QA. Every
 role's switch and model comes from the run's AgenticConfig, so an evaluation arm is only a different config.
@@ -20,7 +21,7 @@ from typing import Literal, TypedDict
 from pydantic import BaseModel, Field
 
 from lib import capture, settings
-from lib.agents import builder, codemap, guide, planner, prompts, qa
+from lib.agents import builder, codemap, datatest, guide, planner, prompts, qa
 from lib.backend.prompts import BUILDER_BACKEND_RULES
 from lib.models import gateway
 from lib.models.config import TASKS, AgenticConfig
@@ -75,6 +76,8 @@ class RunState(TypedDict, total=False):
     best: dict                         # {"sha", "rank", "round"} of the best QA round so far
     tickets: list[str]
     qa: dict                           # the last QA report
+    data: dict                         # {"failed", "untested"}: what the site does with its database (lib/agents/datatest.py)
+    data_rounds: int                   # times the data was tried after a change
     review: dict
     review_rounds: int
     status: str                        # done | failed | answered | cancelled
@@ -348,6 +351,7 @@ def _original(ctx: Context) -> list[bytes]:
 
 
 def check_qa(state: RunState, ctx: Context) -> dict:
+    data: dict = {}
     with ctx.runlog.role("qa"):
         report = qa.run_qa(ctx.sandbox, planner.load_tests(ctx.sandbox), state.get("routes") or ["/"], _request(state),
                            ctx.config.agents.judge, ctx.config.agents.axe, ctx.left(),
@@ -358,6 +362,10 @@ def check_qa(state: RunState, ctx: Context) -> dict:
                 report.access = provider.check_project(ctx.sandbox.root, ctx.sandbox.project_id).access
             except Exception as error:                    # the check database went away: say so, never pass silently
                 report.access = [f"the access rules could not be checked: {str(error)[:200]}"]
+            tried = datatest.check(ctx.sandbox, ctx.left)
+            report.tests += tried.tests
+            report.access, report.untested, data = report.access or tried.access, tried.untested, tried.for_owner()
+            ctx.runlog.add("data_check", ok=not tried.tickets(), tickets=tried.tickets(), untested=tried.untested)
         sha = ctx.sandbox.commit(f"QA round {state['round']}")
         rank = list(report.rank())
         ctx.runlog.add("qa_round", ok=not report.tickets() and not report.problem, round=state["round"], sha=sha,
@@ -365,8 +373,18 @@ def check_qa(state: RunState, ctx: Context) -> dict:
     best = state.get("best")
     reviewed = state.get("review") is not None            # a review fix stays unless it broke a test (the judge is noisy)
     if state["build"]["gate_ok"] and (not best or rank > best["rank"] or (reviewed and rank[0] >= best["rank"][0])):
-        best = {"sha": sha, "rank": rank, "round": state["round"]}
-    return {"qa": report.as_dict(), "best": best, "tickets": report.tickets(), "round": state["round"] + 1}
+        best = {"sha": sha, "rank": rank, "round": state["round"], "data": data}
+    return {"data": data, "qa": report.as_dict(), "best": best, "tickets": report.tickets(), "round": state["round"] + 1}
+
+
+def check_data(state: RunState, ctx: Context) -> dict:
+    """After a change to a site with data: does all of it still save?"""
+    with ctx.runlog.role("qa"):
+        ctx.runlog.add("data_check", "start")
+        tried = datatest.check(ctx.sandbox, ctx.left)
+        ctx.sandbox.commit("Data tests")
+        ctx.runlog.add("data_check", ok=not tried.tickets(), tickets=tried.tickets(), untested=tried.untested)
+    return {"data": tried.for_owner(), "tickets": tried.tickets(), "data_rounds": state.get("data_rounds", 0) + 1}
 
 
 def fix(state: RunState, ctx: Context) -> dict:
@@ -386,7 +404,7 @@ def keep_best(state: RunState, ctx: Context) -> dict:
     if best and best["sha"] != ctx.sandbox.head():
         sha = ctx.sandbox.restore(best["sha"], f"Keep the best QA round ({best['round']})")
         ctx.runlog.add("keep_best", role="qa", ok=True, round=best["round"], sha=best["sha"])
-        return {"build": {**state["build"], "gate_ok": True}, "good": sha}
+        return {"build": {**state["build"], "gate_ok": True}, "good": sha, "data": best.get("data", {})}
     return {}
 
 
@@ -401,6 +419,17 @@ def check_review(state: RunState, ctx: Context) -> dict:
     return {"review": result.model_dump(), "tickets": tickets, "review_rounds": state["review_rounds"] + 1}
 
 
+def _about_data(data: dict) -> str:
+    """What the owner must know about saving: what does not work, and what nobody tried."""
+    lines = []
+    if data.get("failed"):
+        lines.append("This does not work with the database yet. Ask me to fix it before you use the site:\n"
+                     + "\n".join(f"- {name}" for name in data["failed"][:8]))
+    if data.get("untested"):
+        lines.append(f"Not tested: {', '.join(data['untested'][:8])}.")
+    return "".join(f"\n\n{line}" for line in lines)
+
+
 def finish(state: RunState, ctx: Context) -> dict:
     built = state.get("build") or {}
     if not built.get("gate_ok") and state.get("good"):    # a fix broke a site that built: the owner gets the good one
@@ -413,6 +442,7 @@ def finish(state: RunState, ctx: Context) -> dict:
         early = (f"The site builds, but the builder stopped early ({built['reason']}), so the request may be only "
                  "partly done. Check the preview and ask again for anything that is missing.")
         result = {"status": "done", "summary": state.get("summary") or (early if built.get("reason") else "The site was built.")}
+        result["summary"] += _about_data(state.get("data") or {})
         if state.get("controls"):
             now = ctx.now()
             result |= {"summary": f"{result['summary']}\n\n{guide.next_step(state['controls'], now)}", "buttons": guide.buttons("", now, state["controls"])}
@@ -439,11 +469,25 @@ def _after_approve(state: RunState, ctx: Context) -> str:
     return "plan" if state.get("change") else "build"
 
 
+def _has_data(ctx: Context) -> bool:
+    return ctx.config.backend and any(rel.startswith("supabase/migrations/") for rel in ctx.sandbox.list_files())
+
+
 def _after_build(state: RunState, ctx: Context) -> str:
     cfg = ctx.config
+    if state["kind"] == "edit" and state["build"]["gate_ok"] and cfg.agents.qa and _has_data(ctx):
+        return "check_data"
     if state["kind"] == "new_site" and cfg.agents.qa and state["build"]["gate_ok"]:
         return "check_qa"
     return "check_review" if cfg.agents.reviewer and state["build"]["gate_ok"] else "finish"
+
+
+def _after_data(state: RunState, ctx: Context) -> str:
+    if state.get("review") is not None:                   # this was the last look, after the review's fix
+        return "finish"
+    if state["tickets"] and state["data_rounds"] == 1 and ctx.left() > 0:
+        return "fix"
+    return "check_review" if ctx.config.agents.reviewer else "finish"
 
 
 def _after_qa(state: RunState, ctx: Context) -> str:
@@ -454,6 +498,8 @@ def _after_qa(state: RunState, ctx: Context) -> str:
 
 
 def _after_fix(state: RunState, ctx: Context) -> str:
+    if state.get("data_rounds"):                          # a change: its data is tried again
+        return "check_data" if state["build"]["gate_ok"] else "finish"
     if state.get("review") is not None:                   # a fix after the review: QA once more, no more fixes
         tested = state["build"]["gate_ok"] and state.get("qa") and ctx.left() > 0
         return "check_qa" if tested else "finish"
@@ -474,7 +520,7 @@ def _after_review(state: RunState, ctx: Context) -> str:
 STEPS = {"route": (route, _after_route), "answer": (answer, lambda s, c: "end"),
          "look": (look, lambda s, c: "questions"), "questions": (questions, lambda s, c: "answers"), "answers": (answers, lambda s, c: "plan"),
          "plan": (plan, _after_plan), "approve": (approve, _after_approve), "build": (build, _after_build),
-         "check_qa": (check_qa, _after_qa), "fix": (fix, _after_fix), "keep_best": (keep_best, _after_best),
+         "check_qa": (check_qa, _after_qa), "check_data": (check_data, _after_data), "fix": (fix, _after_fix), "keep_best": (keep_best, _after_best),
          "check_review": (check_review, _after_review), "finish": (finish, lambda s, c: "end")}
 MAX_STEPS = 60                         # a guard only: the longest real path is about 20 steps
 

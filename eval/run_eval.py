@@ -76,7 +76,7 @@ def consistency(base: str, routes: list[str], root: Path) -> dict:
             browser = qa._launch(p)
             try:
                 for route in routes:
-                    page = browser.new_page(viewport=qa.DESKTOP)
+                    page = qa.safe_context(browser, base, set(), viewport=qa.DESKTOP).new_page()
                     page.goto(base + route, wait_until="networkidle", timeout=15000)
                     seen = page.evaluate(_LOOK)
                     pages.append(set(seen["colours"]))

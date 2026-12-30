@@ -111,7 +111,8 @@ CHECK = ToolSpec("check", "Run the type checker and the build on the site as it 
 COMPLETE = ToolSpec("complete", "Finish. Accepted only when check passed after your last edit.", CompleteArgs)
 EXPLAIN = ToolSpec("explain", "Say what is going wrong and what you tried.", ExplainArgs)
 BROWSER = ToolSpec("browser_logs", "Open the site in a real browser and get the errors that only show there: a crash, "
-                   "console errors, a blank page.", NoArgs)
+                   "console errors, a blank page. The database is switched off there on purpose, so "
+                   "\"not connected\" is right.", NoArgs)
 DB_QUERY = ToolSpec("db_query", "Run one read-only SELECT on the site's database, built fresh from your migrations "
                     "and seed.sql. Shows up to 20 rows.", QueryArgs)
 FIND_PHOTO = ToolSpec("find_photo", "Search free stock photos. Lists up to 5 with a number and a description; saves "

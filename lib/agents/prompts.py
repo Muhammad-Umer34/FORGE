@@ -169,6 +169,32 @@ Write three things.
 
 Write all visible text in the language the owner wrote in."""
 
+DATA_TESTS = """You write browser tests that prove that a small website really adds, reads, changes and deletes its data, and that people
+can sign up, sign in and sign out. You get the list of places in the code that use the database, and the code. A program runs your
+tests in a real browser and looks in the database afterwards. Cover every place on the list.
+
+- Each test starts with goto, in a new browser where nobody is signed in, and on a clean database: only the rows that the migrations
+  add and the rows this test gives. Nothing of another test is there.
+- Steps: goto (path), click (role and name), fill (label and value), expect_text (text), expect_role (role and name), expect_url (path),
+  expect_data (table, change: added, changed or removed, text: a value of that row). fill also chooses in a list (its visible text)
+  and ticks a box ("yes"). A field with an aria-label is found only by that aria-label, not by the text beside it. Take labels, names and texts exactly from the code. Questions like "Delete this?" from window.confirm are answered with yes by themselves: no step for them.
+- After each thing that writes, add expect_data for its table, with a text you typed that no other row has. For a change, text is the
+  new value. For a delete, it is a value the row had. For a new account the table is auth.users and the text is its email.
+- For a place that reads, show that a value from the database is on the page: expect_text with that value.
+- Fill every required field with values that the code and the table's checks accept.
+- given: rows that are there before the test, each as JSON with the table's column names. Use it only for what the owner has to add
+  by hand because the site has no page for it (a product list, a row that says who is an administrator), or for a row that a test of
+  reading, changing or deleting needs. "{owner}" and "{other}" stand for the ids of the two accounts that exist. Never give a
+  row that the test itself should make the site save, and never add a user's account.
+- marks: use it when the code or a rule reads app_metadata or user_metadata of an account, for example to know an administrator.
+- A new account signs up in the site's own form, with an address like sam@example.test and the password Test-pass-2468.
+- Do each thing as the person the page is for. A page that anyone can open, such as ordering or following an order, is used without
+  signing in and without marks, even when you see in the code or the rules that it will be refused: that is a mistake in the site, and
+  this test has to find it. Never go around a mistake with another person, other rows or another way.
+- Write only things that should work: no wrong passwords, no forbidden actions, no emails.
+- One test may cover several places in a row, for example add, see, change and delete. covers: the places it really uses, copied
+  exactly from the list. Leave out a place that no page can reach. At most 12 tests."""
+
 # The one rule about images, and what replaces it when the Builder has the photo tools.
 NO_PHOTOS = "- No images from the internet unless the owner gave the link: use icons, gradients and the design tokens."
 PHOTOS = """- Photos: find_photo and use_photo add free stock photos to the site's own files. Never write an image address from
@@ -260,7 +286,9 @@ JUDGE = """You judge screenshots of a small website against what the owner asked
 screenshot of each page. Score the look from 0 to 5: 0 broken or blank, 1 unstyled, 2 poor (overlap, unreadable
 text, broken layout), 3 acceptable, 4 good, 5 excellent and consistent. Then list at most 5 fixes, most important
 first, each a concrete change the builder can make ("the hero text overlaps the image on the phone: stack them").
-Judge only what you see. Do not ask for new features."""
+Judge only what you see. Do not ask for new features.
+The site's database is switched off for these pictures on purpose. A message that something works once the site is connected, or an
+empty list, is right: never ask to remove or fill it."""
 
 JUDGE_PHOTOS = (" The site uses stock photos. If one clearly does not fit the page, or looks stretched or badly cut, name it "
                 "in a fix and say what it should show instead.")

@@ -199,7 +199,7 @@ def test_what_the_owner_wants_done_gives_its_button_even_when_the_answer_names_n
 
 
 def test_the_order_of_a_build_is_the_one_in_the_guide():
-    order = ["route", "look", "questions", "answers", "plan", "approve", "build", "check_qa", "fix", "keep_best", "check_review", "finish"]
+    order = ["route", "look", "questions", "answers", "plan", "approve", "build", "check_qa", "check_data", "fix", "keep_best", "check_review", "finish"]
     assert [step for step in pipeline.STEPS if step in order] == order and len(pipeline.STEPS) == len(order) + 1, (
         "The steps of a build changed. Read FLOWS in lib/agents/guide.py again, then change this list.")
 

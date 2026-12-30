@@ -13,9 +13,7 @@ databases in (BUILDER_CHECK_DB_URL). It gives the database the roles Supabase gi
 service_role) and `auth.uid()`, and acts as each user the way Supabase's API does: `SET ROLE` plus the request's
 JWT claims. So Row Level Security and grants are tested for real.
 
-shortcut: no Supabase API in front of it, so the generated app's own sign-in does not run against this database.
-          The plan's spike (slim Supabase stack or Neon, measured on the demo server) decides that part; the checks
-          here do not change when it is chosen, because they talk to Postgres.
+The running site cannot use this database by itself: lib/backend/testdb.py puts Supabase's API in front of one.
 """
 import re
 from contextlib import contextmanager

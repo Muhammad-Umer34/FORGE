@@ -93,12 +93,18 @@ The Builder writes the database first and the pages second. The Details tab of s
 who can see and change the data.
 
 What is tested, and what is not: the database rules are tried for real (each rule as a visitor and as two users, and
-again with faults planted on purpose). The pages are tested as a visitor sees them. Signing up and saving through the
-pages is not tested by a program, because a new site is not connected to a Supabase project yet: the preview shows a
-short notice instead, until the database is put live.
+again with faults planted on purpose). Then the running site is used in a real browser with a throwaway test database: every
+place in its code that adds, reads, changes or deletes data, calls a database function, or signs people up, in or out. FORGE looks in
+the database for the result, and names what no test could try. This runs for a new site and after every change to a site with data.
+Emails, live updates, file uploads and sign-in with another company's account are not in the test database.
 
-**Going live.** The check database has no Supabase API in front of it, so sign-up and saved data work only once the
-site is connected to a real Supabase project. There are two ways.
+The test database needs PostgREST, the program Supabase itself uses for data. Get version 14.18 for your system from
+<https://github.com/PostgREST/postgrest/releases/tag/v14.18> and put the program in `data/bin/` (or set `BUILDER_POSTGREST` to its
+path). On Windows it uses files of the installed PostgreSQL. Without it, sites are still built and the result says that saving was not tested.
+The preview shows a short notice until the database is put live.
+
+**Going live.** The test databases are dropped after each test, so for visitors sign-up and saved data work only once
+the site is connected to a real Supabase project. There are two ways.
 
 *The owner's own Supabase account.* In the Details tab the owner presses "Connect Supabase", approves FORGE, reads the
 SQL and presses "Put the database live". FORGE creates a free project for the site in that account. The server needs an

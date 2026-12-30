@@ -8,6 +8,7 @@ A build is a run: POST makes it and puts it in the queue, the events stream show
 import io
 import json
 import logging
+import threading
 import time
 import uuid
 import zipfile
@@ -23,7 +24,7 @@ from lib.orchestrator import pipeline
 from lib.api import activity, publish
 from lib.auth import accounts as auth
 from lib.auth import links, mailer
-from lib.backend import connect, hosted, provider
+from lib.backend import connect, hosted, provider, testdb
 from lib.models import gateway
 from lib.models.config import AgenticConfig, Agents, single_agent
 from lib.queue import worker
@@ -34,6 +35,7 @@ MAX_MESSAGE = 4400                 # 4000 in the studio's box, and its "Website 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    threading.Thread(target=testdb.clear_leftovers, daemon=True).start()
     worker.start()
     yield
 

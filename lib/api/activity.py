@@ -11,6 +11,8 @@ STAGES = ("understand", "plan", "build", "test", "review")       # the steps sho
 
 
 def stage_of(event: dict) -> str:
+    if event["kind"] == "data_check":          # also part of a change, which has no "test" step
+        return "build" if event["name"] == "start" else ""
     return {"router": "understand", "reader": "understand", "planner": "plan", "builder": "build", "gate": "build", "qa": "test",
             "reviewer": "review"}.get(event["role"], "")
 
@@ -68,6 +70,12 @@ def describe(event: dict) -> str:
         serious = sum(1 for v in r.get("axe") or [] if v.get("impact") in ("serious", "critical"))
         return (f"Test round {p.get('round', 0) + 1}: {r.get('steps_passed', 0)} of {r.get('steps_total', 0)} test steps "
                 f"passed{look}, {serious} serious accessibility problem(s)")
+    if kind == "data_check":
+        if name == "start":
+            return "Trying everything the site saves, in a test database"
+        if len(p.get("untested") or []) == 1 and p["untested"][0].startswith("everything"):
+            return "The saved data could not be tested"
+        return "Tried everything the site saves: it works" if event["ok"] else f"Tried what the site saves: {len(p.get('tickets') or [])} thing(s) do not work"
     if kind == "keep_best":
         return f"Kept the best version (from test round {p.get('round', 0) + 1})"
     if kind == "review":

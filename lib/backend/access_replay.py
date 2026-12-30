@@ -49,6 +49,8 @@ def _verdict(op: str, response: httpx.Response) -> tuple[bool | None, str]:
     status = response.status_code
     if status in (401, 403) or (isinstance(body, dict) and body.get("code") == "42501"):
         return False, f"refused ({status})"
+    if op == "insert" and isinstance(body, dict) and body.get("code") == "23505":
+        return True, "the row was accepted (it only clashed with an existing one)"
     if op == "insert" and status == 201:
         return True, "row added"
     if op != "insert" and status == 200 and isinstance(body, list):
@@ -89,7 +91,7 @@ def run_replay(
                 sample[owner_column] = user_a_id
             return http.post(url, json=sample, headers={**headers, "Prefer": "return=minimal"})
         # Update and delete always aim at A's rows. Tables without an owner column aim at rows like the sample.
-        target = {owner_column: f"eq.{user_a_id}"} if owner_column else {k: f"eq.{v}" for k, v in sample.items()}
+        target = {owner_column: f"eq.{user_a_id}"} if owner_column else {k: f"eq.{v}" for k, v in sample.items() if isinstance(v, (str, int))}
         if not target:
             return "no owner column and no sample row, so there is no row to aim at"
         headers["Prefer"] = "return=representation"
