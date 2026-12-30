@@ -1,5 +1,32 @@
 # Work log
 
+## 2026-12-30: any message is sorted by what the owner wants, not by known sentences (branch `feat/memory`)
+
+- Before, a message was a new site, an edit or a question, and the actions of FORGE were a few examples typed into the prompt. Now there is a fourth
+  kind, `forge`: something done with a FORGE button, in another service, or not possible in FORGE. It gets an answer with its button and never starts a build.
+- The sorter gets the list of FORGE's controls and limits from the guide (`menu` in `lib/agents/guide.py`), so a new button is known without changing a prompt.
+- The sorter also names the control that is wanted, and a program shows its button, or the step before it: "put the database live" gives Connect Supabase
+  while no account is connected. This works also when the answer itself names no button (B-044).
+- One message can hold both: "make the header blue and publish it" changes the site and then says that Publish is for the owner to press.
+- "Yes, do it" is sorted by what was offered. When a message can equally well be both, the chat asks back.
+- `eval/ask_guide.py` has 60 messages to sort instead of 16, in English, Urdu and Roman Urdu, many with the same words and another meaning.
+- Checks: 400 server tests and 67 studio tests pass, and `tsc` and `eslint` are clean.
+- Known issues: the new sorting has not been tried with the real model, because its key is at the monthly limit until 1 January 2027. The tests only prove
+  what FORGE does after a message is sorted. Run `python eval/ask_guide.py` before relying on it. The list makes each sorting call about 1,200 words longer.
+
+## 2026-12-30: buttons under answers, Connect Supabase after a build, free questions (branch `feat/memory`)
+
+- An answer in the chat now has the real buttons under it: Connect Supabase, Open Details, Open Preview, Open Code, Download zip. A program picks them
+  from the FORGE names the model marked in its answer (`buttons` in `lib/agents/guide.py`) and drops the ones the person cannot use now (B-043). Only the newest
+  answer has buttons. Publishing, undoing and putting a database live never get one: those stay on their own place on the screen.
+- When a site that saves data is ready, Connect Supabase shows under the newest finished build until the account is connected. It is not shown when the
+  site already has a live database, or when the server has no Supabase app.
+- A question no longer uses a build. Questions have a limit of their own, `BUILDER_QUESTIONS_PER_DAY` (100); after it a question uses a build. With no
+  builds left an owner can still ask about an existing site, and a change is answered with "That needs a build" before anything is built.
+- Checks: 390 server tests and 66 studio tests pass, `tsc` and `eslint` are clean, and the browser walk saw all 87 names in the guide with no difference.
+- Known issues: the real model was not asked, because its key is at the monthly limit (it resets on 1 January 2027). So how often the model marks the
+  right name, and so gets the right button, is not measured. With no builds left, a change still costs one small model call to be sorted.
+
 ## 2026-12-30: the screens are checked against the chat's guide (branch `feat/memory`)
 
 - Step 4 of `plans/guide-plan.md`. `app/src/__tests__/guide.test.tsx` draws the site page for 17 kinds of accounts and sites, and checks that what the guide

@@ -42,6 +42,7 @@ PREVIEW_SCHEME = os.getenv("BUILDER_PREVIEW_SCHEME", "http")
 INVITE_CODE = os.getenv("BUILDER_INVITE_CODE", "")               # empty: anyone who reaches the studio may register
 TEAM_EMAILS = {e.strip().lower() for e in os.getenv("BUILDER_TEAM_EMAILS", "").split(",") if e.strip()}
 BUILDS_PER_DAY = _int("BUILDER_BUILDS_PER_DAY", 20)              # per user
+QUESTIONS_PER_DAY = _int("BUILDER_QUESTIONS_PER_DAY", 100)      # per user; after these a question counts as a build
 RUNS_PER_MINUTE = _int("BUILDER_RUNS_PER_MINUTE", 6)             # per user, on the run endpoint
 QUICK_BUILD = False                                              # True: offer "Quick build" on the home page again
 PHOTOS = True                                                    # False: sites are built without photos, as before

@@ -312,6 +312,14 @@ def set_address(user_id: str, project_id: str, address: str) -> bool:
 
 
 # ---------------------------------------------------------------- what the studio and the chat show
+def missing(project_id: str, user_id: str) -> str:
+    """Whether the studio offers "Connect Supabase" for this site: "first", "again" when its pages use a live database already, or "". Asks nobody."""
+    root = settings.PROJECTS / project_id
+    if linked(user_id) or not available() or not any((root / "supabase" / "migrations").glob("*.sql")):
+        return ""
+    return "again" if (root / ".env.local").is_file() else "first"
+
+
 def overview(project_id: str, user: dict, wait: float = 90) -> dict:
     """The state of a site's database, for the studio's Database card and the chat. An owner who connected
     Supabase gets a project of their own; the team's shared project (one site at a time) is for team members who did not

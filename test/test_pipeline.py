@@ -196,10 +196,47 @@ def test_edit_skips_planner_and_qa_and_question_gets_an_answer(world, monkeypatc
     assert "No other code was read" in asked[-1]
 
 
+def test_without_builds_left_only_a_question_goes_on(world, monkeypatch):
+    context = world.ctx(has_site=True)
+    context.builds_left = lambda: 0
+    world.route = planner.Route(kind="edit", ask="Which button?")
+    state = run_once("Make the button blue", context)              # no builder model is set up: a build would fail here
+    assert state["status"] == "answered" and state["kind"] == "question" and "Nothing was changed" in state["summary"]
+    world.route = planner.Route(kind="question")
+    monkeypatch.setattr(gateway, "call_text", lambda *a, **k: ("Use [[Download zip]].", gateway.CallUsage()))
+    context.now = lambda: pipeline.guide.Now(built=True)
+    state = run_once("How do I get the code?", context)
+    assert state["summary"] == 'Use "Download zip".' and state["buttons"] == ["download"]
+
+
+def test_something_done_in_forge_gets_its_button_and_never_starts_a_build(world, monkeypatch):
+    context, asked = world.ctx(has_site=True), []
+    context.builds_left = lambda: 0                                 # and it needs no build
+    context.now = lambda: pipeline.guide.Now(built=True, has_database=True, supabase=True)
+    monkeypatch.setattr(gateway, "call_text", lambda task, system, user, budget_usd=None: (asked.append((system, user)), ("You do that yourself.", gateway.CallUsage()))[1])
+    world.route = planner.Route(kind="forge", controls=["Connect Supabase"])
+    state = run_once("link it to my database", context)             # no builder model is set up: a build would fail here
+    assert (state["status"], state["kind"], state["buttons"]) == ("answered", "question", ["connect_supabase"])
+    assert "it is done with [[Connect Supabase]]" in asked[0][0] and "Picked" not in world.structured
+    world.route = planner.Route(kind="forge")
+    assert run_once("put it on my own domain", context)["buttons"] == [] and "No control of FORGE was found" in asked[1][0]
+
+
+def test_a_change_that_also_asks_for_something_in_forge_does_both(world):
+    world.route = planner.Route(kind="edit", controls=["Download zip", "Publish"])
+    context = world.ctx(has_site=True)
+    context.now = lambda: pipeline.guide.Now(built=True)
+    model = world.model(*TURN)
+    state = run_once('Change "Home" to say hello, then publish and download it', context)
+    assert state["status"] == "done" and state["buttons"] == ["download"]
+    assert 'You also asked for "Download zip", which you do yourself' in state["summary"] and "Right now only team accounts can publish" in state["summary"]
+    assert "Not your work" in str(model.__dict__) or "Not your work" in pipeline._request(state)
+
+
 def test_a_question_about_forge_reads_the_guide_and_never_shows_an_invented_button(world, monkeypatch):
     world.route, replies, asked = planner.Route(kind="question"), [], []
     monkeypatch.setattr(gateway, "call_text", lambda task, system, user, budget_usd=None: (asked.append((system, user)), (replies.pop(0), gateway.CallUsage()))[1])
-    monkeypatch.setattr(pipeline, "_site_code", lambda ctx, question: "[code] <button>Order now</button>")
+    monkeypatch.setattr(pipeline, "_site_code", lambda ctx, question, only_map=False: "[code] <button>Order now</button>")
 
     def ask(question, *answers):
         replies[:], asked[:] = answers, []

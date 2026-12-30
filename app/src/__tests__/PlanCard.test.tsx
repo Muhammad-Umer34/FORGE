@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { RunBlock } from "@/components/RunBlock";
-import type { Run } from "@/lib/types";
+import type { Project, Run } from "@/lib/types";
 
 const RUN: Run = {
   id: "r1",
@@ -29,7 +29,7 @@ const RUN: Run = {
     },
     tests: ["one", "two", "three", "four", "five"],
   },
-  plan_changes_left: 1,
+  plan_changes_left: 1, buttons: [],
   summary: "",
   failure: "",
   result: null,
@@ -49,7 +49,7 @@ function setup(run: Run, reply: Run = { ...run, status: "running", waiting: "" }
   vi.stubGlobal("EventSource", class { addEventListener() {} close() {} });
   const onRun = vi.fn();
   const view = render(
-    <RunBlock run={run} items={[]} isLast canGoBack={canGoBack} onRun={onRun} onActivity={vi.fn()} onRetry={vi.fn()} />,
+    <RunBlock run={run} project={{ id: "p1" } as Project} items={[]} isLast canGoBack={canGoBack} askToConnect={false} onRun={onRun} onActivity={vi.fn()} onOpen={vi.fn()} onRetry={vi.fn()} />,
   );
   return { fetchMock, onRun, user: userEvent.setup(), ...view };
 }

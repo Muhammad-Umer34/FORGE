@@ -5,9 +5,10 @@ import { useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { plural } from "@/lib/format";
 import { deriveStages, isBusy, isLive } from "@/lib/runs";
-import type { Activity, Run, Stage } from "@/lib/types";
+import type { Activity, Project, Run, Stage, Tab } from "@/lib/types";
 import { useRunStream } from "@/lib/useRunStream";
 import { ActivityList } from "./ActivityList";
+import { ChatButtons, ConnectSupabase } from "./ChatButtons";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { ResultCard } from "./ResultCard";
@@ -41,30 +42,37 @@ function workingText(run: Run): string {
 
 export function RunBlock({
   run,
+  project,
   items,
   isLast,
   canGoBack,
   undoTo,
+  askToConnect,
   wide = false,
   foldMessage = false,
   onRun,
   onActivity,
+  onOpen,
   onRetry,
 }: {
   run: Run;
+  project: Project;
   items: Activity[];
-  /** Only the newest request can be tried again. */
+  /** Only the newest request can be tried again, and only the newest answer has buttons. */
   isLast: boolean;
   /** The site can be put back to how this request left it: it is not the version shown now, and nothing is building. */
   canGoBack: boolean;
   /** This request made the version shown now, and this is the request that left the one before it. */
   undoTo?: Run;
+  /** This is the newest finished build of a site that saves data, and it has no database yet. */
+  askToConnect: boolean;
   /** The full-screen conversation, before the site exists. There the header holds "Stop this build". */
   wide?: boolean;
   /** The description the site was built from: long, and read once, so the panel opens with the result instead. */
   foldMessage?: boolean;
   onRun: (run: Run) => void;
   onActivity: (runId: string, item: Activity) => void;
+  onOpen: (tab: Tab) => void;
   onRetry: (run: Run) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
@@ -146,6 +154,12 @@ export function RunBlock({
       )}
 
       {run.status === "done" && <ResultCard run={run} />}
+      {askToConnect && (
+        <div className="flex flex-col items-start gap-2">
+          <p>This site needs a database to save its data. Connect your Supabase account and FORGE sets one up there.</p>
+          <ConnectSupabase project={project} />
+        </div>
+      )}
 
       {foldMessage && (
         <details>
@@ -193,6 +207,7 @@ export function RunBlock({
           {run.summary}
         </p>
       )}
+      {isLast && <ChatButtons run={run} project={project} onOpen={onOpen} />}
 
       <ErrorNote>{error}</ErrorNote>
       {!wide && isBusy(run.status) && <StopBuild run={run} onRun={onRun} />}

@@ -127,10 +127,23 @@ def user_of(token: str | None) -> dict | None:
                   _hash(token), db.now())
 
 
-def builds_left(user: dict) -> int | None:
-    """How many builds the user may still start today (UTC); None for a team account, which has no limit."""
+def _today(user: dict, before: str = "") -> tuple[int, int]:
+    """The user's requests today (UTC), and how many of them were questions. `before`: only the ones older than this request."""
+    found = db.one("SELECT COUNT(*) AS n, COALESCE(SUM(json_extract(state, '$.kind') IS 'question'), 0) AS questions FROM runs WHERE user_id = ? "
+                   "AND created_at >= ? AND (? = '' OR rowid < (SELECT rowid FROM runs WHERE id = ?))",
+                   user["id"], datetime.now(timezone.utc).strftime("%Y-%m-%d"), before, before)
+    return found["n"], found["questions"]
+
+
+def builds_left(user: dict, before: str = "") -> int | None:
+    """How many builds the user may still start today; None for a team account, which has no limit. A question is not
+    a build, until the day's questions are used up."""
     if user["is_team"]:
         return None
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    used = db.one("SELECT COUNT(*) AS n FROM runs WHERE user_id = ? AND created_at >= ?", user["id"], today)["n"]
-    return max(0, settings.BUILDS_PER_DAY - used)
+    requests, questions = _today(user, before)
+    return max(0, settings.BUILDS_PER_DAY - requests + min(questions, settings.QUESTIONS_PER_DAY))
+
+
+def may_ask(user: dict) -> bool:
+    """Whether a question is still free today."""
+    return bool(user["is_team"]) or _today(user)[1] < settings.QUESTIONS_PER_DAY

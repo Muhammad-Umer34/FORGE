@@ -122,7 +122,8 @@ def push(studio, project_id, approval):  # noqa: F811
 
 
 def test_an_owner_connects_and_puts_the_database_live_in_their_own_account(studio, supabase, site):  # noqa: F811
-    before = card(studio, site)
+    before, offer = card(studio, site), lambda: studio.get(f"/api/projects/{site}").json()["project"]["connect"]
+    assert offer() == "first"
     assert before["supabase"] == {"available": True, "linked": False, "dashboard": ""} and not before["can_push"]
     assert push(studio, site, "").status_code == 403
 
@@ -133,6 +134,7 @@ def test_an_owner_connects_and_puts_the_database_live_in_their_own_account(studi
     row = db.one("SELECT * FROM supabase_links")
     assert "access-" not in json.dumps(row) and "refresh-" not in json.dumps(row)    # stored encrypted
 
+    assert offer() == ""
     seen = card(studio, site)
     assert seen["can_push"] and seen["sql"] == [{"name": FIRST, "sql": "CREATE TABLE notes (id int);"}]
     assert not supabase.projects                                                     # looking creates nothing
@@ -152,6 +154,8 @@ def test_an_owner_connects_and_puts_the_database_live_in_their_own_account(studi
     assert push(studio, site, card(studio, site)["approval"]).json()["just_applied"] == [SECOND]
     assert len(supabase.projects) == 1 and [m["name"] + ".sql" for m in supabase.sent] == [FIRST, SECOND]
     assert supabase.auth_config == {"mailer_autoconfirm": False}
+    studio.post("/api/supabase/disconnect")
+    assert offer() == "again"
 
 
 def test_only_the_sql_that_was_shown_is_sent_and_only_when_it_passes(studio, supabase, site, monkeypatch):  # noqa: F811

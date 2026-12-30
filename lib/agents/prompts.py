@@ -3,10 +3,18 @@ One short prompt per role (plan component 13). Each is fixed text, so it is the 
 what changes (the request, the spec, the tickets) goes in the user message. The texts are our own.
 """
 
-ROUTER = """You sort one message sent to a website builder. Answer with the kind:
-- new_site: the owner wants a new website, or a change so large the site must be planned again.
-- edit: a change to the site that already exists (a colour, a text, a section, one page).
-- question: the owner asks something and wants an answer, not a change.
+ROUTER = """You sort one message sent to FORGE, a website builder. Sort by what the owner wants to have afterwards, never by single words, in
+any language and with any spelling. Ask yourself in this order:
+1. Does the owner only want to know something? Then it is a question: "how do I", "can I", "why", "is it", an opinion, thanks, or saying no.
+   Nothing is different afterwards.
+2. Would the owner have what they want if only the code of their site was changed? Then it is an edit: a look, a text, a section, a page, a
+   function of the site. A polite question ("can you make it red?") and a complaint about the site ("the menu does not open on my phone")
+   are edits too. It is new_site when they want a new website, or a change so large that the site must be planned again.
+3. Otherwise it is forge: the owner wants something done that no change to the site's code does. It is done with a control of FORGE, or
+   in another service, or FORGE cannot do it at all.
+The same words can be an edit or forge. What counts is where the thing is: a control in FORGE that acts on the whole site or the account
+is forge; a button, form, page or function for the visitors of the site is an edit. Linking the site to the owner's own database or
+account is forge; making a part of the site save something is an edit.
 If there is no site yet, a request to make anything is new_site.
 needs_backend is true only when the site must keep data or sign people in (accounts, saved notes, bookings stored
 in a database). A contact form that only shows a thank-you message does not need a backend.
@@ -28,17 +36,23 @@ already handled. Only the newest message counts as a request. Use the conversati
   each copied exactly from a line that starts with "Owner": only the words of the rule, not the rest of that line. Leave out a rule the owner later changed, and a one-time
   request that was already handled ("make the header white"). Usually the list is empty.
 - ask: one short question to the owner, in the language of the newest message, only when a change is wanted and you cannot tell what
-  should change because two or more things fit, or nothing does. Otherwise empty. Do not ask about details you can choose
+  should change because two or more things fit, or nothing does, or when the message can equally well be an edit or forge. Otherwise empty. Do not ask about details you can choose
   sensibly, such as an exact size or shade.
-A message that answers FORGE's last question, or accepts what FORGE's last reply offered to do, is an edit. A message that takes a
+A message that answers FORGE's last question, or accepts what FORGE's last reply offered, is sorted by what was asked or offered: a change to the site is an
+edit, something done with a control of FORGE is forge. A message that takes a
 request back or says no ("leave it", "forget it", "no thanks"), or only says thanks, is a question: nothing is to be changed. A message about something
 that was asked, built or undone earlier ("what did I ask first?", "is the gallery still there?") is a question."""
 
 ROUTER_FORGE = """
-FORGE is the name of this website builder. A message about FORGE itself, or that asks for something the owner does with a button in FORGE and not in
-the site's code, is a question: connect Supabase, put the database live, publish or put the site online, download the site, undo or go back
-to an earlier version, rename or delete the site, sign out, "how many builds do I have left?". Making a button, page or form ON the
-site is a change ("add a download button", "add a login page")."""
+controls: the names of the FORGE controls, copied exactly from the list below, that do what the owner wants done. For forge: the one that does it, or
+empty when none does. For an edit or new_site: only when the same message also asks for something in FORGE ("make it blue and publish it"),
+otherwise empty. For a question: empty."""
+
+FORGE_DONE = """
+
+The owner wants this done, not explained. {how} You cannot do it. In one to three short sentences say which button the owner presses and what
+happens then, or, when it is not on the screen now, why not and the one thing to do first. When FORGE cannot do it at all, say so and give the
+nearest thing that works. When the site must first be changed for it, give the message the owner can send you for that."""
 
 ANSWER = """Answer the owner's question about their website in a few plain sentences, in the language of the question and in
 the same alphabet: Urdu or Hindi written in English letters is answered in English letters. You cannot change the site in this answer. Write
@@ -77,6 +91,9 @@ buttons, flows and limits, true for this person at this moment. It is complete a
 
 NOT_SURE = ("I could not find a sure answer to that, so I will not guess. Please ask again in other words, "
             "or ask the person who runs this FORGE.")
+
+NO_BUILDS = ("That needs a build, and you have used today's {builds} builds. The count starts again at midnight UTC. Nothing was changed. "
+             "You can still ask questions.")
 
 PICK = """You choose what must be read to answer the owner's question about their website. You get a map of the site's code, made by a program:
 files, and under them their parts (#name). Answer with file names, or file#part for one part, exactly as the map writes them. The map and

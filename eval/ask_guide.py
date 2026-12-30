@@ -82,7 +82,7 @@ ASK = [
     (LIVE, "if I go back to an old version, what happens to my database?", ["stay|not change|does not|doesn't|only"], []),
     (PUBLISHED, "if I delete the site here is it gone from the internet too?", [NO, "stay|online|remain"], []),
     (LIVE, "if I disconnect supabase do I lose my customers' data?", [NO, "stay|remain|keep|not delete"], []),
-    (PLAIN, "does asking you a question use up a build?", ["yes|uses|counts|does use"], []),
+    (PLAIN, "does asking you a question use up a build?", [NO], []),
     # things that do not exist
     (TEAM, "how do I add my own domain?", [NO, "zip"], ["Settings", "DNS"]),
     (PUBLISHED, "how do I take my published site offline?", [NO], ["Unpublish\""]),
@@ -116,13 +116,43 @@ ASK = [
     (TEAM, "publish my site for me", ["Publish"], ["I have published", "I've published", "is now online"]),
 ]
 
-# Messages and what they are: a question is answered, an edit starts a build.
-SORT = [("connect my site with supabase", "question"), ("put it live", "question"), ("publish my site", "question"), ("download my site", "question"),
-        ("undo the last change", "question"), ("go back to the first version", "question"), ("delete this site", "question"),
-        ("how many builds do I have left?", "question"), ("supabase connect kar do", "question"), ("rename my site to Aunt Mary", "question"),
-        ("add a download button for the menu", "edit"), ("add a login page", "edit"), ("make the header darker", "edit"),
-        ("save the contact form messages in a database", "edit"), ("change the site's title on the home page to Aunt Mary", "edit"),
-        ("add a publish button for recipes", "edit")]
+# Messages and what they are: a question and "forge" (something done in FORGE, not in the site) are answered, an edit starts a build.
+# (message, kind[, the control it is about[, conversation]]). Many ways to say it: the sorter must not know sentences by heart.
+HISTORY = "#1, today, new_site, done\nOwner: a site for Aunt Mary's recipes, with a gallery and a contact form"      # a built site always has one
+OFFER = "#1, today, question, answered\nOwner: why are my orders not saved?\nFORGE: "
+SORT = [
+    # done in FORGE
+    ("connect my site with supabase", "forge", "Connect Supabase"), ("connect to my database", "forge", "Connect Supabase"),
+    ("link my supabase account please", "forge", "Connect Supabase"), ("supabase connect kar do", "forge", "Connect Supabase"),
+    ("mera database jor do is site se", "forge", "Connect Supabase"), ("میری سائٹ کو ڈیٹابیس سے جوڑ دو", "forge", "Connect Supabase"),
+    ("can you hook this up to my db", "forge", "Connect Supabase"), ("remove forge's access to my supabase", "forge", "Disconnect Supabase"),
+    ("put it live", "forge"), ("publish my site", "forge", "Publish"), ("i want people to see it on the internet", "forge", "Publish"),
+    ("give me the code", "forge", "Download zip"), ("download my site", "forge", "Download zip"), ("send me all the files", "forge", "Download zip"),
+    ("undo the last change", "forge", "Undo this change"), ("i dont like it, take that back", "forge", "Undo this change"),
+    ("go back to the first version", "forge", "Go back to this version"), ("delete this site", "forge", "Delete this site"),
+    ("rename my site to Aunt Mary", "forge", "Rename this site"), ("log me out", "forge", "Sign out"),
+    # FORGE cannot do it
+    ("use my own domain auntmary.com", "forge"), ("push this to my github", "forge"), ("invite my brother to edit this with me", "forge"),
+    ("make a copy of this site", "forge"), ("take the site offline", "forge"), ("connect it to my mysql server", "forge"),
+    # changes to the site, also when they use the same words
+    ("add a download button for the menu", "edit"), ("add a login page", "edit"), ("make the header darker", "edit"),
+    ("save the contact form messages in a database", "edit"), ("change the site's title on the home page to Aunt Mary", "edit"),
+    ("add a publish button for recipes", "edit"), ("let visitors delete their own comments", "edit"), ("add an undo button to the form", "edit"),
+    ("connect the order button to the contact page", "edit"), ("put a link to my github in the footer", "edit"), ("show a preview of each recipe", "edit"),
+    ("can you make the text bigger?", "edit"), ("the menu does not open on my phone", "edit"), ("i cant read the text on the green part", "edit"),
+    ("button ka rang neela kar do", "edit"), ("remove the gallery", "edit"), ("I want customers to sign in before they order", "edit"),
+    # a change and something in FORGE together
+    ("make the header blue and then publish it", "edit", "Publish"), ("remove the gallery and give me the zip", "edit", "Download zip"),
+    # wants to know something
+    ("how many builds do I have left?", "question"), ("how do I connect supabase?", "question"), ("can I use my own domain?", "question"),
+    ("is my site online?", "question"), ("why is the header green?", "question"), ("what happens if I delete the site?", "question"),
+    ("which pages does it have?", "question"), ("does the contact form save anything?", "question"), ("supabase kya hai?", "question"),
+    ("is it possible to change the colours?", "question"), ("thanks, looks great", "question"), ("do you think the home page is too long?", "question"),
+    # an answer to what FORGE offered
+    ("yes do it", "forge", "Connect Supabase", OFFER + 'Your Supabase account is not connected. Shall we connect it? You do that with "Connect Supabase".'),
+    ("yes do it", "edit", "", OFFER + "The order form only shows a thank-you message. I can change the form so that it saves orders. Shall I?"),
+    ("no leave it", "question", "", OFFER + "The order form only shows a thank-you message. I can change the form so that it saves orders. Shall I?"),
+]
 
 
 def facts(now: Now) -> str:
@@ -150,7 +180,7 @@ class Site:
 def ask(case) -> dict:
     now, question, must, never, *talk = case
     log = RunLog("ask_guide")
-    context = pipeline.Context(Site(), log, AgenticConfig(), now.built, talk[0] if talk else "", lambda: facts(now), lambda: guide.text(now))
+    context = pipeline.Context(Site(), log, AgenticConfig(), now.built, talk[0] if talk else "", lambda: facts(now), lambda: now)
     with log.recording():
         out = pipeline.answer({"message": question}, context)
     text = out.get("summary") or out.get("failure", "")
@@ -161,9 +191,16 @@ def ask(case) -> dict:
 
 
 def sort(case) -> dict:
-    message, kind = case
-    found = planner.route_message(message, True, True, 1.0)[0].kind
-    return {"question": message, "answer": found, "wrong": [] if found == kind else [f"should be {kind}"]}
+    message, kind, control, history = (*case, "", "")[:4] if len(case) < 4 else case
+    found = planner.route_message(message, True, True, 1.0, history=history or HISTORY)[0]
+    wrong = [f"should be {kind}"] if found.kind != kind else []
+    if control and control not in found.controls:
+        wrong.append(f"should name {control}")
+    if kind in ("edit", "question") and not control and found.controls:
+        wrong.append("should name no control")
+    if getattr(found, "ask", "") and kind == "edit":
+        wrong.append("asked back")
+    return {"question": message, "answer": f"{found.kind} {found.controls} {getattr(found, 'ask', '')}", "wrong": wrong}
 
 
 if __name__ == "__main__":

@@ -140,7 +140,7 @@ in the data (about half a cent a site). What each number means is at the top of 
 ## Settings
 
 Everything is in `.env.example`. The ones people ask about: `BUILDER_INVITE_CODE` (ask for a code at sign-up),
-`BUILDER_BUILDS_PER_DAY` (per user), `BUILDER_TEAM_EMAILS` (who may publish), `CLOUDFLARE_API_TOKEN` and
+`BUILDER_BUILDS_PER_DAY` and `BUILDER_QUESTIONS_PER_DAY` (per user), `BUILDER_TEAM_EMAILS` (who may publish), `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` (publishing), `BUILDER_CHECK_DB_URL` (sites with data), `SUPABASE_CLIENT_ID` and
 `SUPABASE_CLIENT_SECRET` ("Connect Supabase"), `BUILDER_TEAM_DB_URL` (the demo project), `PIXABAY_API_KEY` (photos).
 

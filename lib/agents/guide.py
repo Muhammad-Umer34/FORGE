@@ -180,7 +180,7 @@ SCREENS: dict[str, list[Control]] = {
         C("DetailsPane.tsx", "Download full log", "in Details: a file with every step, useful to report a problem.", _unbuilt),
     ],
     "Site page, Details tab, the database card \"This site saves data\"": [
-        C("DatabaseCard.tsx", "Connect Supabase", "opens Supabase, where the person approves FORGE and picks one organization on the free plan. Then they come back here.", _connect),
+        C("DatabaseCard.tsx", "Connect Supabase", "opens Supabase, where the person approves FORGE and picks one organization on the free plan. Then they come back here. Until the site has a database, the same button is in the chat under the newest finished build.", _connect),
         C("DatabaseCard.tsx", "See the exact SQL that will be sent", "shows the waiting database changes.", _sql),
         C("DatabaseCard.tsx", "Put the database live", "asks first, then sends the waiting changes. The first time it also creates a free Supabase project, which takes a few minutes.", _live("Put the database live")),
         C("DatabaseCard.tsx", "Use the team's project instead", "for team accounts: the same, in the team's shared project.", _live("Use the team's project instead")),
@@ -222,6 +222,8 @@ LEFT_OUT = {
     ("BuildForm.tsx", "Starting..."): "a button while it works",
     ("StopBuild.tsx", "Stopping..."): "a button while it works",
     ("StudioHeader.tsx", "Publishing..."): "a button while it works",
+    **{("ChatButtons.tsx", name): "under an answer (see `buttons`): a second way to something that is listed"
+       for name in ("Connect Supabase", "Open Details", "Open Preview", "Open Code", "Download zip")},
     ("page.tsx", "Try again"): "only when the page could not load",
     ("Studio.tsx", "Try again"): "only when the page could not load",
     ("Studio.tsx", "Back to all sites"): "only when the page could not load",
@@ -268,7 +270,7 @@ FLOWS = """\
 
 CONNECTED = """\
 - One request at a time per site, and one on the whole server. Others wait in line, also questions.
-- Each account has {BUILDS_PER_DAY} builds a day, counted again from midnight UTC. New sites, changes, questions, undoing and trying again each use one. Team accounts have no limit.
+- Each account has {BUILDS_PER_DAY} builds a day, counted again from midnight UTC. New sites, changes, undoing and trying again each use one. Questions do not, up to {QUESTIONS_PER_DAY} a day; after that a question uses a build too. Without builds left a person can still ask, but not change the site. Team accounts have no limit.
 - A Supabase connection belongs to the person and covers all their sites. Each site gets its own project in it.
 - "Account connected" and "database live" are two steps. Before the second one the site saves nothing in a database.
 - A change that needs new tables waits on the database card until the person puts it live.
@@ -312,7 +314,7 @@ _MARK = re.compile(r"\[\[(.+?)\]\]")
 
 def _fill(words: str) -> str:
     from lib.auth import accounts
-    for name, value in {"FULL_BUILD": FULL_BUILD, "CHANGE": CHANGE, "BUILDS_PER_DAY": settings.BUILDS_PER_DAY,
+    for name, value in {"FULL_BUILD": FULL_BUILD, "CHANGE": CHANGE, "BUILDS_PER_DAY": settings.BUILDS_PER_DAY, "QUESTIONS_PER_DAY": settings.QUESTIONS_PER_DAY,
                         "RESET_MINUTES": links.LIFETIME["reset"].seconds // 60, "MAILS": links.PER_HOUR, "WRONG_PASSWORDS": accounts.WRONG_PASSWORDS}.items():
         words = words.replace("{%s}" % name, str(value))
     return words
@@ -340,9 +342,17 @@ def text(now: Now) -> str:
                  f"What FORGE cannot do (it has no button for these):\n{cannot}\n\nCost, data and help:\n{APPROVED}")
 
 
+def menu() -> str:
+    """What FORGE itself does and cannot do, for sorting a message: the same for everyone."""
+    lines = [f"- {c.name.replace('{}', 'N')}: {c.does}" for controls in SCREENS.values() for c in controls if c.hidden(Now()) is not None
+             and not c.does.startswith(("in that question", "an example"))]            # "To-do app" is an example, not something FORGE does
+    return _fill("The controls of FORGE:\n" + "\n".join(lines) + "\n\nFORGE cannot do these, so asking for one is forge with no control:\n" +
+                 "\n".join(f"- {what}" for what, _, _ in IMPOSSIBLE))
+
+
 # ---------------------------------------------------------------- the names in an answer
 def _plain(name: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"\d+|\{\}|\bN\b", "#", name)).strip(" .:\"'").casefold()
+    return re.sub(r"\s+", " ", re.sub(r"\d+|\{\}|\bN\b", "#", name)).strip(" .:\"'[]").casefold()
 
 
 _NAMES = {_plain(c.name) for controls in SCREENS.values() for c in controls}
@@ -351,6 +361,41 @@ _NAMES = {_plain(c.name) for controls in SCREENS.values() for c in controls}
 def invented(answer: str, site: str = "") -> list[str]:
     """The marked names that FORGE does not have. A name from the site's own code was marked by mistake and is real."""
     return [name for name in dict.fromkeys(_MARK.findall(answer)) if _plain(name) not in _NAMES and name not in site]
+
+
+def _controls() -> dict[str, Control]:
+    return {_plain(c.name): c for controls in SCREENS.values() for c in controls}
+
+
+def real(names: list[str]) -> list[str]:
+    """The names a model gave, as they are on the screen, without the ones FORGE does not have."""
+    known = _controls()
+    return list(dict.fromkeys(known[_plain(name)].name for name in names if _plain(name) in known))
+
+
+def next_step(names: list[str], now: Now) -> str:
+    """For a request that was built and also asked for something in FORGE: what the owner still does."""
+    known = _controls()
+    return " ".join(f'You also asked for "{name}", which you do yourself in the studio.' + (f" Right now {why}." if (why := known[_plain(name)].hidden(now)) else "")
+                    for name in names)
+
+
+# The buttons that can be shown under an answer: by the name in the answer, or by the part of the screen the name is in.
+_BUTTONS = {"Connect Supabase": "connect_supabase", "Download zip": "download", "Preview": "open_preview", "Code": "open_code", "Details": "open_details",
+            "PreviewPane.tsx": "open_preview", "DetailsPane.tsx": "open_details", "DatabaseCard.tsx": "open_details"}
+
+
+def buttons(answer: str, now: Now, wanted: list[str] = ()) -> list[str]:
+    """The real buttons for what the owner wants done and for the names in an answer, without the ones this person cannot use now. Each only opens
+    something: what goes live, is published or is deleted stays behind its own question on the screen."""
+    known, found = _controls(), []
+    for name in [*wanted, *_MARK.findall(answer)]:
+        control = known.get(_plain(name))
+        if control and control.hidden(now) and control.file == "DatabaseCard.tsx":        # the next step on that card is another button
+            control = known["details" if _connect(now) else "connect supabase"] if not _card(now) else None
+        if control and control.hidden(now) == "" and (button := _BUTTONS.get(control.name) or _BUTTONS.get(control.file)):
+            found.append(button)
+    return list(dict.fromkeys(found))
 
 
 def unmarked(answer: str) -> str:

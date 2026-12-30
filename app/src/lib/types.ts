@@ -48,6 +48,8 @@ export type Run = {
   summary: string;
   failure: string;
   result: RunResult | null;
+  /** What an answer named and the owner can use: shown as buttons under the newest answer. */
+  buttons: ("connect_supabase" | "open_details" | "open_preview" | "open_code" | "download")[];
   requests: number;
   tokens: number;
   cost_usd: number;
@@ -55,6 +57,9 @@ export type Run = {
   created_at: string;
   finished_at: string;
 };
+
+/** The three views of a finished site. */
+export type Tab = "preview" | "code" | "details";
 
 export type Stage = "understand" | "plan" | "build" | "test" | "review";
 
@@ -77,6 +82,8 @@ export type Project = {
   created_at: string;
   updated_at: string;
   last_status: RunStatus | "";
+  /** Only on the site's own page. "first": the site saves data and has no database yet. "again": the connection to Supabase ended. */
+  connect?: "" | "first" | "again";
 };
 
 export type User = {

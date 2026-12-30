@@ -5,15 +5,13 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, errorText } from "@/lib/api";
 import { isBusy } from "@/lib/runs";
-import type { Activity, NewRun, Project, Run, User } from "@/lib/types";
+import type { Activity, NewRun, Project, Run, Tab, User } from "@/lib/types";
 import { CodePane } from "./CodePane";
 import { Conversation } from "./Conversation";
 import { DetailsPane } from "./DetailsPane";
 import { PreviewPane } from "./PreviewPane";
 import { StudioHeader } from "./StudioHeader";
 import { Button, ErrorNote, Loading, PageMessage } from "./ui";
-
-type Tab = "preview" | "code" | "details";
 
 const TABS: { value: Tab; label: string }[] = [
   { value: "preview", label: "Preview" },
@@ -34,6 +32,7 @@ export function Studio() {
   const [chatOpen, setChatOpen] = useState(true);
   // Requests whose end we have already reacted to, so the site is refreshed once per finished request.
   const settled = useRef(new Set<string>());
+  const site = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -92,6 +91,11 @@ export function Studio() {
     [id, handleRun],
   );
 
+  function openTab(next: Tab) {
+    setTab(next);
+    site.current?.scrollIntoView({ block: "start" });      // on a small screen the site is below the chat
+  }
+
   if (!project || !user) {
     return (
       <PageMessage>
@@ -128,12 +132,14 @@ export function Studio() {
   const wide = !project.built;
   const conversation = (
     <Conversation
+      project={project}
       runs={runs}
       activity={activity}
       wide={wide}
       onRun={handleRun}
       onActivity={handleActivity}
       onStart={startRun}
+      onOpen={openTab}
     />
   );
 
@@ -180,7 +186,7 @@ export function Studio() {
             {conversation}
           </section>
 
-          <section aria-label="Your site" className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <section ref={site} aria-label="Your site" className="flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="flex items-center gap-5.5 border-b border-line bg-white px-5">
               <div role="group" aria-label="Site views" className="mr-auto flex gap-5.5">
                 {TABS.map(({ value, label }) => (

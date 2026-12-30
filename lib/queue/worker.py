@@ -59,7 +59,7 @@ def _history(run: dict) -> str:
 def _database(run: dict) -> dict | None:
     """The state of the site's database and of the person's Supabase account. None: it could not be read."""
     try:
-        return connect.overview(run["project_id"], db.one("SELECT * FROM users WHERE id = ?", run["user_id"]), wait=8)
+        return connect.overview(run["project_id"], _user(run), wait=8)
     except Exception:
         traceback.print_exc()
         return None
@@ -76,10 +76,8 @@ def now_of(project: dict, user: dict, data: dict | None) -> guide.Now:
     return now
 
 
-def _guide(run: dict, data: dict | None) -> str:
-    """The guide to FORGE for the person who asks, as things are now."""
-    return guide.text(now_of(db.one("SELECT * FROM projects WHERE id = ?", run["project_id"]),
-                             db.one("SELECT * FROM users WHERE id = ?", run["user_id"]), data))
+def _user(run: dict) -> dict:
+    return db.one("SELECT * FROM users WHERE id = ?", run["user_id"])
 
 
 def _facts(run: dict, data: dict | None) -> str:
@@ -146,7 +144,8 @@ def run_one(run: dict) -> None:
                      "Nothing was deleted: you can go to any other version in the same way."}
         else:
             state = advance(state, Context(sandbox, log, config, has_site, _history(run), lambda: _facts(run, database()),
-                                           lambda: _guide(run, database())), save)
+                                           lambda: now_of(db.one("SELECT * FROM projects WHERE id = ?", run["project_id"]), _user(run), database()),
+                                           lambda: accounts.builds_left(_user(run), before=run_id)), save)
         status = "waiting" if state.get("waiting") else state.get("status") or "failed"
         if status == "done":                       # the folder served as the preview must match the final files
             built = sandbox.exec(["npm", "run", "build"], timeout=300)

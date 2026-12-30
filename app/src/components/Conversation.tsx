@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { errorText } from "@/lib/api";
 import { isBusy, toBuildMode } from "@/lib/runs";
-import type { Activity, NewRun, Run } from "@/lib/types";
+import type { Activity, NewRun, Project, Run, Tab } from "@/lib/types";
 import { RunBlock } from "./RunBlock";
 import { Button, ErrorNote } from "./ui";
 
@@ -11,19 +11,23 @@ const NEAR_BOTTOM_PX = 120;
 
 /** `wide`: the whole screen, for the one request that builds the site. Otherwise the panel beside the finished site. */
 export function Conversation({
+  project,
   runs,
   activity,
   wide,
   onRun,
   onActivity,
   onStart,
+  onOpen,
 }: {
+  project: Project;
   runs: Run[];
   activity: Record<string, Activity[]>;
   wide: boolean;
   onRun: (run: Run) => void;
   onActivity: (runId: string, item: Activity) => void;
   onStart: (request: NewRun) => Promise<void>;
+  onOpen: (tab: Tab) => void;
 }) {
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
@@ -93,14 +97,17 @@ export function Conversation({
             <RunBlock
               key={run.id}
               run={run}
+              project={project}
               items={activity[run.id] ?? []}
               isLast={run === last}
               canGoBack={!inProgress && run.version !== "" && run.version !== current}
               undoTo={run === newest && before?.version !== current ? before : undefined}
+              askToConnect={run === newest && project.connect === "first"}
               wide={wide}
               foldMessage={!wide && run === shownRuns[0] && run.status === "done"}
               onRun={onRun}
               onActivity={onActivity}
+              onOpen={onOpen}
               onRetry={(failed) =>
                 onStart({
                   message: failed.message,

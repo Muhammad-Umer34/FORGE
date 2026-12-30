@@ -283,6 +283,37 @@ def test_quota_cancel_zip_and_publish(studio, monkeypatch):
     assert site.get("/..%2f..%2ft.db", headers={"host": f"p-{project_id}.localhost:8100"}).status_code == 404
 
 
+def test_questions_do_not_use_up_builds(studio, monkeypatch):
+    sign_up(studio)
+    db.run("UPDATE users SET is_team = 0")
+    monkeypatch.setattr(settings, "BUILDS_PER_DAY", 1)
+    monkeypatch.setattr(settings, "QUESTIONS_PER_DAY", 2)
+    monkeypatch.setattr(settings, "RUNS_PER_MINUTE", 50)
+    project_id = studio.post("/api/projects", json={"message": "One", "mode": "quick"}).json()["project"]["id"]
+    drain()
+    left = lambda: studio.get("/api/me").json()["builds_left_today"]
+    ask = lambda **more: studio.post(f"/api/projects/{project_id}/runs", json={"message": "Which pages?", **more})
+    assert left() == 0 and studio.post("/api/projects", json={"message": "Two"}).status_code == 429 and ask(retry=True).status_code == 429
+    for _ in range(2):                                                    # without builds the owner can still ask
+        db.run("UPDATE runs SET status = 'answered', state = ? WHERE id = ?", json.dumps({"kind": "question"}), ask().json()["id"])
+    monkeypatch.setattr(settings, "BUILDS_PER_DAY", 2)
+    assert left() == 1                                                    # the two questions are not builds
+    monkeypatch.setattr(settings, "BUILDS_PER_DAY", 1)
+    assert "today's 1 builds" in ask().json()["detail"]                    # but they have a limit of their own
+    db.run("UPDATE users SET is_team = 1")
+    assert ask().status_code == 200
+
+
+def test_a_request_is_measured_against_the_ones_before_it(studio, monkeypatch):
+    """Two requests sent for the last build: the first gets it, not neither."""
+    sign_up(studio)
+    db.run("UPDATE users SET is_team = 0")
+    monkeypatch.setattr(settings, "BUILDS_PER_DAY", 2)
+    first, last = (studio.post("/api/projects", json={"message": m}).json()["run"]["id"] for m in ("One", "Two"))
+    user = db.one("SELECT * FROM users")
+    assert [auth.builds_left(user, before=first), auth.builds_left(user, before=last), auth.builds_left(user)] == [2, 1, 0]
+
+
 def test_too_many_sign_in_tries_are_slowed(studio):
     for _ in range(10):
         studio.post("/api/auth/login", json={"email": "x@example.com", "password": "nope-nope"})

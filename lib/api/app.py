@@ -246,6 +246,7 @@ def _run_view(run: dict) -> dict:
     view["plan_text"] = state.get("plan", "")
     view["plan_changes_left"] = max(0, 2 - state.get("plans", 0))
     qa = state.get("qa") or {}
+    view["buttons"] = state.get("buttons", [])            # under an answer (guide.buttons)
     view["result"] = {"tests_passed": qa.get("steps_passed"), "tests_total": qa.get("steps_total"),
                       "look_score": qa.get("judge_score"), "qa_rounds": state.get("round", 0),
                       "accessibility_serious": sum(1 for v in qa.get("axe") or [] if v.get("impact") in ("serious", "critical"))
@@ -293,7 +294,9 @@ def _start_run(project_id: str, user: dict, body: RunBody) -> dict:
         raise fail(503, problem)
     if auth.too_many(f"run:{user['id']}", settings.RUNS_PER_MINUTE):
         raise fail(429, "You are starting builds very fast. Wait a minute and try again.")
-    if auth.builds_left(user) == 0:
+    # What a message to an existing site asks for is only known when it has been read: without builds it may still be a question (pipeline.route).
+    may_be_question = not body.retry and db.one("SELECT 1 FROM runs WHERE project_id = ?", project_id) and auth.may_ask(user)
+    if auth.builds_left(user) == 0 and not may_be_question:
         raise fail(429, f"You have used today's {settings.BUILDS_PER_DAY} builds. The count resets at midnight UTC.")
     if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting')", project_id):
         raise fail(409, "This project already has a build in progress. Wait for it to finish, or stop it.")
@@ -339,7 +342,7 @@ def create_project(body: ProjectBody, user: dict = Depends(current_user)) -> dic
 def get_project(project_id: str, user: dict = Depends(current_user)) -> dict:
     project = _own_project(project_id, user)
     runs = db.rows("SELECT * FROM runs WHERE project_id = ? ORDER BY created_at, rowid", project_id)
-    return {"project": _project_view(project), "runs": [_run_view(r) for r in runs]}
+    return {"project": {**_project_view(project), "connect": connect.missing(project_id, user["id"])}, "runs": [_run_view(r) for r in runs]}
 
 
 @app.patch("/api/projects/{project_id}")

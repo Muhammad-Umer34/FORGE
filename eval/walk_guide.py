@@ -103,7 +103,8 @@ def _build(state, ctx):
 
 
 def _answer(state, ctx):
-    return real_answer(state, ctx) if state["message"] in sum(QUESTIONS.values(), []) else {"status": "answered", "summary": "It has one page."}
+    return real_answer(state, ctx) if state["message"] in sum(QUESTIONS.values(), []) else {
+        "status": "answered", "summary": "It has one page.", "buttons": guide.buttons("[[Connect Supabase]] [[Details]] [[Preview]] [[Code]] [[Download zip]]", ctx.now())}
 
 
 pipeline.STEPS = {
@@ -113,6 +114,8 @@ pipeline.STEPS = {
     "approve": pipeline.STEPS["approve"], "build": (_build, lambda s, c: "end")}
 worker.open_sandbox = lambda kind, project: Box(project)
 worker.connect.overview = lambda project_id, user, wait=0: data["now"]
+worker.connect.missing = lambda project_id, user_id: (
+    "" if not (now := data["now"])["has_database"] or now["supabase"]["linked"] or not now["supabase"]["available"] else "again" if now["connected"] else "first")
 api.gateway.key_problem = lambda: ""
 api.publish.publish = lambda project_id: "https://golden-crust.pages.dev"
 api.connect.set_address = lambda *a: True
@@ -256,6 +259,8 @@ def walk(page) -> None:
     look(page, "site", "18-failed")
     message("How many pages does it have?")
     page.get_by_text("It has one page.").wait_for()
+    press("Open Code")
+    expect(look(page, "site", "18-answer-buttons"), "answer", "Open Preview", "Open Details", "Open Code")
     press("Hide chat")
     look(page, "site", "19-chat-hidden")
     press("Show chat")

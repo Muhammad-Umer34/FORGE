@@ -163,6 +163,41 @@ def test_invented_names_are_found_and_marks_are_removed():
     assert guide.unmarked(answer).startswith('Open "Details" and press "Show all 12 steps", then')
 
 
+@pytest.mark.parametrize("answer, now, shown", [
+    ("1. Open [[Details]]. 2. [[Connect Supabase]].", dict(built=True, has_database=True, supabase=True), ["open_details", "connect_supabase"]),
+    ("[[Connect Supabase]] is done. Press [[Put the database live]].", dict(built=True, has_database=True, supabase=True, linked=True, waiting=1, can_push=True), ["open_details"]),
+    ("Only teams can [[Publish]]. Use [[Download zip]].", dict(built=True), ["download"]),
+    ("Press [[Publish]], then [[Undo this change]].", dict(built=True, team=True), []),          # these act at once: the chat never offers them
+    ("Look in [[Preview]] at [[Phone]], and in [[Code]].", dict(built=True), ["open_preview", "open_code"]),
+    ("Later: [[Details]], [[Download zip]].", dict(), []),                                       # nothing is built yet
+    ("Press [[Launch rocket]] or Download zip.", dict(built=True), []),                          # an unknown name, and one that is not marked
+])
+def test_an_answer_gets_only_the_buttons_it_names_and_the_person_can_use(answer, now, shown):
+    assert guide.buttons(answer, guide.Now(**now)) == shown
+
+
+def test_the_sorter_knows_every_control_and_what_forge_cannot_do():
+    """A new button is known to the sorter without anyone adding it to a prompt."""
+    menu = guide.menu()
+    for name in ("Publish", "Connect Supabase", "Undo this change", "Rename this site", "Delete this site"):
+        assert f"- {name}: " in menu
+    assert all(what in menu for what, _, _ in guide.IMPOSSIBLE) and "To-do app" not in menu and "{" not in menu
+    assert guide.real(["publish", "[[Connect Supabase]]", "Launch rocket", "Publish"]) == ["Publish", "Connect Supabase"]
+
+
+@pytest.mark.parametrize("wanted, now, shown", [
+    ("Connect Supabase", dict(supabase=True), ["connect_supabase"]),
+    ("Put the database live", dict(supabase=True), ["connect_supabase"]),                                    # the step before it
+    ("Put the database live", dict(supabase=True, linked=True, can_push=True), ["open_details"]),            # now called "Connect the site"
+    ("Connect Supabase", dict(supabase=True, linked=True, project=True), ["open_details"]),                  # connected already
+    ("Connect Supabase", dict(has_database=False, supabase=True), []),
+    ("Download zip", dict(), ["download"]),
+    ("Publish", dict(team=True), []),
+])
+def test_what_the_owner_wants_done_gives_its_button_even_when_the_answer_names_none(wanted, now, shown):
+    assert guide.buttons("Sure.", guide.Now(**{"built": True, "has_database": True, **now}), [wanted]) == shown
+
+
 def test_the_order_of_a_build_is_the_one_in_the_guide():
     order = ["route", "look", "questions", "answers", "plan", "approve", "build", "check_qa", "fix", "keep_best", "check_review", "finish"]
     assert [step for step in pipeline.STEPS if step in order] == order and len(pipeline.STEPS) == len(order) + 1, (

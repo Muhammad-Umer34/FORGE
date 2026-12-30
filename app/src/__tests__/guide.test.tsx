@@ -12,7 +12,7 @@ vi.mock("next/navigation", () => ({ useParams: () => ({ id: "p1" }) }));
 
 const RUN: Run = {
   id: "r1", project_id: "p1", message: "A bakery site", status: "done", waiting: "", mode: "full", kind: "new_site", version: "v1",
-  queue_position: 0, questions: [], plan: null, plan_changes_left: 1, summary: "One page.", failure: "",
+  queue_position: 0, questions: [], plan: null, plan_changes_left: 1, buttons: [], summary: "One page.", failure: "",
   result: { tests_passed: 9, tests_total: 9, look_score: 4, qa_rounds: 1, accessibility_serious: 0 },
   requests: 0, tokens: 0, cost_usd: 0, seconds: 60, created_at: "", finished_at: "",
 };
@@ -37,7 +37,8 @@ describe("the guide and the site's page", () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => {
       const path = new URL(url).pathname;
       const body = path === "/api/me" ? { can_publish: team, is_team: team }
-        : path === "/api/projects/p1" ? { project: { ...project, preview_url: "http://p-p1.localhost:8100" }, runs }
+        : path === "/api/projects/p1" ? { runs, project: { ...project, preview_url: "http://p-p1.localhost:8100",
+          connect: !database.has_database || !database.supabase.available || database.supabase.linked ? "" : database.connected ? "again" : "first" } }
         : path.endsWith("/activity") ? { run: runs.find((run) => path.includes(run.id)), items: [] }
         : path.endsWith("/database") ? database
         : [];

@@ -42,7 +42,8 @@ class Context:
     has_site: bool = False             # the project already had a built site before this run
     history: str = ""                  # the project's conversation before this run (lib/agents/memory.py)
     facts: Callable[[], str] = lambda: ""                  # what the site's files cannot show; looked up only for a question
-    guide: Callable[[], str] = lambda: guide.text(guide.Now())             # FORGE itself, for the person who asks
+    now: Callable[[], guide.Now] = guide.Now               # the person who asks and their site, for the guide to FORGE
+    builds_left: Callable[[], int | None] = lambda: None   # before this request; None: no limit
 
     def left(self) -> float:
         """What the run may still spend."""
@@ -54,6 +55,8 @@ class RunState(TypedDict, total=False):
     meaning: str                       # the same request made clear from the conversation; "" when it was clear alone
     rules: list[str]                   # what the owner said earlier that applies to this request, in their words
     kind: str                          # new_site | edit | question
+    do: bool                           # a question that asks for something to be done in FORGE
+    controls: list[str]                # the FORGE buttons that do what the owner wants (guide.real)
     needs_backend: bool
     link: str                          # the website the new site should follow, or ""
     look: dict                         # what FORGE learned about it (lib/capture/reader.py)
@@ -79,6 +82,7 @@ class RunState(TypedDict, total=False):
     waiting: str                       # "" | questions | plan: the run waits for the owner
     reply: object                      # the owner's answer to that wait, until the step has used it
     summary: str
+    buttons: list[str]                 # the FORGE buttons to show under an answer
     failure: str
 
 
@@ -90,6 +94,8 @@ def _request(state: RunState) -> str:
         parts.append(f"What this means, from the conversation so far (the owner's words above win if the two disagree):\n{state['meaning']}")
     if state.get("rules"):
         parts.append("The owner said earlier. Follow it in what you change now, and change nothing else because of it:\n" + "\n".join(f"- {rule}" for rule in state["rules"]))
+    if state.get("controls"):
+        parts.append(f"Not your work, and nothing to add to the site for it: the owner does this with FORGE's own buttons: {', '.join(state['controls'])}.")
     return "\n\n".join(parts)
 
 
@@ -118,15 +124,18 @@ def route(state: RunState, ctx: Context) -> dict:
         meaning = getattr(found, "full_request", "").strip()
         meaning = "" if meaning == clean.strip() else meaning
         rules, ask = getattr(found, "rules", []), getattr(found, "ask", "").strip()
-        ctx.runlog.add("route", found.kind, ok=True, needs_backend=found.needs_backend, reason=found.reason,
+        ctx.runlog.add("route", found.kind, ok=True, needs_backend=found.needs_backend, reason=found.reason, controls=found.controls,
                        keys_removed=removed, **({"meaning": meaning, "rules": rules, "ask": ask} if ctx.history else {}))
+        if found.kind in ("edit", "new_site") and ctx.builds_left() == 0:
+            return {"message": clean, "kind": "question", "status": "answered", "summary": prompts.NO_BUILDS.format(builds=settings.BUILDS_PER_DAY)}
         if ask and found.kind != "question":               # a wrong guess costs a whole build, a question costs seconds
             return {"message": clean, "kind": "question", "status": "answered", "summary": ask}
         link = field or (links[0] if links and getattr(found, "follow_link", False) else "")
         if link and found.kind != "new_site":
             ctx.runlog.add("link_skipped", ok=True)
             link = ""
-    return {"link": link, "message": clean, "meaning": meaning, "rules": rules, "kind": found.kind, "needs_backend": found.needs_backend, "base": ctx.sandbox.head(),
+    wants = {"kind": "question", "do": True} if found.kind == "forge" else {"kind": found.kind}      # both get an answer and cost no build
+    return {**wants, "controls": found.controls, "link": link, "message": clean, "meaning": meaning, "rules": rules, "needs_backend": found.needs_backend, "base": ctx.sandbox.head(),
             "round": 0, "review_rounds": 0}
 
 
@@ -135,12 +144,14 @@ class Picked(BaseModel):
     read: list[str] = Field(default_factory=list, description="file names, or file#part, from the map")
 
 
-def _site_code(ctx: Context, question: str) -> str:
+def _site_code(ctx: Context, question: str, only_map: bool = False) -> str:
     """The map of the site and the code that belongs to the question, read now. When the model cannot pick, all of the
     code; when that is too much, the plan."""
     site = codemap.read(ctx.sandbox)
     if not site.text:
         return "There are no site files yet."
+    if only_map:
+        return f"The map of the site:\n{site.text}\n\n[The site's code was not read: the owner wants something done in FORGE.]"
     try:
         found, _ = gateway.call_structured(TASKS["router"], Picked, prompts.PICK, f"{question}\n\nThe map:\n{site.text}", ctx.left(), quick=True)
         if found.about == "forge":
@@ -164,9 +175,13 @@ def answer(state: RunState, ctx: Context) -> dict:
     with ctx.runlog.role("router"):
         try:
             before = f"The conversation so far:\n{ctx.history}\n\n" if ctx.history else ""
-            question = f"The question:\n{state['message']}"
-            code = _site_code(ctx, before + question)
-            system = f"{prompts.ANSWER}{prompts.ANSWER_MEMORY if ctx.history else ''}{prompts.ANSWER_GUIDE}\n\n{ctx.guide()}"
+            question = f"The question:\n{state['message']}" + (f"\nWhat this means:\n{state['meaning']}" if state.get("meaning") else "")
+            controls, do = state.get("controls", []), state.get("do", False)
+            code = _site_code(ctx, before + question, only_map=do)
+            now = ctx.now()
+            system = f"{prompts.ANSWER}{prompts.ANSWER_MEMORY if ctx.history else ''}{prompts.ANSWER_GUIDE}\n\n{guide.text(now)}"
+            if do:
+                system += prompts.FORGE_DONE.format(how=f"In FORGE it is done with {' or '.join(f'[[{c}]]' for c in controls)}." if controls else "No control of FORGE was found for it.")
             asked = f"{before}Facts about the site, checked just now:\n{ctx.facts() or 'none'}\n\n{code}\n\n{question}"
             if all("LATIN" in unicodedata.name(c, "") for c in state["message"] if c.isalpha()):      # Roman Urdu stays Roman Urdu
                 asked += "\n\nThe question is written in Latin letters. If it is in English, answer in English. If it is in another language, such as Urdu, answer in that language, in Latin letters only."
@@ -181,7 +196,7 @@ def answer(state: RunState, ctx: Context) -> dict:
                     text = prompts.NOT_SURE
         except gateway.ModelCallError as error:
             return _fail(ctx, f"The question could not be answered: {str(error)[:200]}")
-    return {"status": "answered", "summary": guide.unmarked(text.strip())}
+    return {"status": "answered", "summary": guide.unmarked(text.strip()), "buttons": guide.buttons(text, now, controls)}
 
 
 def look(state: RunState, ctx: Context) -> dict:
@@ -398,6 +413,9 @@ def finish(state: RunState, ctx: Context) -> dict:
         early = (f"The site builds, but the builder stopped early ({built['reason']}), so the request may be only "
                  "partly done. Check the preview and ask again for anything that is missing.")
         result = {"status": "done", "summary": state.get("summary") or (early if built.get("reason") else "The site was built.")}
+        if state.get("controls"):
+            now = ctx.now()
+            result |= {"summary": f"{result['summary']}\n\n{guide.next_step(state['controls'], now)}", "buttons": guide.buttons("", now, state["controls"])}
     else:
         result = {"status": "failed", "failure": "The site does not build: " + (built.get("reason") or "the check did not pass")}
     ctx.runlog.add("finished", role="run", ok=result["status"] == "done", **result, totals=ctx.runlog.totals())
@@ -486,7 +504,7 @@ def advance(state: RunState, ctx: Context, save: Callable[[RunState], None] = la
     return state
 
 
-KEPT = ("message", "meaning", "rules", "kind", "needs_backend", "link", "look", "look_problem", "answers", "plan", "plan_view", "plans", "routes", "base")
+KEPT = ("message", "meaning", "rules", "kind", "controls", "needs_backend", "link", "look", "look_problem", "answers", "plan", "plan_view", "plans", "routes", "base")
 UNFINISHED = ("The site does not build yet. Call check to see why, and fix it. Then compare the site with the plan in spec/ and finish "
               "every page and section that is missing or only half there.")
 
