@@ -30,6 +30,7 @@ def claude(monkeypatch, tmp_path):
     monkeypatch.setenv("BUILDER_PROVIDER", "claude")
     monkeypatch.setattr(settings, "SPEND_PATH", tmp_path / "spend.db")
     monkeypatch.setattr(gateway, "_BACKOFF", (0, 0))
+    monkeypatch.setitem(gateway._MODELS["providers"]["claude"], "model", "claude-sonnet-5-5")      # the sums below are in its prices
     out = SimpleNamespace(replies=[], sent=[], records=[])
 
     @contextmanager
@@ -58,7 +59,7 @@ def test_a_call_costs_what_the_price_list_says_for_each_kind_of_token(claude):
     assert text == "Hi" and usage.cost_usd == pytest.approx(0.002 + 0.02 + 0.01 + 0.01) == pytest.approx(spend.spent("claude"))
     assert (record.input_tokens, record.cached_tokens, record.cache_write_tokens, record.cost_source) == (105_000, 100_000, 4000, "price_list")
     ask = claude.sent[0]
-    assert ask["model"] == "claude-sonnet-5-5" and ask["output_config"] == {"effort": "low"} and ask["system"] == "Be short." and "cache_control" not in ask
+    assert ask["model"] == "claude-sonnet-5-5" and ask["output_config"] == {"effort": "high"} and ask["system"] == "Be short." and "cache_control" not in ask
 
 
 def test_a_step_of_the_builder_goes_back_as_it_came(claude):
@@ -126,3 +127,11 @@ def test_calls_at_the_same_time_cannot_pass_the_cap_together(claude):
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert len([g for g in got if g]) == 7 and spend.spent("claude") == 7.0                              # a call that never ended counts in full
+
+
+def test_a_long_prompt_has_its_own_price(claude):
+    def cost(tokens):
+        return gateway._price(gateway.CallRecord(**{**vars(gateway._new_record("claude-haiku-5-5", "builder", 1, False)), "input_tokens": tokens,
+                                                    "cached_tokens": tokens - 1000, "cache_write_tokens": 1000, "output_tokens": 1000}), "claude-haiku-5-5")
+    assert cost(100_000) == pytest.approx((99_000 * 0.01 + 1000 * 0.125 + 1000 * 0.5) / 1e6)
+    assert cost(100_001) == pytest.approx((99_001 * 0.05 + 1000 * 0.625 + 1000 * 2.5) / 1e6)

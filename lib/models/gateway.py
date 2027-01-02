@@ -155,9 +155,19 @@ def _cap_reached(cap: float) -> str:
     return f"FORGE has reached its spending limit of ${cap:.2f} for the AI service, so it has stopped. Nothing you made is lost"
 
 
+def _rates(model: str, prompt_tokens: float) -> list[float] | None:
+    """The model's line in the price list; for a long prompt the line "<model> over <tokens>", when there is one."""
+    prices = _MODELS["prices_usd_per_million"]
+    for name, rates in prices.items():
+        start, _, limit = name.partition(" over ")
+        if start == model and limit and prompt_tokens > int(limit):
+            return rates
+    return prices.get(model)
+
+
 def _price(record: CallRecord, model: str) -> float | None:
     """What the record's tokens cost by the price list. None: the model is not in it."""
-    price = _MODELS["prices_usd_per_million"].get(model)
+    price = _rates(model, record.input_tokens)
     if not price:
         return None
     read, write = (price[2], price[3]) if len(price) > 2 else (price[0], price[0])
@@ -191,9 +201,7 @@ def _post(model: str, task: str, body: dict, attempt: int, is_fallback: bool, us
 
 def _hold(model: str, body: dict, cap: float) -> int:
     """Put aside the most this call can cost. A token is two characters or more, and a picture counts by itself."""
-    price, pictures = _MODELS["prices_usd_per_million"].get(model), 0
-    if not price:
-        raise BudgetExceededError(f"There is no price for {model} in models.json, so the spending limit cannot be kept")
+    pictures = 0
 
     def size(part: Any) -> int:
         nonlocal pictures
@@ -205,6 +213,9 @@ def _hold(model: str, body: dict, cap: float) -> int:
         return sum(map(size, part)) if isinstance(part, list) else len(str(part))
 
     tokens = size(body) / 2 + pictures * IMAGE_TOKENS
+    price = _rates(model, tokens)
+    if not price:
+        raise BudgetExceededError(f"There is no price for {model} in models.json, so the spending limit cannot be kept")
     held = spend.hold(provider(), model, (tokens * max(price[0], *price[3:]) + body["max_tokens"] * price[1]) / 1e6, cap)
     if held is None:
         raise BudgetExceededError(_cap_reached(cap))
