@@ -59,7 +59,7 @@ def test_a_call_costs_what_the_price_list_says_for_each_kind_of_token(claude):
     assert text == "Hi" and usage.cost_usd == pytest.approx(0.002 + 0.02 + 0.01 + 0.01) == pytest.approx(spend.spent("claude"))
     assert (record.input_tokens, record.cached_tokens, record.cache_write_tokens, record.cost_source) == (105_000, 100_000, 4000, "price_list")
     ask = claude.sent[0]
-    assert ask["model"] == "claude-sonnet-5-5" and ask["output_config"] == {"effort": "high"} and ask["system"] == "Be short." and "cache_control" not in ask
+    assert ask["model"] == "claude-sonnet-5-5" and ask["output_config"] == {"effort": "medium"} and ask["system"] == "Be short." and "cache_control" not in ask
 
 
 def test_a_step_of_the_builder_goes_back_as_it_came(claude):

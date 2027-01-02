@@ -2,7 +2,7 @@
 
 ## 2027-01-02: Claude Haiku 5.5 for every role (branch `feat/memory`)
 
-- The model in `models.json` is now `claude-haiku-5-5`, at high effort. It costs $0.10 and $0.50 per million tokens in and out, and five times that when the prompt is longer than
+- The model in `models.json` is now `claude-haiku-5-5`, at medium effort. It costs $0.10 and $0.50 per million tokens in and out, and five times that when the prompt is longer than
   100,000 tokens; the price list can now hold such a second price. One word in `models.json` brings Sonnet 5.5 back.
 - The two real builds with Sonnet 5.5 ended well before the change: a yoga studio ($0.58, 8 minutes, 15 of 15 tests, look 4 of 5) and a burger place ($1.01, 11 minutes, 14 of 14, 4 of 5).
 - Known issues found in them: the burger site came out in French for an English request; FORGE's own admin panel and generated files fill most of the diff that the reviewer gets, so it
