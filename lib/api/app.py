@@ -24,7 +24,8 @@ from lib.orchestrator import pipeline
 from lib.api import activity, publish
 from lib.auth import accounts as auth
 from lib.auth import links, mailer
-from lib.backend import connect, hosted, provider, testdb
+from lib.backend import connect, hosted, previews, provider, testdb
+from lib.backend.access_matrix import can_move, has_content
 from lib.models import gateway
 from lib.models.config import AgenticConfig, Agents, single_agent
 from lib.queue import worker
@@ -288,21 +289,23 @@ def _config(body: RunBody, has_site: bool = False) -> AgenticConfig:
         config = AgenticConfig(name="full", agents=Agents(questions=body.questions), approve="ask")
     config.sandbox = settings.SANDBOX
     config.backend = bool(settings.CHECK_DB_URL) and not provider.available()    # Phase 2: on when the check database answers
+    config.content = config.content and not testdb.problem()      # without PostgREST the preview could not show the rows
     return config
 
 
-def _start_run(project_id: str, user: dict, body: RunBody) -> dict:
+def _start_run(project_id: str, user: dict, body: RunBody, start: dict | None = None) -> dict:
+    """`start`: the state of a run that does not begin with reading the message."""
     if problem := gateway.key_problem():
         raise fail(503, problem)
     if auth.too_many(f"run:{user['id']}", settings.RUNS_PER_MINUTE):
         raise fail(429, "You are starting builds very fast. Wait a minute and try again.")
     # What a message to an existing site asks for is only known when it has been read: without builds it may still be a question (pipeline.route).
-    may_be_question = not body.retry and db.one("SELECT 1 FROM runs WHERE project_id = ?", project_id) and auth.may_ask(user)
+    may_be_question = not body.retry and not start and db.one("SELECT 1 FROM runs WHERE project_id = ?", project_id) and auth.may_ask(user)
     if auth.builds_left(user) == 0 and not may_be_question:
         raise fail(429, f"You have used today's {settings.BUILDS_PER_DAY} builds. The count resets at midnight UTC.")
     if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting')", project_id):
         raise fail(409, "This project already has a build in progress. Wait for it to finish, or stop it.")
-    run_id, now, state = uuid.uuid4().hex[:12], db.now(), {}
+    run_id, now, state = uuid.uuid4().hex[:12], db.now(), start or {}
     last = body.retry and db.one("SELECT * FROM runs WHERE project_id = ? AND status IN ('failed', 'cancelled') "
                                  "ORDER BY created_at DESC, rowid DESC LIMIT 1", project_id)
     if last:
@@ -344,7 +347,8 @@ def create_project(body: ProjectBody, user: dict = Depends(current_user)) -> dic
 def get_project(project_id: str, user: dict = Depends(current_user)) -> dict:
     project = _own_project(project_id, user)
     runs = db.rows("SELECT * FROM runs WHERE project_id = ? ORDER BY created_at, rowid", project_id)
-    return {"project": {**_project_view(project), "connect": connect.missing(project_id, user["id"])}, "runs": [_run_view(r) for r in runs]}
+    return {"project": {**_project_view(project), "connect": connect.missing(project_id, user["id"]),
+                        "admin": previews.has_admin(project_id)}, "runs": [_run_view(r) for r in runs]}
 
 
 @app.patch("/api/projects/{project_id}")
@@ -357,11 +361,16 @@ def rename_project(project_id: str, body: RenameBody, user: dict = Depends(curre
 @app.delete("/api/projects/{project_id}")
 def delete_project(project_id: str, user: dict = Depends(current_user)) -> dict:
     """Removes the project from the studio. shortcut: its folder stays under data/projects until someone deletes it
-    by hand, so a mistaken delete can still be rescued; add a cleanup job when disk space matters."""
+    by hand (its preview database goes at once), so a mistaken delete can still be rescued; add a cleanup job when disk space matters."""
     _own_project(project_id, user)
     if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status = 'running'", project_id):
         raise fail(409, "Stop the build that is running before you delete the project.")
     db.run("DELETE FROM projects WHERE id = ?", project_id)
+    if has_content(settings.PROJECTS / project_id):
+        try:
+            previews.remove(project_id)
+        except Exception:                                    # the project is gone for its owner either way
+            logging.getLogger("builder.api").exception("the preview database of %s was not deleted", project_id)
     return {"ok": True}
 
 
@@ -433,6 +442,14 @@ def publish_project(project_id: str, user: dict = Depends(current_user)) -> dict
         raise fail(403, "Only team members can publish a site to the public web. You can download it as a zip.")
     if not project["built"]:
         raise fail(409, "Build the site before publishing it.")
+    if previews.uses(project_id):                            # its pages would ask the preview on this server for their data
+        raise fail(409, "Put the database live before you publish this site. Until then only the preview can save data.")
+    if has_content(settings.PROJECTS / project_id):          # visitors must never get a page without its tables
+        data = connect.overview(project_id, user)
+        if data["problem"] or not data["supabase"]["linked"]:
+            raise fail(409, f"Not published: FORGE could not check that the database has everything this version needs. {data['problem']}".strip())
+        if data["pending"]:
+            raise fail(409, "Not published: database changes are waiting. Open Details, put them live, then publish.")
     try:
         url = publish.publish(project_id)
     except publish.PublishError as error:
@@ -441,6 +458,15 @@ def publish_project(project_id: str, user: dict = Depends(current_user)) -> dict
     if not connect.set_address(user["id"], project_id, url):
         logging.getLogger("builder.api").warning("published %s, but its Supabase project kept the old address", project_id)
     return {"published_url": url}
+
+
+@app.post("/api/projects/{project_id}/admin")
+def open_admin(project_id: str, user: dict = Depends(current_user)) -> dict:
+    """A link that works once and opens the admin page of the site's preview, signed in."""
+    project = _own_project(project_id, user)
+    if not project["built"] or not previews.has_admin(project_id):
+        raise fail(409, "This site has no admin panel in its preview.")
+    return {"url": previews.open_admin(project_id)}
 
 
 # ---------------------------------------------------------------- the site's database (Phase 2)
@@ -476,6 +502,8 @@ def disconnect_supabase(user: dict = Depends(current_user)) -> dict:
 
 class PushBody(BaseModel):
     approval: str = Field("", max_length=100)         # which SQL the owner was shown (own Supabase only)
+    email: str = Field("", max_length=254)            # the login for the site's admin panel, when it has none yet. Never saved or logged
+    password: str = Field("", max_length=200)
 
 
 @app.post("/api/projects/{project_id}/database/push")
@@ -483,17 +511,21 @@ def push_database(project_id: str, body: PushBody | None = None, user: dict = De
     """The owner's approval: the site's tested migrations go to the owner's own Supabase project, or for a team
     member who did not connect one, to the team's (plan: "any write to a hosted project waits for a person")."""
     project = _own_project(project_id, user)
-    own = connect.linked(user["id"])
+    own, body, root = connect.linked(user["id"]), body or PushBody(), settings.PROJECTS / project_id
     if not own:
         if connect.site(project_id):
             raise fail(409, "Connect Supabase again first.")
         if not user["is_team"]:
             raise fail(403, "Connect Supabase first." if connect.available() else "Only team members can put a database live.")
+        if has_content(root):
+            raise fail(409, "Connect Supabase first. This site's database goes into its owner's own account.")
         if problem := hosted.setup_problem():
             raise fail(503, problem)
     if db.one("SELECT 1 FROM runs WHERE project_id = ? AND status IN ('queued', 'running', 'waiting')", project_id):
         raise fail(409, "This project has a build in progress. Wait for it to finish, or stop it.")
-    root = settings.PROJECTS / project_id
+    new_login = connect.login_state(project_id) == "needed"
+    if new_login and (problem := connect.login_problem(body.email.strip(), body.password)):
+        raise fail(400, problem)
     if problem := provider.available():
         raise fail(503, f"The database could not be tested first, so nothing was sent. {problem}")
     checked = provider.check_project(root, project_id)       # tested from zero right now, never trusted from earlier
@@ -501,22 +533,59 @@ def push_database(project_id: str, body: PushBody | None = None, user: dict = De
         raise fail(409, "Nothing was sent: the database does not pass its checks. Ask for a fix first. " + failed[0][:300])
     try:
         if own:
-            applied, url, key = connect.go_live(root, project_id, user["id"], body.approval if body else "",
+            applied, url, key = connect.go_live(root, project_id, user["id"], body.approval,
                                                 project["published_url"] or settings.preview_url(project_id))
         else:
             applied, url, key = hosted.push(root, project_id), settings.TEAM_SUPABASE_URL, settings.TEAM_SUPABASE_KEY
     except (hosted.HostedError, connect.ConnectError) as error:
         raise fail(409, str(error)) from None
-    connected = bool(url and key)
+    connected, login_problem = bool(url and key), ""
     if connected:                                            # both are public values: the site's browser code needs them
         (root / ".env.local").write_text(f"VITE_SUPABASE_URL={url}\n"
                                          f"VITE_SUPABASE_PUBLISHABLE_KEY={key}\n", encoding="utf-8")
+        if new_login:
+            try:
+                connect.set_admin(user["id"], project_id, body.email.strip(), body.password)
+            except connect.ConnectError as error:            # the database is live all the same; the card offers the login again
+                login_problem = f"The database is live, but there is no login for the admin panel yet. {error}"
         sandbox = worker.open_sandbox(settings.SANDBOX, project_id)
         try:
             connected = sandbox.exec(["npm", "run", "build"], timeout=300).ok
         finally:
             sandbox.stop()
-    return {**connect.overview(project_id, user), "just_applied": applied, "connected": connected}
+    return {**connect.overview(project_id, user), "just_applied": applied, "connected": connected, "login_problem": login_problem}
+
+
+class LoginBody(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=200)
+
+
+@app.post("/api/projects/{project_id}/database/admin")
+def set_admin_login(project_id: str, body: LoginBody, user: dict = Depends(current_user)) -> dict:
+    """The owner's login for the admin page of the live site: the first one, or a new one in its place."""
+    _own_project(project_id, user)
+    if auth.too_many(f"admin:{user['id']}", 5):
+        raise fail(429, "Too many tries. Wait a minute and try again.")
+    if not connect.login_state(project_id) or not connect.linked(user["id"]):
+        raise fail(409, "This site has no live admin panel, or Supabase is not connected.")
+    try:
+        connect.set_admin(user["id"], project_id, body.email.strip(), body.password)
+    except connect.ConnectError as error:
+        raise fail(409, str(error)) from None
+    return connect.overview(project_id, user)
+
+
+@app.post("/api/projects/{project_id}/database/move")
+def move_content(project_id: str, user: dict = Depends(current_user)) -> dict:
+    """A site from before its content was kept in the database gets its content there, and an admin page. One change, as if asked for in the chat."""
+    _own_project(project_id, user)
+    if not can_move(settings.PROJECTS / project_id):
+        raise fail(409, "This site's content is in its database already, or the site has no database.")
+    if problem := testdb.problem():
+        raise fail(503, f"The content cannot be moved on this server now. {problem}")
+    message = "Move the site's content into its database, and give the site an admin page"
+    return _start_run(project_id, user, RunBody(message=message, questions=False), {"message": message, "move": True, "next": "move_content"})
 
 
 # ---------------------------------------------------------------- runs

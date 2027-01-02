@@ -87,6 +87,8 @@ def describe(event: dict) -> str:
         return "Added the database files"
     if kind == "went_back":
         return "Brought back the earlier version"
+    if kind == "preview_database":
+        return "The preview can save data" if event["ok"] else "The preview's database could not be brought up to date"
     if kind == "preview_build":
         return "Preview is ready" if event["ok"] else "The preview could not be built"
     if kind == "waiting":

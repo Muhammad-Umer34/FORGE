@@ -251,11 +251,13 @@ def check_reasons(reasons: list[Why], said: str, followed: bool) -> None:
 
 
 def write_plan(request: str, answers: str = "", change: str = "", budget_usd: float | None = None,
-               has_database: bool = False, look: dict | None = None, said: str = "") -> Spec:
+               has_database: bool = False, look: dict | None = None, said: str = "", admin_page: bool = False) -> Spec:
     """The spec for a request. One repair round when code finds problems; a spec that is still wrong raises ValueError."""
     user = f"The owner's request:\n{request}{_followed(look)}"
     if has_database:
         user += f"\n\n{NO_ACCOUNT_TESTS}"
+    if admin_page:
+        user += f"\n\n{prompts.ADMIN_READY}"
     if answers:
         user += f"\n\n{answers}"
     if change:
@@ -326,14 +328,17 @@ class BackendPlan(BaseModel):
 
 
 def write_backend_plan(sandbox: Sandbox, request: str, answers: str = "", budget_usd: float | None = None,
-                       said: str = "", followed: bool = False) -> list[str]:
+                       said: str = "", followed: bool = False, content: bool = False) -> list[str]:
     """Phase 2: the data model and the access matrix, saved as spec/data-model.json and spec/access-matrix.yaml (the
-    database checks read them). Returns the matrix in plain words for the plan card. One repair round."""
+    database checks read them). Returns the matrix in plain words for the plan card. One repair round. `content`: see config.py."""
     user = f"The owner's request:\n{request}" + (f"\n\n{answers}" if answers else "")
-    found, _ = gateway.call_structured(TASKS["planner"], BackendPlan, prompts.PLANNER_DATA, user, budget_usd)
+    system = prompts.PLANNER_DATA + (prompts.PLANNER_CONTENT if content else "")
+    found, _ = gateway.call_structured(TASKS["planner"], BackendPlan, system, user, budget_usd)
+    found.data_model.content = content
     if problems := check_against_model(found.access, found.data_model):
         fix = f"{user}\n\nYour last answer had these problems. Send it again, corrected:\n- " + "\n- ".join(problems)
-        found, _ = gateway.call_structured(TASKS["planner"], BackendPlan, prompts.PLANNER_DATA, fix, budget_usd)
+        found, _ = gateway.call_structured(TASKS["planner"], BackendPlan, system, fix, budget_usd)
+        found.data_model.content = content
         if problems := check_against_model(found.access, found.data_model):
             raise ValueError("; ".join(problems))
     check_reasons([t.why for t in found.data_model.tables], said, followed)

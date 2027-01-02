@@ -169,6 +169,7 @@ def test_invented_names_are_found_and_marks_are_removed():
     ("Only teams can [[Publish]]. Use [[Download zip]].", dict(built=True), ["download"]),
     ("Press [[Publish]], then [[Undo this change]].", dict(built=True, team=True), []),          # these act at once: the chat never offers them
     ("Look in [[Preview]] at [[Phone]], and in [[Code]].", dict(built=True), ["open_preview", "open_code"]),
+    ("Press [[Open admin panel]].", dict(built=True, admin=True), ["open_admin"]),
     ("Later: [[Details]], [[Download zip]].", dict(), []),                                       # nothing is built yet
     ("Press [[Launch rocket]] or Download zip.", dict(built=True), []),                          # an unknown name, and one that is not marked
 ])
@@ -200,7 +201,7 @@ def test_what_the_owner_wants_done_gives_its_button_even_when_the_answer_names_n
 
 def test_the_order_of_a_build_is_the_one_in_the_guide():
     order = ["route", "look", "questions", "answers", "plan", "approve", "build", "check_qa", "check_data", "fix", "keep_best", "check_review", "finish"]
-    assert [step for step in pipeline.STEPS if step in order] == order and len(pipeline.STEPS) == len(order) + 1, (
+    assert [step for step in pipeline.STEPS if step in order] == order and len(pipeline.STEPS) == len(order) + 2, (     # and answer, move_content
         "The steps of a build changed. Read FLOWS in lib/agents/guide.py again, then change this list.")
 
 
@@ -213,7 +214,7 @@ def _database(**changes) -> dict:
     """The answers lib/backend/connect.py `overview` can give."""
     available, linked, dashboard = (changes.pop(k, d) for k, d in (("available", True), ("linked", False), ("dashboard", "")))
     return {"has_database": True, "rules": [], "migrations": ["1_orders.sql"], "can_push": False, "applied": [], "pending": [], "problem": "",
-            "connected": False, "sql": [], "approval": "", **changes, "supabase": {"available": available, "linked": linked, "dashboard": dashboard}}
+            "connected": False, "sql": [], "approval": "", "admin": False, "login": "", "trial": False, "can_move": False, **changes, "supabase": {"available": available, "linked": linked, "dashboard": dashboard}}
 
 
 WAITS = {"pending": ["1_orders.sql"], "can_push": True}
@@ -230,6 +231,12 @@ CASES = {
     "not connected, team": (1, 1, 0, _database(**WAITS)),
     "not connected, team, project not set up": (1, 1, 0, _database(problem="The team's project is not set up.")),
     "not connected, team, all live": (1, 1, 0, _database(applied=["1_orders.sql"])),
+    "with an admin panel": (1, 0, 0, _database(admin=True, login="needed", trial=True)),
+    "connected, first time, with an admin panel": (1, 0, 0, _database(linked=True, sql=SQL, admin=True, login="needed", trial=True, **WAITS)),
+    "made before content was kept in the database": (1, 0, 0, _database(can_move=True)),
+    "connected, live, made before that": (1, 0, 0, _database(linked=True, dashboard="https://supabase.example/p", can_move=True, **DONE)),
+    "connected, live, no admin login": (1, 0, 0, _database(linked=True, dashboard="https://supabase.example/p", login="needed", **DONE)),
+    "connected, live, with an admin login": (1, 0, 0, _database(linked=True, dashboard="https://supabase.example/p", login="set", **DONE)),
     "connected, first time": (1, 0, 0, _database(linked=True, sql=SQL, **WAITS)),
     "connected, live": (1, 0, 0, _database(linked=True, dashboard="https://supabase.example/p", **DONE)),
     "connected, a new change waits": (1, 0, 0, _database(linked=True, dashboard="https://supabase.example/p", sql=SQL, **{**DONE, **WAITS})),

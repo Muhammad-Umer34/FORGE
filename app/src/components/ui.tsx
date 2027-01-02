@@ -115,6 +115,7 @@ export function ConfirmDialog({
   children,
   confirmLabel,
   cancelLabel,
+  form,
   onConfirm,
   onCancel,
 }: {
@@ -123,7 +124,9 @@ export function ConfirmDialog({
   children: ReactNode;
   confirmLabel: string;
   cancelLabel: string;
-  onConfirm: () => void;
+  /** The id of a form in the dialog: the confirm button sends that form, and its onSubmit does the work. */
+  form?: string;
+  onConfirm?: () => void;
   onCancel: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -152,7 +155,7 @@ export function ConfirmDialog({
         <Button autoFocus onClick={onCancel}>
           {cancelLabel}
         </Button>
-        <Button variant="danger" onClick={onConfirm}>
+        <Button variant="danger" type={form ? "submit" : "button"} form={form} onClick={onConfirm}>
           {confirmLabel}
         </Button>
       </div>

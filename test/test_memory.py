@@ -151,7 +151,7 @@ def test_the_facts_come_from_the_records_and_say_what_is_unknown(studio, monkeyp
         db.run("INSERT INTO runs (id, project_id, user_id, message, status, config, created_at, queued_at, state) VALUES (?,'p1',?,'m',?,'{}','t','t',?)",
                run, user, status, json.dumps(state))
         return db.one("SELECT * FROM runs WHERE id = ?", run)
-    data = {"has_database": True, "connected": False, "problem": "", "pending": ["1.sql"], "can_push": True,
+    data = {"has_database": True, "admin": False, "connected": False, "problem": "", "pending": ["1.sql"], "can_push": True,
             "supabase": {"available": True, "linked": True, "dashboard": ""}}
     monkeypatch.setattr(worker.connect, "overview", lambda project_id, user, wait: data)
 

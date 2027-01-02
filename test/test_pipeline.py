@@ -83,7 +83,7 @@ def world(tmp_path, monkeypatch):
         raise AssertionError(schema)
 
     monkeypatch.setattr(gateway, "call_structured", structured)
-    monkeypatch.setattr(qa, "browse", lambda base, tests, routes, axe="": (w.reports.pop(0), [b"png"]))
+    monkeypatch.setattr(qa, "browse", lambda base, tests, routes, axe="", database="": (w.reports.pop(0), [b"png"]))
     monkeypatch.setattr(qa, "judge", lambda request, shots, budget_usd=None, stock_photos=False, original=(): qa.Verdict(score=4))
     return w
 
@@ -145,6 +145,19 @@ def test_a_blocking_review_gets_one_fix(world):
     assert state["status"] == "done" and state["review_rounds"] == 1
     assert kinds(world.log).count("review") == 1 and kinds(world.log).count("qa_round") == 2   # the fix is tested too
     assert "Sweet Crumbs 1" in world.box.read_file("src/pages/Home.tsx")
+
+
+def test_a_change_outside_src_is_a_change(world):
+    """A new price lives in the database and the browser tab's title in index.html: neither touches src/."""
+    def found(*files):
+        base = world.box.head()
+        for rel in files:
+            world.box.write_file(rel, f"{rel} {base}")
+        world.box.commit("x")
+        return [f.issue for f in qa.program_findings(world.box, base)]
+    assert "empty template" in found("supabase/content/1_menu.sql", "spec/sitemap.json")[0]       # nothing was ever built
+    assert found("src/pages/Home.tsx") == found("supabase/content/2_price.sql") == found("index.html") == []
+    assert found() == found("spec/sitemap.json", "qa/report.json") == ["Nothing was changed for this request."]
 
 
 def test_a_review_fix_that_breaks_a_test_is_undone(world):

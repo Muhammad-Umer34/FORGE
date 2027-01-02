@@ -9,7 +9,7 @@ import { DatabaseCard } from "./DatabaseCard";
 import { Button, ErrorNote, Loading } from "./ui";
 
 /** Cost of the newest finished request. Remount with a new `key` when that request changes. */
-export function DetailsPane({ run }: { run: Run | undefined }) {
+export function DetailsPane({ run, onRun }: { run: Run | undefined; onRun: (run: Run) => void }) {
   const [rows, setRows] = useState<CostRow[] | null>(null);
   const [error, setError] = useState("");
   const [downloading, setDownloading] = useState(false);
@@ -54,7 +54,7 @@ export function DetailsPane({ run }: { run: Run | undefined }) {
 
   return (
     <div className="relative flex flex-col gap-4 overflow-y-auto p-4 [&>*]:shrink-0">
-      <DatabaseCard projectId={run.project_id} />
+      <DatabaseCard projectId={run.project_id} onRun={onRun} />
 
       <div>
         <h2 className="font-semibold">What the latest request used</h2>

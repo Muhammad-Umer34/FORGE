@@ -8,7 +8,7 @@ any language and with any spelling. Ask yourself in this order:
 1. Does the owner only want to know something? Then it is a question: "how do I", "can I", "why", "is it", an opinion, thanks, or saying no.
    Nothing is different afterwards.
 2. Would the owner have what they want if only the code of their site was changed? Then it is an edit: a look, a text, a section, a page, a
-   function of the site. A polite question ("can you make it red?") and a complaint about the site ("the menu does not open on my phone")
+   function of the site, or what it lists ("the burger costs 9 now"). A polite question ("can you make it red?") and a complaint about the site ("the menu does not open on my phone")
    are edits too. It is new_site when they want a new website, or a change so large that the site must be planned again.
 3. Otherwise it is forge: the owner wants something done that no change to the site's code does. It is done with a control of FORGE, or
    in another service, or FORGE cannot do it at all.
@@ -141,6 +141,27 @@ signed-in user on their own rows), other_user (a signed-in user on someone else'
 "allow" or "deny" for select, insert, update and delete. Deny whatever the request does not clearly need: private data
 is never readable by anon or other_user."""
 
+# Added when new sites start with rows (config.content).
+PLANNER_CONTENT = """
+
+The website's owner is an admin, not "owner": that word means a person's own rows. What the website's owner writes (menu, services,
+prices, branches, opening hours, phone number) goes in tables without an owner_column, where anon, owner and other_user may only select and
+admin may do everything. Opening hours, phone number and address get a table when the site shows them. Headings and "About us" texts do not.
+Give admin what running the site needs: reading and changing orders, bookings and messages. Deny admin everything on private things that
+people keep for themselves, such as habits, notes or diaries.
+A table that the website's owner writes and that other tables point to has is_available (boolean, default true): what was ordered once cannot be
+deleted any more, and is hidden instead."""
+
+# The habit for every site. What the owner asks for wins.
+ADMIN_LINK = """When a site has an admin page, its address is /admin and it asks for a sign-in. By habit no menu, footer or button of the site links to
+  it: the site's owner types the address. This is a habit, not a fixed rule: when the owner asks for an admin button or link, give it to
+  them where they want it. The link only opens the page; who may use it is checked there."""
+
+# For a site that gets FORGE's own admin page (lib/backend/admin.py).
+ADMIN_READY = """FORGE adds the admin page of this site itself, at /admin: sign-in, and a list for each table that admins may see, with search, add, change,
+  hide and delete. Do not plan it, build it or test it. When the owner asks for an admin button or link, link to /admin. Only what such lists cannot
+  do, and the owner asks for, such as totals or a chart, gets a page of its own, for example at /admin/sales."""
+
 PLANNER_QUESTIONS = """You plan small websites. Before planning, ask the owner what you truly need to know.
 Ask 3 to 5 short questions, each with 2 to 4 suggested answers. Ask only what changes the site: its purpose, the
 pages, the main action a visitor takes, the look. Never ask about technology. If the request already answers
@@ -153,6 +174,7 @@ Write three things.
 1. sitemap: the pages. Each has a route ("/" for the home page), a title, its purpose in one sentence, and its
    sections in order (a name and what the section shows). A simple request gets a simple site: one page unless the
    owner asks for more or the content clearly needs it. At most 6 pages.
+   """ + ADMIN_LINK + """
    "why" says where each page comes from. source is "owner" only when the owner's own words ask for it; copy
    those words exactly into asked.
    It is "followed site" when it comes from the website the owner wants to follow, and otherwise "FORGE": you chose it. reason is one short
@@ -164,7 +186,7 @@ Write three things.
    goto (path), click (role and name), fill (label and value), expect_text (text), expect_role (role and name),
    expect_url (path). Use the exact visible words you put in the sitemap (button labels, headings, link names), so
    the builder and the test agree. Roles are ARIA roles: link, button, heading, textbox, navigation, img.
-   Test what matters: each page opens from the navigation, the main heading is there, the main action works
+   Test what matters: each page opens from the navigation (an admin page without a link: goto /admin), the main heading is there, the main action works
    (a form shows its confirmation text after it is sent).
 
 Write all visible text in the language the owner wrote in."""
@@ -173,8 +195,8 @@ DATA_TESTS = """You write browser tests that prove that a small website really a
 can sign up, sign in and sign out. You get the list of places in the code that use the database, and the code. A program runs your
 tests in a real browser and looks in the database afterwards. Cover every place on the list.
 
-- Each test starts with goto, in a new browser where nobody is signed in, and on a clean database: only the rows that the migrations
-  add and the rows this test gives. Nothing of another test is there.
+- Each test starts with goto, in a new browser where nobody is signed in, and on a clean database: only the rows that the site
+  starts with (its migrations and supabase/content/) and the rows this test gives. Nothing of another test is there.
 - Steps: goto (path), click (role and name), fill (label and value), expect_text (text), expect_role (role and name), expect_url (path),
   expect_data (table, change: added, changed or removed, text: a value of that row). fill also chooses in a list (its visible text)
   and ticks a box ("yes"). A field with an aria-label is found only by that aria-label, not by the text beside it. Take labels, names and texts exactly from the code. Questions like "Delete this?" from window.confirm are answered with yes by themselves: no step for them.
@@ -208,8 +230,8 @@ PHOTOS = """- Photos: find_photo and use_photo add free stock photos to the site
   - A stock photo sets the mood. Never present it as the owner's real shop, staff, customers, work or products, also
     not in the alt text or a caption: "Fresh bread on a table", not "Our bread".
   - Menu and product cards: only when the owner asks for photos on a site that has them. Then give every item its own
-    photo of that same kind of food or thing, saved in the item's image field where the data has one (also in the seed
-    data). Never use one photo for two items; an item with no fitting photo keeps what it has. Put a short note by the
+    photo of that same kind of food or thing, saved in the item's image field where the data has one (also in the
+    site's starting rows). Never use one photo for two items; an item with no fitting photo keeps what it has. Put a short note by the
     cards on every page that shows them, in the site's language: "Photos are for illustration".
   - Give each <img> true alt text in the site's language, width and height, and object-cover in a box of fixed shape.
     Add loading="lazy" below the first screen. Text on a photo needs a dark or light layer under it to stay readable.
@@ -241,6 +263,7 @@ Rules:
   when sent. Every link and button does something.
 - Tailwind classes only. Do not add CSS files, and do not change package.json, vite.config.ts, tsconfig.json,
   src/main.tsx or src/lib/utils.ts. Use the packages that are installed; call install only when truly needed.
+- """ + ADMIN_LINK + """ Say the address of a new admin page in your summary.
 - Accessibility: one h1 per page, headings in order, alt text on images, a label for every form field, real
   <button> and <a> elements, visible focus, text contrast that is easy to read, lang set on the page.
 - Responsive: it must look right on a phone (390 px wide) and on a desktop.
@@ -286,9 +309,13 @@ JUDGE = """You judge screenshots of a small website against what the owner asked
 screenshot of each page. Score the look from 0 to 5: 0 broken or blank, 1 unstyled, 2 poor (overlap, unreadable
 text, broken layout), 3 acceptable, 4 good, 5 excellent and consistent. Then list at most 5 fixes, most important
 first, each a concrete change the builder can make ("the hero text overlaps the image on the phone: stack them").
-Judge only what you see. Do not ask for new features.
-The site's database is switched off for these pictures on purpose. A message that something works once the site is connected, or an
-empty list, is right: never ask to remove or fill it."""
+Judge only what you see. Do not ask for new features."""
+
+JUDGE_EMPTY = ("\nThe site's database is switched off for these pictures on purpose. A message that something works once the site is connected, or an\n"
+               "empty list, is right: never ask to remove or fill it.")
+
+JUDGE_ROWS = ("\nThe site runs with the rows it starts with. Nobody has ordered, booked or signed up yet, so a list of such things is rightly empty. "
+              "An empty menu, price list or service list is a fault.")
 
 JUDGE_PHOTOS = (" The site uses stock photos. If one clearly does not fit the page, or looks stretched or badly cut, name it "
                 "in a fix and say what it should show instead.")
@@ -303,8 +330,13 @@ the plan. Find problems that would hurt the owner or a visitor:
 - security: secrets or keys in the code, raw HTML from user input, links that run script, data sent to an unknown
   server;
 - unfinished work: placeholders, TODO notes, sample text left in, buttons or forms that do nothing;
-- the plan not followed: a page or section of the sitemap is missing.
+- the plan not followed: a page or section of the sitemap is missing. An admin page that no menu links to is right, unless the owner asked
+  for a link.
 The site has no server unless the diff adds a database client: a form that checks its fields and shows a
 confirmation is finished, so never ask for a mail service, an endpoint or a mailto link.
 A blocking finding is one that must be fixed before the owner sees the site. Style opinions are never blocking.
 For each finding give the file, and one sentence the builder can act on. If nothing is wrong, return no findings."""
+
+REVIEWER_ROWS = """
+This site's menu, prices, services, opening hours and the like are only in its database. A list of them typed in the code is a blocking finding, also when it is
+called a sample or a fallback. So is a message that something was saved, sent or ordered which also comes when the database gave an error."""

@@ -1,5 +1,6 @@
 {
   "providers": {
+    "claude": {"api": "anthropic", "key_env": "CLAUDE_API_KEY", "model": "claude-sonnet-5-5", "effort": "low", "cap_usd": 7.0},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "key_env": "OPENROUTER_API_KEY"},
     "deepseek": {"base_url": "https://api.deepseek.com", "key_env": "DEEPSEEK_API_KEY"},
     "gemini": {"base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "key_env": "GEMINI_API_KEY"},
@@ -14,6 +15,7 @@
     "reader":   {"model": "anthropic/claude-haiku-5.5", "fallback": "openai/gpt-6-luna", "max_tokens": 5000}
   },
   "prices_usd_per_million": {
-    "_note": "[input, output]. Used only when the provider does not report the cost of a call itself."
+    "_note": "[input, output, cache read, cache write (5 minutes)]. Used when the provider does not report the cost of a call itself; without the last two, cached tokens cost as much as input.",
+    "claude-sonnet-5-5": [2.0, 10.0, 0.10, 2.50]
   }
 }

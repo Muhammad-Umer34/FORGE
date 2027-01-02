@@ -32,6 +32,10 @@ class Now:
     waiting: int = 0                   # database changes that are not live
     can_push: bool = False
     problem: bool = False
+    admin: bool = False                # the preview has an admin panel
+    joined: bool = False               # the pages use the live database
+    can_move: bool = False             # the site is from before its content was kept in the database
+    login: str = ""                    # for the live admin page: "needed", "set", or "" when the site has none
 
 
 # ---------------------------------------------------------------- when a button cannot be seen, and why. "": it can.
@@ -49,6 +53,11 @@ def _first(now: Now) -> str:
 
 def _again(now: Now) -> str:
     return _publish(now) or ("" if now.published else "this site is not published yet, so the button is called \"Publish\"")
+
+
+def _admin(now: Now) -> str:
+    return _unbuilt(now) or ("" if now.admin or not now.known else "this site has no admin panel in its preview: it has nothing to manage, was made before "
+                             "FORGE added admin panels, or its database is live already (then the owner signs in at the site's address /admin with the login from the database card)")
 
 
 def _card(now: Now) -> str:
@@ -92,6 +101,26 @@ def _live(label: str) -> Callable[[Now], str]:
                  "Use the team's project instead" if now.supabase and not now.linked else "Put the database live")
         return "" if shown == label else f"the button is called \"{shown}\" now"
     return why
+
+
+def _login(state: str) -> Callable[[Now], str]:
+    def why(now: Now) -> str:
+        if gone := _linked(now):
+            return gone
+        if not now.login:
+            return "this site has no admin page that needs a login"
+        if now.problem or not now.joined:
+            return "the database is not live yet" if not now.joined else "the card shows a problem that must be solved first"
+        return "" if now.login == state else ("there is no login yet" if state == "set" else "there is a login already")
+    return why
+
+
+def _typed(now: Now) -> str:
+    return "" if not (_login("needed")(now) and _login("set")(now)) or (now.login == "needed" and not _go(now)) else "nothing asks for a login now"
+
+
+def _move(now: Now) -> str:
+    return _card(now) or ("" if now.can_move else "this site's content is in its database already")
 
 
 def _links(now: Now) -> str | None:
@@ -175,6 +204,7 @@ SCREENS: dict[str, list[Control]] = {
         C("PreviewPane.tsx", "Phone", "in Preview: phone width.", _unbuilt),
         C("PreviewPane.tsx", "Reload", "in Preview: loads the preview again.", _unbuilt),
         C("PreviewPane.tsx", "Open in new tab", "in Preview: opens the preview alone. Whoever has that address can open it, without signing in.", _unbuilt),
+        C("ChatButtons.tsx", "Open admin panel", "in Preview, and in the chat under a change of what the site lists: opens the site's admin page in a new tab, signed in without a password: look at, add, change, hide and delete what the site has saved, such as menu items and orders. Each press gives a link that works once.", _admin),
         C("Studio.tsx", "Code", "tab: all files of the site, to read only.", _unbuilt),
         C("Studio.tsx", "Details", "tab: the database card (only when the site saves data) and what the latest request used.", _unbuilt),
         C("DetailsPane.tsx", "Download full log", "in Details: a file with every step, useful to report a problem.", _unbuilt),
@@ -182,11 +212,18 @@ SCREENS: dict[str, list[Control]] = {
     "Site page, Details tab, the database card \"This site saves data\"": [
         C("DatabaseCard.tsx", "Connect Supabase", "opens Supabase, where the person approves FORGE and picks one organization on the free plan. Then they come back here. Until the site has a database, the same button is in the chat under the newest finished build.", _connect),
         C("DatabaseCard.tsx", "See the exact SQL that will be sent", "shows the waiting database changes.", _sql),
-        C("DatabaseCard.tsx", "Put the database live", "asks first, then sends the waiting changes. The first time it also creates a free Supabase project, which takes a few minutes.", _live("Put the database live")),
+        C("DatabaseCard.tsx", "Put the database live", "asks first, then sends the waiting changes. The first time the content of the preview goes along, a site with an admin page asks for the login the owner wants for it, and it also creates a free Supabase project, which takes a few minutes.", _live("Put the database live")),
         C("DatabaseCard.tsx", "Use the team's project instead", "for team accounts: the same, in the team's shared project.", _live("Use the team's project instead")),
         C("DatabaseCard.tsx", "Connect the site", "the database is live, and this joins the site to it.", _live("Connect the site")),
         C("DatabaseCard.tsx", "Put it live", "in the question after one of the three buttons above: does it. It cannot be undone from FORGE.", _go),
-        C("DatabaseCard.tsx", "Not now", "in that question: nothing is sent.", _go),
+        C("DatabaseCard.tsx", "Not now", "in that question and in the one for the admin login: nothing is sent.", lambda now: _go(now) and _typed(now)),
+        C("DatabaseCard.tsx", "Move the content into the database", "for a site made before FORGE kept the content in the database: one change, which uses a build, puts the menu, prices and the like in the site's tables, and the site gets an admin page to change them. It can be undone in the chat.", _move),
+        C("DatabaseCard.tsx", "Create your admin login", "when the database is live and the admin page has no login: asks for one.", _login("needed")),
+        C("DatabaseCard.tsx", "Set a new admin login", "replaces the login of the live admin page, also for a forgotten password.", _login("set")),
+        C("DatabaseCard.tsx", "Email for the admin panel", "a field in that question.", _typed),
+        C("DatabaseCard.tsx", "Password for the admin panel", "a field in that question, 8 to 72 characters. FORGE does not keep it and cannot show it again.", _typed),
+        C("DatabaseCard.tsx", "Repeat that password", "a field in that question.", _typed),
+        C("DatabaseCard.tsx", "Save this login", "in that question: does it.", lambda now: _login("needed")(now) and _login("set")(now)),
         C("DatabaseCard.tsx", "Open the project in Supabase", "shows the saved data: orders, sign-ups and so on.", _opened),
         C("DatabaseCard.tsx", "Disconnect Supabase", "asks first.", _linked),
         C("DatabaseCard.tsx", "Disconnect", "in that question: FORGE loses access for all of this person's sites. Projects, data and live sites stay.", _linked),
@@ -250,9 +287,11 @@ ROUTES = {
     "PATCH /api/projects/{project_id}": "Rename this site", "DELETE /api/projects/{project_id}": "Delete site",
     "POST /api/projects/{project_id}/runs": "Send", "GET /api/projects/{project_id}/files": "Code", "GET /api/projects/{project_id}/file": "Code",
     "GET /api/projects/{project_id}/image": "Code", "GET /api/projects/{project_id}/zip": "Download zip",
-    "POST /api/projects/{project_id}/publish": "Publish", "GET /api/projects/{project_id}/database": "Details",
+    "POST /api/projects/{project_id}/admin": "Open admin panel", "POST /api/projects/{project_id}/publish": "Publish", "GET /api/projects/{project_id}/database": "Details",
     "GET /api/supabase/connect": "Connect Supabase", "GET /api/supabase/callback": "Connect Supabase", "POST /api/supabase/disconnect": "Disconnect",
-    "POST /api/projects/{project_id}/database/push": "Put it live", "POST /api/runs/{run_id}/answers": "Send answers",
+    "POST /api/projects/{project_id}/database/push": "Put it live", "POST /api/projects/{project_id}/database/admin": "Save this login",
+    "POST /api/projects/{project_id}/database/move": "Move the content into the database",
+    "POST /api/runs/{run_id}/answers": "Send answers",
     "POST /api/runs/{run_id}/plan": "Approve and build", "POST /api/runs/{run_id}/cancel": "Stop build", "POST /api/runs/{run_id}/restore": "Go back",
     "GET /api/runs/{run_id}/activity": "Show all {} steps", "GET /api/runs/{run_id}/stream": "Show all {} steps",
     "GET /api/runs/{run_id}/log": "Download full log", "GET /api/runs/{run_id}/cost": "Details",
@@ -264,16 +303,17 @@ FLOWS = """\
 - Change something: write it in the chat and press [[Send]]. FORGE changes the site, checks that it still builds and reviews it. If the site saves data, FORGE also tries saving, changing and deleting in a test database, never in the live one. No questions, no plan. It takes about {CHANGE}. If FORGE cannot tell what is meant, it asks back and changes nothing. A very large change gets a plan to approve first.
 - Ask something: the same box. Nothing on the site changes.
 - Take something back: [[Undo this change]] for the newest change, [[Go back to this version]] for any older one. Later versions stay in the chat, so this can be reversed too.
-- Database: 1. Open [[Details]]. 2. [[Connect Supabase]] and approve it there within 10 minutes. 3. Back in Details: [[Put the database live]], then [[Put it live]]. FORGE tests the SQL again, creates the free project, sends the SQL and builds the site again with the connection. 4. Saving and sign-up then work in the preview. 5. If the site was published before, publish it again.
+- Database: 1. Open [[Details]]. 2. [[Connect Supabase]] and approve it there within 10 minutes. 3. Back in Details: [[Put the database live]], then [[Put it live]]. FORGE tests the SQL again, creates the free project, sends the SQL with the content of the preview and builds the site again with the connection. A site with an admin page also asks for the login its owner wants there. 4. The preview then uses the live database, so what is saved there is real. Accounts and orders from before stay in the trial database. 5. If the site was published before, publish it again.
 - Something failed: [[Try again]] under the message. If it fails twice, describe it in simpler words, or start a new site.
-- See orders, messages or sign-ups: [[Details]], then [[Open the project in Supabase]]. FORGE has no page of its own for them."""
+- See orders and messages, or change a menu or prices by hand: before the database is live, in [[Preview]] press [[Open admin panel]], when the site has one. After that, open the site's address with /admin and sign in with the login chosen when it went live ([[Set a new admin login]] in Details replaces it). Visitors see no link to that page; ask in the chat if the site should have one. A new price or dish can also be asked for in the chat. What the live database has: [[Details]], then [[Open the project in Supabase]]."""
 
 CONNECTED = """\
 - One request at a time per site, and one on the whole server. Others wait in line, also questions.
 - Each account has {BUILDS_PER_DAY} builds a day, counted again from midnight UTC. New sites, changes, undoing and trying again each use one. Questions do not, up to {QUESTIONS_PER_DAY} a day; after that a question uses a build too. Without builds left a person can still ask, but not change the site. Team accounts have no limit.
 - A Supabase connection belongs to the person and covers all their sites. Each site gets its own project in it.
-- "Account connected" and "database live" are two steps. Before the second one the site saves nothing in a database.
-- A change that needs new tables waits on the database card until the person puts it live.
+- "Account connected" and "database live" are two steps. Before the second one only the preview saves data, in a trial database on FORGE's server; sites made before FORGE had that save nothing.
+- When the database is live, a change of its tables or of what the site lists (a new price asked for in the chat) waits on the database card until the person puts it live. A change made by hand in the admin panel counts at once.
+- A site that keeps its content in a database can be published only when that database is live and nothing waits.
 - Going back to an older version changes the site's files only. The live database and the published copy stay as they are.
 - The published copy is separate from the preview. Changes, going back and connecting a database reach it only by publishing again.
 - Deleting a site in FORGE does not remove its published copy or its Supabase project.
@@ -288,7 +328,7 @@ IMPOSSIBLE = [
     ("uploading photos, logos or files", "ask for free stock photos, or give the web address of a picture in the chat", r"upload|attach"),
     ("pictures made by AI", "free stock photos", r"generate (image|photo|picture)"),
     ("sending the code to GitHub, or bringing in an existing site", "download the zip", r"github|import"),
-    ("a page in FORGE for orders, customers or form messages", "open the project in Supabase", r"orders|customers"),
+    ("a page in FORGE for orders, customers or form messages", "the site's own admin panel when it has one, or the project in Supabase", r"orders|customers"),
     ("card payments, live delivery tracking and emails sent by the built site", "a simple order or contact form that saves to the database", r"payment|tracking"),
     ("another database than Supabase", "download the zip and change it", r"mysql|firebase|mongo"),
     ("working on one site with other people, or sharing it inside FORGE", "send the preview address", r"invite (a|people|member)|share|comment"),
@@ -381,7 +421,7 @@ def next_step(names: list[str], now: Now) -> str:
 
 
 # The buttons that can be shown under an answer: by the name in the answer, or by the part of the screen the name is in.
-_BUTTONS = {"Connect Supabase": "connect_supabase", "Download zip": "download", "Preview": "open_preview", "Code": "open_code", "Details": "open_details",
+_BUTTONS = {"Connect Supabase": "connect_supabase", "Download zip": "download", "Open admin panel": "open_admin", "Preview": "open_preview", "Code": "open_code", "Details": "open_details",
             "PreviewPane.tsx": "open_preview", "DetailsPane.tsx": "open_details", "DatabaseCard.tsx": "open_details"}
 
 

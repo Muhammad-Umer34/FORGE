@@ -33,7 +33,7 @@ PREVIEW_PORT = 5173
 _NOT_COPIED = {"node_modules", "dist", ".git", "Dockerfile", ".dockerignore", "README.md"}
 # What the Builder may never write: the template's wiring and anything outside the site.
 PROTECTED = {"package.json", "package-lock.json", "vite.config.ts", "tsconfig.json", "src/main.tsx",
-             "src/lib/utils.ts", "src/vite-env.d.ts"}
+             "src/lib/utils.ts", "src/vite-env.d.ts", "src/admin/Admin.tsx", "src/admin/tables.json"}
 _GIT = ["git", "-c", "user.name=Builder", "-c", "user.email=builder@localhost", "-c", "core.autocrlf=false",
         "-c", "commit.gpgsign=false"]
 # The test copy of a site (start_preview) never gets the owner's live database (plans/tests-plan.md). Vite takes these empty values
@@ -70,10 +70,10 @@ def safe_rel(rel: str, writing: bool = False) -> str:
     return rel
 
 
-def _run(command: list[str], cwd: Path | None, timeout: float, stdin: bytes | None = None) -> ExecResult:
+def _run(command: list[str], cwd: Path | None, timeout: float, stdin: bytes | None = None, extra: dict[str, str] | None = None) -> ExecResult:
     started = time.perf_counter()
     try:
-        proc = subprocess.Popen(command, cwd=cwd, env=build_env(), stdout=subprocess.PIPE,
+        proc = subprocess.Popen(command, cwd=cwd, env={**build_env(), **(extra or {})}, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL)
     except OSError as error:
         return ExecResult(127, f"{command[0]}: {error}", 0.0)
@@ -108,6 +108,7 @@ class Sandbox:
         self.project_id = project_id
         self.root = (root or PROJECTS / project_id).resolve()
         self.preview_url: str | None = None
+        self.database: dict[str, str] = {}        # the connection a build gets in the place of .env.local's (lib/backend/previews.py)
 
     # ------------------------------------------------------------ files (the host folder is the truth)
     def create(self) -> "Sandbox":
@@ -183,11 +184,11 @@ class Sandbox:
         out = self.git("diff", "--name-only", f"{base}..HEAD").output
         return [line.strip() for line in out.splitlines() if line.strip()]
 
-    def restore(self, sha: str, message: str) -> str:
-        """Bring back an earlier version as a new commit (history is never rewritten)."""
-        self.git("checkout", sha, "--", ".")
+    def restore(self, sha: str, message: str, keep: tuple[str, ...] = ()) -> str:
+        """Bring back an earlier version as a new commit (history is never rewritten). `keep`: files and folders that stay as they are now."""
+        self.git("checkout", sha, "--", ".", *(f":(exclude){rel}" for rel in keep))
         for rel in self.changed_since(sha):                  # files added after `sha` are not in it: remove them
-            if self.git("cat-file", "-e", f"{sha}:{rel}").code != 0:
+            if not f"{rel}/".startswith(tuple(f"{k}/" for k in keep)) and self.git("cat-file", "-e", f"{sha}:{rel}").code != 0:
                 (self.root / rel).unlink(missing_ok=True)
         sha = self.commit(message)
         self._resync()
@@ -236,7 +237,7 @@ class LocalSandbox(Sandbox):
         return command
 
     def exec(self, command: list[str], timeout: float = 300) -> ExecResult:
-        return _run(self._command(command), self.root, timeout)
+        return _run(self._command(command), self.root, timeout, extra=self.database)
 
     def install(self, packages: list[str]) -> ExecResult:
         """The linked packages belong to every project, so the first install gives this project its own copy."""
@@ -321,7 +322,8 @@ class DockerSandbox(Sandbox):
             raise SandboxError(f"could not write {rel} in the container: {done.output.strip()[-200:]}")
 
     def exec(self, command: list[str], timeout: float = 300) -> ExecResult:
-        connected = ["env", *(part for name in NO_DATABASE for part in ("-u", name))]      # a build keeps .env.local's values
+        connected = ["env", *(part for name in NO_DATABASE for part in ("-u", name)),     # a build keeps .env.local's values
+                     *(f"{name}={value}" for name, value in self.database.items())]
         return self._docker("exec", "-w", "/app", self.name, *connected, *command, timeout=timeout)
 
     def install(self, packages: list[str]) -> ExecResult:

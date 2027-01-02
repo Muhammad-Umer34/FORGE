@@ -190,6 +190,23 @@ def migration_rule_problems(name: str, sql: str) -> list[str]:
     return problems
 
 
+def created_tables(sql: str) -> set[str]:
+    return {_table_key(match.group(2)) for match in _CREATE_TABLE.finditer(strip_noise(sql))}
+
+
+_ROWS_ONLY = re.compile(r"\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\b", _FLAGS)
+
+
+def content_rule_problems(name: str, sql: str) -> list[str]:
+    """Plain-sentence problems where one file of starting rows breaks the rules: it changes rows and nothing else."""
+    problems = [] if _MIGRATION_NAME.fullmatch(name) else [
+        f"'{name}' is not a valid name. Use a 14-digit timestamp, an underscore and a short description, for example 20260101120001_menu.sql."]
+    for text, _ in statements(strip_noise(sql)):
+        if text.strip() and not _ROWS_ONLY.match(text):
+            problems.append(f"{name}: only INSERT, UPDATE and DELETE are allowed here, not '{' '.join(text.split())[:60]}'. Tables and rules go in supabase/migrations/.")
+    return problems + [f"{name}: {f.statement} would change every row: add a WHERE" for f in destructive_findings(sql) if f.kind.endswith("_without_where")]
+
+
 def changed_old_migrations(before: dict[str, str], after: dict[str, str]) -> list[str]:
     """Names of migrations that already existed and were edited or deleted. Old migrations are append-only."""
     def same(a: str, b: str | None) -> bool:

@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import type { Project } from "@/lib/types";
+import { OpenAdmin } from "./ChatButtons";
 import { LINK_BUTTON, Button, Segmented } from "./ui";
 
 const DEVICES = [
@@ -12,15 +14,16 @@ const DEVICES = [
 const WIDTHS = { desktop: "100%", tablet: "768px", phone: "390px" };
 
 export function PreviewPane({
-  previewUrl,
+  project,
   version,
 }: {
-  previewUrl: string;
+  project: Project;
   /** Changes whenever a build finishes, so the preview shows the newest site. */
   version: string;
 }) {
   const [device, setDevice] = useState<keyof typeof WIDTHS>("desktop");
   const [reloads, setReloads] = useState(0);
+  const previewUrl = project.preview_url;
 
   const separator = previewUrl.includes("?") ? "&" : "?";
   return (
@@ -29,6 +32,7 @@ export function PreviewPane({
         <Segmented label="Preview size" options={[...DEVICES]} value={device} onChange={setDevice} />
         <div className="flex flex-wrap gap-2">
           <Button onClick={() => setReloads(reloads + 1)}>Reload</Button>
+          {project.admin && <OpenAdmin project={project} />}
           <a href={previewUrl} target="_blank" rel="noreferrer" className={LINK_BUTTON}>
             Open in new tab
           </a>

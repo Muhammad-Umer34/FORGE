@@ -27,6 +27,7 @@ DATA = Path(os.getenv("BUILDER_DATA") or HOME / "data")           # the database
 PROJECTS = DATA / "projects"
 RUNS = DATA / "runs"
 DB_PATH = DATA / "builder.db"
+SPEND_PATH = Path(os.getenv("BUILDER_SPEND_PATH") or HOME / "data" / "spend.db")     # one for all data folders: the cap is on the account
 TEMPLATE = HOME / "templates" / "react"
 
 API_HOST = os.getenv("BUILDER_API_HOST", "127.0.0.1")           # this machine only, unless a server sets it

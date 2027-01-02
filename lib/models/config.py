@@ -48,6 +48,7 @@ class AgenticConfig(BaseModel):
     sandbox: Literal["local", "docker"] = "local"
     backend: bool = False          # Phase 2
     backend_split: bool = True     # Phase 2: the Builder works in two stints, database first, then pages
+    content: bool = True           # a new site with data starts with rows (supabase/content) and gets FORGE's admin panel (plans/data-plan.md). False: as before
     approve: Literal["auto", "ask"] = "auto"                 # plan approval: "ask" pauses the run for the owner
 
     def pinned(self) -> dict[str, str]:

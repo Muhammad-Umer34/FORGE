@@ -13,6 +13,7 @@ the site, qa/report.json): the roles talk through files. The live objects (sandb
 Context and are never saved. The two pauses (the Planner's questions, plan approval) are steps that return Wait: the
 run stops with `waiting` set, and goes on when the owner's `reply` is put in the state.
 """
+import json
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -22,7 +23,8 @@ from pydantic import BaseModel, Field
 
 from lib import capture, settings
 from lib.agents import builder, codemap, datatest, guide, planner, prompts, qa
-from lib.backend.prompts import BUILDER_BACKEND_RULES
+from lib.backend.access_matrix import OPS, can_move, content_tables, dump_matrix, of_site
+from lib.backend.prompts import ADMIN_PAGE_RULES, BUILDER_BACKEND_RULES, BUILDER_CONTENT_RULES, CONTENT_CHANGE_RULES, CONTENT_PAGE_RULES, MOVE_TASK
 from lib.models import gateway
 from lib.models.config import TASKS, AgenticConfig
 from lib.orchestrator.runlog import RunLog
@@ -59,6 +61,7 @@ class RunState(TypedDict, total=False):
     do: bool                           # a question that asks for something to be done in FORGE
     controls: list[str]                # the FORGE buttons that do what the owner wants (guide.real)
     needs_backend: bool
+    move: bool                         # the owner wants an older site's content moved into its database (move_content)
     link: str                          # the website the new site should follow, or ""
     look: dict                         # what FORGE learned about it (lib/capture/reader.py)
     look_problem: str                  # or why it could not, in one sentence
@@ -259,9 +262,10 @@ def plan(state: RunState, ctx: Context) -> dict:
         return {}
     seen = state.get("look")
     with ctx.runlog.role("planner"):
+        has_database = bool(state.get("needs_backend")) and ctx.config.backend
         try:
             spec = planner.write_plan(_request(state), state.get("answers", ""), state.get("change", ""), ctx.left(),
-                                      has_database=bool(state.get("needs_backend")) and ctx.config.backend, said=_said(state, ctx),
+                                      has_database=has_database, said=_said(state, ctx), admin_page=has_database and ctx.config.content,
                                       **({"look": seen} if seen else {}))
         except (gateway.ModelCallError, ValueError) as error:
             return _fail(ctx, f"The site could not be planned: {str(error)[:300]}")
@@ -276,7 +280,7 @@ def plan(state: RunState, ctx: Context) -> dict:
         if state.get("needs_backend") and ctx.config.backend:           # Phase 2: who may see and change what
             try:
                 view["data"] = planner.write_backend_plan(ctx.sandbox, _request(state), state.get("answers", ""), ctx.left(),
-                                                           _said(state, ctx), bool(seen))
+                                                           _said(state, ctx), bool(seen), ctx.config.content)
             except (gateway.ModelCallError, ValueError) as error:
                 return _fail(ctx, f"The site's data could not be planned: {str(error)[:300]}")
             card += "\nData:\n" + "\n".join(f"- {line}" for line in view["data"])
@@ -304,23 +308,53 @@ def approve(state: RunState, ctx: Context) -> dict:
     return {"change": change, "reply": None}
 
 
+def _overview(ctx: Context, content: bool) -> str:
+    """The site as it is, and for a site that starts with rows (`content`) the rules for its pages: also when a change does not touch the database."""
+    return builder.site_overview(ctx.sandbox) + (f"\n\n{CONTENT_CHANGE_RULES}\n{CONTENT_PAGE_RULES}\n{ADMIN_PAGE_RULES}" if content else "")
+
+
+def _has_rows(ctx: Context) -> bool:
+    model = of_site(ctx.sandbox.root)[1]
+    return bool(model and model.content)
+
+
+def move_content(state: RunState, ctx: Context) -> dict:
+    """The first step when the owner presses "Move the content into the database" on a site from before supabase/content. The plan of its data gets
+    the new form here, by program; the Builder then writes the rows and takes the copies out of the pages. worker.run_one puts all back if that fails."""
+    root, base = ctx.sandbox.root, ctx.sandbox.head()
+    if not can_move(root):
+        return {**_fail(ctx, "This site's content is in its database already."), "next": "end"}
+    matrix, model = of_site(root)
+    model.content = True
+    for entry in matrix.tables:
+        if entry.table in content_tables(matrix):
+            entry.admin = {op: "allow" for op in OPS}
+    ctx.sandbox.write_file("spec/data-model.json", json.dumps(model.model_dump(), indent=2, ensure_ascii=False) + "\n")
+    ctx.sandbox.write_file("spec/access-matrix.yaml", dump_matrix(matrix))
+    ctx.sandbox.commit("The plan for content in the database")
+    return {"kind": "edit", "needs_backend": True, "base": base, "round": 0, "review_rounds": 0}
+
+
 def build(state: RunState, ctx: Context) -> dict:
-    overview = builder.site_overview(ctx.sandbox)
+    content = _has_rows(ctx)
+    overview = _overview(ctx, content)
     if state["kind"] == "edit":
         targets = builder.edit_targets(ctx.sandbox, f"{state['message']}\n{state.get('meaning', '')}")
         where = "\n\nPlaces that mention what the owner named:\n" + "\n".join(targets) if targets else ""
-        task = f"The owner wants this change to the existing site:\n{_request(state)}{where}\n\n{overview}"
+        more = f"\n\n{MOVE_TASK}" if state.get("move") else ""
+        task = f"The owner wants this change to the existing site:\n{_request(state)}{more}{where}\n\n{overview}"
     else:
         spec_written = (ctx.sandbox.root / "spec" / "sitemap.json").is_file()
         task = planner.builder_task(_request(state), state.get("answers", ""), spec_written or None, overview, bool(state.get("look")))
     if state.get("needs_backend") and ctx.config.backend:              # Phase 2: the Supabase files and the rules
         added = ctx.sandbox.overlay(TEMPLATE.with_name("supabase"))
         ctx.runlog.add("backend_overlay", role="run", ok=True, files=added)
+        rules = BUILDER_BACKEND_RULES + (BUILDER_CONTENT_RULES if content else "")
         first = None
         if ctx.config.backend_split and state["kind"] != "edit":       # stint 1: the database, before any page
             first = builder.run_builder(
                 ctx.sandbox, f"The owner's request:\n{_request(state)}\n\n{state.get('answers', '')}\n\n"
-                f"{BUILDER_BACKEND_RULES}\n{builder.site_overview(ctx.sandbox)}", ctx.config, ctx.runlog,
+                f"{rules}\n{builder.site_overview(ctx.sandbox)}", ctx.config, ctx.runlog,
                 system=prompts.BUILDER_DATABASE, max_steps=ctx.config.limits.fix_steps, browser=False)
             if first.gate_ok:                  # a saved migration may never be edited again: save only a passing one
                 ctx.sandbox.commit(f"Builder, database: {first.status}")
@@ -329,13 +363,15 @@ def build(state: RunState, ctx: Context) -> dict:
                      ". Now build the pages. Read the tables' types from src/integrations/supabase/database.types.ts "
                      "(generated from the migrations; never edit it) and use the client in "
                      "src/integrations/supabase/client.ts. Change the database only with a new migration file.")
-        task += ("\n\n" + BUILDER_BACKEND_RULES + "\nThe data model is in spec/data-model.json and the access matrix in "
+        task += ("\n\n" + rules + "\nThe data model is in spec/data-model.json and the access matrix in "
                  "spec/access-matrix.yaml: build exactly those tables and rules. The check runs your migrations and "
                  "seed.sql on a real Postgres and then tries every rule of the matrix as a visitor and as two users. "
                  "src/integrations/supabase/client.ts is ready: it exports `supabase` (null until the site is connected "
-                 "to a Supabase project) and `isSupabaseConfigured`. While that is false the site must still open: show "
-                 "its pages and one short notice in plain words that sign-in will work once the site is connected to "
-                 "its database. Name no setting or file in that notice: visitors read it.")
+                 "to a Supabase project) and `isSupabaseConfigured`. "
+                 + ("While `supabase` is null, a part that reads rows shows its \"could not load\" message." if content else
+                    "While that is false the site must still open: show "
+                    "its pages and one short notice in plain words that sign-in will work once the site is connected to "
+                    "its database. Name no setting or file in that notice: visitors read it."))
     elif state.get("needs_backend"):
         task += ("\n\nThere is no database in this build. Keep any data in the browser (localStorage), make the site "
                  "work fully with that, and say in your summary that data stays on the visitor's device.")
@@ -390,7 +426,7 @@ def check_data(state: RunState, ctx: Context) -> dict:
 def fix(state: RunState, ctx: Context) -> dict:
     """A Builder turn on a ticket list (from QA or from the Reviewer)."""
     tickets = "\n".join(f"{n}. {t}" for n, t in enumerate(state["tickets"], 1))
-    task = f"The owner's request, for context:\n{_request(state)}\n\nTickets:\n{tickets}\n\n{builder.site_overview(ctx.sandbox)}"
+    task = f"The owner's request, for context:\n{_request(state)}\n\nTickets:\n{tickets}\n\n{_overview(ctx, _has_rows(ctx))}"
     outcome = builder.run_builder(ctx.sandbox, task, ctx.config, ctx.runlog, prompts.BUILDER + "\n\n" + prompts.BUILDER_FIX,
                                   ctx.config.limits.fix_steps, planned=True)
     sha = ctx.sandbox.commit(f"Builder fix: {outcome.status}")
@@ -518,6 +554,7 @@ def _after_review(state: RunState, ctx: Context) -> str:
 
 
 STEPS = {"route": (route, _after_route), "answer": (answer, lambda s, c: "end"),
+         "move_content": (move_content, lambda s, c: "end" if s.get("status") else "build"),
          "look": (look, lambda s, c: "questions"), "questions": (questions, lambda s, c: "answers"), "answers": (answers, lambda s, c: "plan"),
          "plan": (plan, _after_plan), "approve": (approve, _after_approve), "build": (build, _after_build),
          "check_qa": (check_qa, _after_qa), "check_data": (check_data, _after_data), "fix": (fix, _after_fix), "keep_best": (keep_best, _after_best),
@@ -558,6 +595,8 @@ UNFINISHED = ("The site does not build yet. Call check to see why, and fix it. T
 def go_on(old: RunState) -> RunState:
     """The state of a new run that continues one that did not work, with the owner's answers and approved plan. Empty
     when that run stopped before its plan was approved: then the request starts again."""
+    if old.get("move"):                                   # its site was put back, so it starts from the top
+        return {"message": old["message"], "move": True, "next": "move_content"}
     built = old.get("build")
     if old.get("kind") != "new_site" or not (built or old.get("next") == "build"):
         return {}

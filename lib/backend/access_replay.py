@@ -21,8 +21,9 @@ _WHO = {
     "anon": "a visitor who is not signed in",
     "user_a_own": "a signed-in user",
     "user_b_on_a": "another signed-in user",
+    "admin": "an admin",
 }
-_ROWS = {"anon": "rows", "user_a_own": "their own rows", "user_b_on_a": "rows they do not own"}
+_ROWS = {"anon": "rows", "user_a_own": "their own rows", "user_b_on_a": "rows they do not own", "admin": "other people's rows"}
 _VERBS = {"select": "read", "insert": "add", "update": "change", "delete": "delete"}
 
 

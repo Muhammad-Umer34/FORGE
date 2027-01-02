@@ -1,6 +1,7 @@
 """The agentic pipeline's plain logic: the edit engine, loop safety, the Gate's parsing, the Builder loop's rules and
 the run log. No model and no network: the Builder runs on a scripted model (test/fakes.py) and a sandbox whose
 commands are scripted. One test builds the real golden template and is skipped when its packages are not installed."""
+import json
 import shutil
 import subprocess
 
@@ -364,7 +365,20 @@ def test_run_log_counts_cost_per_role_and_hides_keys(tmp_path, box, monkeypatch)
     assert tool["role"] == "builder" and tool["payload"]["arguments"]["path"] == "src/pages/Home.tsx"
 
 
+def test_no_credit_is_said_in_plain_words_and_logged_in_full(monkeypatch):
+    """The provider's own text talks about its billing page: the owner of a site can do nothing with it."""
+    import httpx
+    monkeypatch.setenv("BUILDER_PROVIDER", "openrouter")
+    monkeypatch.setattr(gateway, "key_problem", lambda: "")
+    monkeypatch.setattr(gateway.httpx, "post", lambda *a, **k: httpx.Response(402, json={"error": {"message": "visit https://billing", "code": 402}}))
+    log = RunLog("r")
+    with log.recording(), pytest.raises(gateway.ModelCallError) as caught:
+        gateway.call_text("router", "s", "u")
+    assert str(caught.value) == gateway.NO_CREDIT and "https://billing" in json.dumps(log.events)
+
+
 def test_pinned_models_and_no_fallback(monkeypatch):
+    monkeypatch.setenv("BUILDER_PROVIDER", "openrouter")
     monkeypatch.setenv("BUILDER_PROVIDER", "openrouter")
     config = AgenticConfig(models={"builder": "deepseek/deepseek-flash"}, fallbacks=False)
     assert gateway.model_for("builder") != "deepseek/deepseek-flash"
@@ -446,7 +460,7 @@ def test_the_gate_stops_secrets_and_unsafe_migrations(tmp_path):
 def test_complete_is_refused_while_the_browser_shows_errors_but_never_more_than_twice(box, monkeypatch):
     from lib.agents import qa
     box.start_preview = lambda: "http://site"
-    monkeypatch.setattr(qa, "runtime_errors", lambda base, routes, limit=5: ["/: the page crashed: x is not defined"])
+    monkeypatch.setattr(qa, "runtime_errors", lambda base, routes, limit=5, database="": ["/: the page crashed: x is not defined"])
     tools = builder.Toolbox(box, RunLog("r"), planned=True, browser=True)
     tools.run("check", builder.NoArgs())
     done = builder.CompleteArgs(summary="done", criteria_met=[])

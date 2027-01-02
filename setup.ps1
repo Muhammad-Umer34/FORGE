@@ -14,6 +14,6 @@ npm install --no-audit --no-fund --prefix app
 
 Write-Host "4/4  Settings" -ForegroundColor Cyan
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-$hasKey = (Select-String -Path .env -Pattern '^OPENROUTER_API_KEY=.+' -ErrorAction SilentlyContinue)
+$hasKey = (Select-String -Path .env -Pattern '^CLAUDE_API_KEY=.+' -ErrorAction SilentlyContinue)
 if ($hasKey) { Write-Host "Done. Start it with  .\start.ps1" -ForegroundColor Green }
-else { Write-Host "Almost done: open .env, put your key after OPENROUTER_API_KEY= , then run  .\start.ps1" -ForegroundColor Yellow }
+else { Write-Host "Almost done: open .env, put your key after CLAUDE_API_KEY= , then run  .\start.ps1" -ForegroundColor Yellow }

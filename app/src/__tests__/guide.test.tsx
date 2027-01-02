@@ -37,7 +37,7 @@ describe("the guide and the site's page", () => {
     vi.stubGlobal("fetch", vi.fn().mockImplementation(async (url: string) => {
       const path = new URL(url).pathname;
       const body = path === "/api/me" ? { can_publish: team, is_team: team }
-        : path === "/api/projects/p1" ? { runs, project: { ...project, preview_url: "http://p-p1.localhost:8100",
+        : path === "/api/projects/p1" ? { runs, project: { ...project, preview_url: "http://p-p1.localhost:8100", admin: database.admin,
           connect: !database.has_database || !database.supabase.available || database.supabase.linked ? "" : database.connected ? "again" : "first" } }
         : path.endsWith("/activity") ? { run: runs.find((run) => path.includes(run.id)), items: [] }
         : path.endsWith("/database") ? database
@@ -56,7 +56,8 @@ describe("the guide and the site's page", () => {
     };
     // Everything that one press can bring up. A question is closed again before the next press.
     const questions = [["Go back to this version", "Keep the site as it is"], ["Put the database live", "Not now"], ["Connect the site", "Not now"],
-      ["Use the team's project instead", "Not now"], ["Disconnect Supabase", "Stay connected"]];
+      ["Use the team's project instead", "Not now"], ["Create your admin login", "Not now"], ["Set a new admin login", "Not now"],
+      ["Disconnect Supabase", "Stay connected"]];
     await press("Code");
     await press("Details");
     if (project.built) {

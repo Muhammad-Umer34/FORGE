@@ -5,7 +5,7 @@ site the way a Supabase project does.
     /rest/v1    PostgREST, the program Supabase itself uses for data. Started here, stopped at the end.
     /auth/v1    sign-up, sign-in, renew, "who am I", sign-out: the small part of Supabase's sign-in that sites use.
 
-The database is made from the migrations only. The seed's test users never exist in a real project, so they do not exist here. Every
+The database is made from the migrations and the starting rows (supabase/content). The seed's test users never exist in a real project, so they do not exist here. Every
 data request is kept in `calls`, with what the database answered.
 
 shortcut: no emails, live updates, storage or edge functions. A site that asks for them gets "not here" and `unsupported` says so.
@@ -32,7 +32,8 @@ import psycopg
 from psycopg import sql
 
 from lib import settings
-from lib.backend.provider import BackendError, LocalPostgres, _project_sql, available
+from lib.backend.access_matrix import has_content
+from lib.backend.provider import BackendError, LocalPostgres, available, site_files
 from lib.sandbox.processes import build_env, kill_tree
 
 KEY = "sb_publishable_test"
@@ -67,6 +68,10 @@ def problem() -> str:
     return available()
 
 
+def connection(url: str) -> dict[str, str]:
+    return {"VITE_SUPABASE_URL": url, "VITE_SUPABASE_PUBLISHABLE_KEY": KEY}
+
+
 def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
@@ -84,6 +89,8 @@ class TestDatabase:
     url: str = ""
     calls: list[Call] = field(default_factory=list)
     unsupported: set[str] = field(default_factory=set)
+    down: str = ""                         # "all": it answers nothing; "writes": it refuses every change of rows
+    refused: int = 0
     _secret: str = field(default_factory=lambda: secrets.token_hex(32))
     _rest: str = ""
     _http: httpx.Client = field(default_factory=lambda: httpx.Client(timeout=30, trust_env=False))     # one for all: a new one takes 0.3 s
@@ -91,7 +98,7 @@ class TestDatabase:
     @property
     def values(self) -> dict[str, str]:
         """What the test copy of the site gets in the place of its live connection."""
-        return {"VITE_SUPABASE_URL": self.url, "VITE_SUPABASE_PUBLISHABLE_KEY": KEY}
+        return connection(self.url)
 
     # ------------------------------------------------------------ people
     def add_user(self, email: str, password: str, data: dict | None = None) -> dict:
@@ -226,6 +233,33 @@ class TestDatabase:
             self.calls.append(Call(op, table, answer.status_code, said, count))
         return answer
 
+    # ------------------------------------------------------------ one request of the site
+    def answer(self, method: str, address: str, headers: dict, body: bytes) -> tuple[int, dict, bytes]:
+        """(status, headers, content) for a request to `address`: its path and query, as they were sent."""
+        at, sent = urlsplit(address), {k.lower(): v for k, v in headers.items()}
+        as_json = {"Content-Type": "application/json"}
+        try:
+            if not (sent.get("apikey") or "apikey=" in at.query or at.path.endswith("jwks.json")):
+                return 401, as_json, b'{"message":"No API key found in request"}'
+            if self.down == "all" or (self.down and at.path.startswith("/rest/v1/") and method not in ("GET", "HEAD")
+                                      and not at.path.endswith("/am_i_admin")):
+                self.refused += 1
+                return 500, as_json, b'{"message":"The database does not answer"}'
+            if f"{at.path}/".startswith("/rest/v1/"):                    # with the slash: what follows is joined to PostgREST's address
+                got = self.data(method, address[len("/rest/v1"):] or "/", headers, body)
+                return got.status_code, {k: v for k, v in got.headers.items() if k.lower() in
+                                         ("content-type", "content-range", "location", "preference-applied")}, got.content
+            if at.path.startswith("/auth/v1/"):
+                asked = json.loads(body or b"{}")
+                status, reply = self.auth(method, at.path[len("/auth/v1/"):], parse_qs(at.query), asked if isinstance(asked, dict) else {},
+                                          sent.get("authorization", "").removeprefix("Bearer ").strip())
+                return status, as_json, b"" if reply is None else json.dumps(reply).encode()
+            self.unsupported.add({"storage": "file storage", "functions": "edge functions", "realtime": "live updates"}.get(
+                at.path.strip("/").split("/")[0], at.path[:40]))
+            return 501, as_json, b'{"message":"Not in FORGE\'s test database"}'
+        except (httpx.HTTPError, psycopg.Error, ValueError) as error:
+            return 500, as_json, json.dumps({"message": str(error)[:200]}).encode()
+
     # ------------------------------------------------------------ looking at the rows
     def tables(self) -> list[str]:
         with self.postgres.connect() as conn:
@@ -256,6 +290,15 @@ class TestDatabase:
             keys = self._keys(conn, table)
             found = conn.execute(sql.SQL("SELECT to_jsonb(t) FROM {} t LIMIT 1000").format(sql.Identifier("public", table))).fetchall()
         return {json.dumps([row.get(k) for k in keys] or row, default=str): json.dumps(row, ensure_ascii=False) for (row,) in found}
+
+    def accounts(self) -> dict[str, str]:
+        """The ids of the two people who are there from the start, as tests name them."""
+        return {name: self._user("email = %s", email)["id"] for name, email in zip(("owner", "other"), ACCOUNTS)}
+
+    def clear(self, tables: list[str]) -> None:
+        with self.postgres.connect() as conn:
+            conn.execute(sql.SQL("TRUNCATE {} CASCADE").format(sql.SQL(", ").join(sql.Identifier("public", t) for t in tables)))
+            conn.commit()
 
     def remember(self) -> None:
         """Keep a copy of every row as it is now, for `reset`."""
@@ -305,37 +348,16 @@ def _handler(db: TestDatabase):
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
-        def answer(self, status: int, content: bytes = b"", headers: dict | None = None) -> None:
+        def serve(self) -> None:
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            status, headers, content = (204, {}, b"") if self.command == "OPTIONS" else db.answer(self.command, self.path, dict(self.headers), body)
             self.send_response(status)
-            for name, value in {**(headers or {"Content-Type": "application/json"}), **_CORS,
-                                "Access-Control-Allow-Headers": self.headers.get("Access-Control-Request-Headers", "*"), "Content-Length": str(len(content))}.items():
+            for name, value in {**headers, **_CORS, "Access-Control-Allow-Headers": self.headers.get("Access-Control-Request-Headers", "*"),
+                                "Content-Length": str(len(content))}.items():
                 self.send_header(name, value)
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(content)
-
-        def serve(self) -> None:
-            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
-            address = urlsplit(self.path)
-            token = self.headers.get("Authorization", "").removeprefix("Bearer ").strip()
-            try:
-                if self.command == "OPTIONS":
-                    self.answer(204)
-                elif not (self.headers.get("apikey") or "apikey=" in address.query or address.path.endswith("jwks.json")):
-                    self.answer(401, b'{"message":"No API key found in request"}')
-                elif address.path.startswith("/rest/v1"):
-                    got = db.data(self.command, self.path[len("/rest/v1"):] or "/", dict(self.headers), body)
-                    keep = {k: v for k, v in got.headers.items() if k.lower() in ("content-type", "content-range", "location", "preference-applied")}
-                    self.answer(got.status_code, got.content, keep)
-                elif address.path.startswith("/auth/v1/"):
-                    status, reply = db.auth(self.command, address.path[len("/auth/v1/"):], parse_qs(address.query), json.loads(body or b"{}"), token)
-                    self.answer(status, b"" if reply is None else json.dumps(reply).encode())
-                else:
-                    db.unsupported.add({"storage": "file storage", "functions": "edge functions", "realtime": "live updates"}.get(
-                        address.path.strip("/").split("/")[0], address.path[:40]))
-                    self.answer(501, b'{"message":"Not in FORGE\'s test database"}')
-            except (httpx.HTTPError, psycopg.Error, ValueError) as error:
-                self.answer(500, json.dumps({"message": str(error)[:200]}).encode())
 
         do_GET = do_HEAD = do_POST = do_PATCH = do_PUT = do_DELETE = do_OPTIONS = serve
 
@@ -351,8 +373,16 @@ class _Server(http.server.ThreadingHTTPServer):
         """The browser closed a connection: normal when a page is left."""
 
 
-def _postgrest(db: TestDatabase, role: str, password: str) -> subprocess.Popen:
-    """PostgREST on a free port, signed in as `role`, which can only become a visitor or a signed-in user."""
+def new_role(postgres: LocalPostgres, role: str, password: str) -> None:
+    """The role PostgREST signs in as: it can only become a visitor or a signed-in user. Made again when it exists, so the password is new."""
+    with postgres._admin() as conn:
+        conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+        conn.execute(sql.SQL("CREATE ROLE {} LOGIN NOINHERIT PASSWORD {} IN ROLE anon, authenticated").format(
+            sql.Identifier(role), sql.Literal(password)))
+
+
+def start_postgrest(db: TestDatabase, role: str, password: str) -> subprocess.Popen:
+    """PostgREST on a free port, signed in as `role`."""
     at = psycopg.conninfo.conninfo_to_dict(db.postgres.url)
     port = _free_port()
     env = {**build_env(), "PGRST_DB_SCHEMAS": "public", "PGRST_DB_ANON_ROLE": "anon", "PGRST_JWT_SECRET": db._secret, "PGRST_DB_POOL": "5",
@@ -368,7 +398,8 @@ def _postgrest(db: TestDatabase, role: str, password: str) -> subprocess.Popen:
     until = time.monotonic() + 20
     while time.monotonic() < until and process.poll() is None:
         try:
-            if db._http.get(db._rest + "/", timeout=2).status_code < 500:           # 503 until it has read the tables
+            # 503 until it has read the tables. Windows takes 2 s to say that nobody listens yet, so it is asked often and briefly.
+            if db._http.get(db._rest + "/", timeout=httpx.Timeout(2, connect=0.2)).status_code < 500:
                 return process
         except httpx.HTTPError:
             pass
@@ -380,7 +411,7 @@ def _postgrest(db: TestDatabase, role: str, password: str) -> subprocess.Popen:
 @contextmanager
 def open_database(root, seed: str = ""):
     """The site in `root` with a Supabase of its own, gone at the end. BackendError when it cannot be made. With `seed` it has the seed's
-    people and rows, else no rows and two accounts."""
+    people and rows too, else two accounts."""
     if why := problem():
         raise BackendError(why)
     name = f"{int(time.time()):08x}{secrets.token_hex(2)}"
@@ -389,14 +420,12 @@ def open_database(root, seed: str = ""):
     db, process, server = TestDatabase(postgres), None, None
     try:
         postgres.create()
-        if errors := postgres.apply_migrations(_project_sql(root)[0], seed):
+        if errors := postgres.apply_migrations(site_files(root), seed):
             raise BackendError("; ".join(errors))
-        with postgres._admin() as conn:
-            conn.execute(sql.SQL("CREATE ROLE {} LOGIN NOINHERIT PASSWORD {} IN ROLE anon, authenticated").format(
-                sql.Identifier(role), sql.Literal(password)))
+        new_role(postgres, role, password)
         for email in ACCOUNTS if not seed else ():
             db.add_user(email, PASSWORD)
-        process = _postgrest(db, role, password)
+        process = start_postgrest(db, role, password)
         server = _Server(("127.0.0.1", 0), _handler(db))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         db.url = f"http://127.0.0.1:{server.server_port}"
@@ -408,10 +437,21 @@ def open_database(root, seed: str = ""):
         if process:
             kill_tree(process)
         db._http.close()
-        _drop(postgres, role)
+        drop(postgres, role)
 
 
-def _drop(postgres: LocalPostgres, role: str) -> None:
+@contextmanager
+def site_running(sandbox):
+    """The test copy of a site for FORGE's browser: its address, and the address of its test database. A site that starts with rows gets
+    them, or its pages would be empty. Others run without a database ("")."""
+    if has_content(sandbox.root):
+        with open_database(sandbox.root) as db:
+            yield sandbox.start_preview(db.values), db.url
+    else:
+        yield sandbox.start_preview(), ""
+
+
+def drop(postgres: LocalPostgres, role: str) -> None:
     postgres.stop()
     with postgres._admin() as conn:
         conn.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
@@ -427,4 +467,4 @@ def clear_leftovers() -> None:
             (f"^{_PREFIX}[0-9a-f]{{12}}$",) * 2).fetchall()]
     for name in names:
         if int(name[len(_PREFIX):][:8], 16) < time.time() - 3600:
-            _drop(LocalPostgres(re.sub("^site_", "", name)), name)
+            drop(LocalPostgres(re.sub("^site_", "", name)), name)

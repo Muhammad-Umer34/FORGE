@@ -209,9 +209,9 @@ export function Studio() {
                 </button>
               )}
             </div>
-            {tab === "preview" && <PreviewPane previewUrl={project.preview_url} version={version} />}
+            {tab === "preview" && <PreviewPane project={project} version={version} />}
             {tab === "code" && <CodePane key={version} projectId={project.id} />}
-            {tab === "details" && <DetailsPane key={lastFinished?.id} run={lastFinished} />}
+            {tab === "details" && <DetailsPane key={lastFinished?.id} run={lastFinished} onRun={handleRun} />}
           </section>
         </main>
       )}

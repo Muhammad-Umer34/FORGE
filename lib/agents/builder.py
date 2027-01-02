@@ -112,7 +112,7 @@ COMPLETE = ToolSpec("complete", "Finish. Accepted only when check passed after y
 EXPLAIN = ToolSpec("explain", "Say what is going wrong and what you tried.", ExplainArgs)
 BROWSER = ToolSpec("browser_logs", "Open the site in a real browser and get the errors that only show there: a crash, "
                    "console errors, a blank page. The database is switched off there on purpose, so "
-                   "\"not connected\" is right.", NoArgs)
+                   "\"not connected\" is right, unless the site has starting rows in supabase/content/: then it runs with those.", NoArgs)
 DB_QUERY = ToolSpec("db_query", "Run one read-only SELECT on the site's database, built fresh from your migrations "
                     "and seed.sql. Shows up to 20 rows.", QueryArgs)
 FIND_PHOTO = ToolSpec("find_photo", "Search free stock photos. Lists up to 5 with a number and a description; saves "
@@ -269,12 +269,14 @@ class Toolbox:
     def _runtime(self) -> list[str]:
         """Errors the build cannot show, from the running site. Empty when the preview or the browser cannot start."""
         from lib.agents import qa
+        from lib.backend.testdb import site_running
         try:
             routes = [p["route"] for p in json.loads(self.sandbox.read_file("spec/sitemap.json"))]
         except Exception:
             routes = []
         try:
-            found = qa.runtime_errors(self.sandbox.start_preview(), routes or ["/"])
+            with site_running(self.sandbox) as (base, database):
+                found = qa.runtime_errors(base, routes or ["/"], database=database)
         except Exception:
             found = []
         self.runlog.add("browser", role="builder", ok=not found, errors=found)
@@ -426,7 +428,7 @@ def run_builder(sandbox: Sandbox, task: str, config: AgenticConfig, runlog: RunL
                 reply = gateway._agent_step(system, trim_history(messages, config.limits.history_chars), offered,
                                             TASKS["builder"], usage)
             except gateway.ModelCallError as error:
-                status, reason = "failed", f"the model could not be reached: {str(error)[:200]}"
+                status, reason = "failed", str(error) if isinstance(error, gateway.BudgetExceededError) else f"the model could not be reached: {str(error)[:200]}"
                 break
             messages.append(AgentMessage(role="assistant", content=reply.text, tool_calls=reply.tool_calls, raw=reply.raw))
             runlog.add("reply", step=step, text=reply.text, tools=[c.name for c in reply.tool_calls],

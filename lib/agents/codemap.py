@@ -23,7 +23,7 @@ _CODE = (".tsx", ".ts", ".jsx", ".js")
 _TEXT = (*_CODE, ".css", ".json", ".sql", ".yaml", ".yml", ".md", ".html")
 _OURS = ("src/", "spec/", "supabase/")
 # The same on every site, or written by a program: they say nothing about this one.
-_STOCK = ("src/components/ui/", "src/vite-env.d.ts", "src/lib/utils.ts", "src/photos.json", "supabase/config.toml")
+_STOCK = ("src/components/ui/", "src/vite-env.d.ts", "src/lib/utils.ts", "src/photos.json", "src/admin/", "supabase/config.toml")
 _FUNCTIONS = ("arrow_function", "function_expression", "function_declaration")
 
 BIG = 6_000                            # characters; a larger component is cut into its own functions and branches

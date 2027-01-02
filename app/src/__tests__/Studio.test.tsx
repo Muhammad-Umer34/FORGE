@@ -50,6 +50,30 @@ describe("Studio", () => {
     expect(screen.queryByTitle("Preview of your site")).not.toBeInTheDocument();
   });
 
+  it("opens the admin panel of the preview in a new tab with a fresh link", async () => {
+    const tab = { opener: {}, location: { replace: vi.fn() }, close: vi.fn() };
+    const open_ = vi.fn<() => typeof tab | null>(() => tab);
+    vi.stubGlobal("open", open_);
+    const site = { ...PROJECT, built: true, preview_url: "http://p-p1.localhost:8100", admin: true };
+    const { user, fetchMock } = open(site, [BUILT]);
+    const button = await screen.findByRole("button", { name: "Open admin panel" });
+    const before = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, ...rest: unknown[]) =>
+      url.endsWith("/p1/admin") ? new Response(JSON.stringify({ url: "http://p-p1.localhost:8100/admin#open=abc" }), { status: 200 }) : before(url, ...rest));
+    await user.click(button);
+    expect(tab.location.replace).toHaveBeenCalledWith("http://p-p1.localhost:8100/admin#open=abc");
+    expect(tab.opener).toBeNull();
+
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ detail: "This site has no admin panel in its preview." }), { status: 409 }));
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("no admin panel");
+    expect(tab.close).toHaveBeenCalledOnce();
+
+    open_.mockReturnValue(null);
+    await user.click(button);
+    expect(await screen.findByRole("alert")).toHaveTextContent("blocked");
+  });
+
   it("puts the chat beside the finished site, and can hide it", async () => {
     const { user } = open({ ...PROJECT, built: true, preview_url: "http://p-p1.localhost:8100" }, [BUILT]);
     expect(await screen.findByRole("heading", { name: "Changes" })).toBeInTheDocument();

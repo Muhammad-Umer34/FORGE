@@ -1,6 +1,8 @@
 """Prompt text for the backend work: the rules the Builder follows when it writes a Supabase backend, and the
 checklist a fresh Reviewer uses to judge it. The program checks in this package enforce most of these rules."""
 
+from lib.agents.prompts import ADMIN_READY
+
 BUILDER_BACKEND_RULES = """\
 Rules for the database (Supabase / Postgres)
 
@@ -57,6 +59,79 @@ Seed data
   prove nothing.
 """
 
+# Only for a site that starts with rows (DataModel.content).
+BUILDER_CONTENT_RULES = """
+Starting rows (supabase/content/)
+- A table that visitors read and only an admin changes (menu, services, branches, opening hours) holds what the site's owner writes.
+  Write its rows in supabase/content/, in files named like migrations, for example 20260101120001_menu.sql. Only INSERT, UPDATE and
+  DELETE go in there. A saved file is never edited: a later change is a new file.
+- First everything the owner gave, complete and with their words. When they gave nothing, 4 to 8 sample rows for a list and 1 to 3 for
+  things like branches, in the site's language. Never a phone number, address or person that looks real: write plain sample text.
+- Every other table (orders, bookings, messages, accounts, reviews) is filled by visitors and starts empty. Put no rows for it in
+  supabase/content/ or in a migration, and no user accounts.
+- supabase/seed.sql is only for the access checks. It runs after the starting rows: give it the two test users and their rows in the
+  tables that visitors fill, not rows for the tables above. Where it needs one of their rows, select it:
+  (SELECT id FROM public.menu_items LIMIT 1).
+- Never use an id of a test user or of a starting row in the site's code.
+- When such a table has a column like is_available, the pages for visitors show only the rows where it is true.
+Admins
+- The check writes one more migration, ..._site_admin.sql, with what an admin may do in each table. Do not edit it and write no
+  policies for admins yourself. private.is_admin() tells the database, and supabase.rpc("am_i_admin") tells a page, whether the
+  signed-in person is an admin. Never decide it from an email address, a column or an account's metadata.
+"""
+
+# For every change to such a site, also one that does not touch its database.
+ADMIN_PAGE_RULES = f"""The admin page
+- {ADMIN_READY}
+- check writes src/main.tsx, src/admin/Admin.tsx and src/admin/tables.json; you cannot change them. src/admin/words.json has the page's words, and under
+  "names" the names of the lists, fields and choices. When the site is not in English, translate the values in words.json (never the keys, and keep parts
+  such as {{name}}). In English, change only names that would be unclear to the owner. The file is there after the first check that finds the database right."""
+
+# For a site from before supabase/content (pipeline.move_content).
+MOVE_TASK = """What to do
+- Until now this site's content (menu, services, prices, branches, opening hours, phone number) was typed in src/, and its tables were empty. Write every
+  such item that has a table as rows in a new file in supabase/content/, complete and unchanged: same names, texts, prices, pictures and order. Something the
+  tables have no column for (a picture, a badge) gets one in a new migration. Never edit a saved migration.
+- Then delete those lists from src/ and show what the database gives, with the three states. Nothing else on the pages changes: same look, words and pages.
+- If the site has an admin page of its own, remove that page, its route, its links and what only it used: FORGE's page at /admin takes its place.
+- supabase/seed.sql may hold rows for those tables. Take them out, and select a row of supabase/content/ where the seed needs one."""
+
+# Also for every change to such a site: "the burger costs 9 now" does not look like work on a database.
+CONTENT_CHANGE_RULES = """When the owner changes what the site lists
+- A new price, name, text, opening hour or phone number, one more dish, or "here is our real menu" is a change of rows, not of code. Write one new file
+  in supabase/content/, named <14-digit time, later than every file there>_<what_it_changes>.sql, and nothing in src/. Only INSERT, UPDATE and DELETE.
+  Never edit a file that is there: its rows are saved already.
+- The owner may have changed rows by hand in the admin panel since. So change only what was asked, and find the row by its name:
+  UPDATE public.dishes SET price = 9 WHERE name = 'Burger'; for "everything 10% more" count from the value in the row, price = price * 1.1.
+- For a whole new list, delete the old rows by their names and insert the new ones. When visitors' rows point at the old ones (orders), do not delete them:
+  set their is_available, or a column like it, to false.
+"""
+
+# Also for every change to such a site. lib/agents/states.py tests the three states.
+CONTENT_PAGE_RULES = """What the pages show
+- The rows of supabase/content/ are only in the database. Never type them in src/ a second time: no list of dishes, services, branches, prices or
+  opening hours, no phone number or address, no "sample" or "fallback" list for when the database gives nothing. Options to choose from
+  (a service, a branch) are read too. check finds such copies.
+- Every part of a page that reads rows has three other states, in the site's language:
+  loading: aria-busy="true" on that part, and a short text or grey blocks;
+  empty: a short message with role="status", such as "Nothing here yet";
+  no answer: a message with role="alert", such as "Could not load. Please try again.", with a button that tries again.
+  A small part, such as the phone number in the footer, is left out while it is empty. An empty answer is never a fault, and a fault is never
+  shown as an empty list. Use this shape:
+    type Dish = Database["public"]["Tables"]["dishes"]["Row"]          // Database: a type in database.types.ts
+    const [dishes, setDishes] = useState<Dish[] | null>(null)          // null: still loading
+    const [failed, setFailed] = useState(false)
+    const load = async () => {
+      setFailed(false)
+      if (!supabase) return setFailed(true)
+      const { data, error } = await supabase.from("dishes").select("*").order("name")
+      if (error) setFailed(true)
+      else setDishes(data)
+    }
+    useEffect(() => { void load() }, [])
+- After saving (insert, update, delete, rpc), look at `error` first. Only without one say that it worked, empty the form or go to another page.
+  With one show a message with role="alert" and keep what the person typed. Never catch a fault and go on as if it worked."""
+
 REVIEWER_BACKEND_CHECKLIST = """\
 Backend review checklist
 
@@ -81,7 +156,8 @@ Across the whole backend:
   variable or in a committed file?
 - Was an old migration edited or deleted instead of a new one being added?
 - Is there destructive SQL (DROP, TRUNCATE, DELETE or UPDATE without WHERE, DISABLE ROW LEVEL SECURITY)?
-- Does seed.sql create users A and B with rows owned by each, in every table?
+- Does seed.sql create users A and B with rows owned by each, in every table that supabase/content/ does not fill?
+- The migration ..._site_admin.sql is written by a program and is right. Does another file put anyone on the list private.site_admins? That is a failure.
 
 Report each problem with the file, the line and one plain sentence saying who could do what they should not.
 If you find nothing, say which of these points you checked.

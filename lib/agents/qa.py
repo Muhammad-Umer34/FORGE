@@ -25,6 +25,8 @@ from lib.models import gateway
 from lib.agents import prompts
 from lib.models.config import TASKS
 from lib.agents.planner import Step, Test
+from lib.backend.access_matrix import has_content
+from lib.backend.testdb import site_running
 from lib.sandbox.sandbox import TEMPLATE, Sandbox
 
 DESKTOP = {"width": 1280, "height": 800}
@@ -230,7 +232,7 @@ def _whole_page(page) -> list[bytes]:
             for top in range(0, min(height, 12000), 3000)]
 
 
-def browse(base: str, tests: list[Test], routes: list[str], axe: str = "") -> tuple[QaReport, list[bytes]]:
+def browse(base: str, tests: list[Test], routes: list[str], axe: str = "", database: str = "") -> tuple[QaReport, list[bytes]]:
     """Everything that needs the browser, in one browser session. Returns the report (no judge yet) and the
     screenshots: desktop then phone for each of the first MAX_JUDGED_PAGES routes."""
     from playwright.sync_api import Error, sync_playwright
@@ -240,7 +242,7 @@ def browse(base: str, tests: list[Test], routes: list[str], axe: str = "") -> tu
             browser = _launch(p)
             try:
                 refused: set[str] = set()
-                context = safe_context(browser, base, refused, viewport=DESKTOP)
+                context = safe_context(browser, base, refused, database, viewport=DESKTOP)
                 errors: list[str] = []
                 def watch(page):
                     page.on("console", lambda m: errors.append(m.text[:200])
@@ -270,7 +272,7 @@ def browse(base: str, tests: list[Test], routes: list[str], axe: str = "") -> tu
     return report, shots
 
 
-def runtime_errors(base: str, routes: list[str], limit: int = 5) -> list[str]:
+def runtime_errors(base: str, routes: list[str], limit: int = 5, database: str = "") -> list[str]:
     """What only a real browser shows (plan component 8): a crash while the page loads, console errors, a blank
     page. For the Builder, before it may finish. Empty when the browser itself cannot run: tooling trouble never
     blocks a build. Failed downloads are left out, they are usually the network and not the code."""
@@ -282,7 +284,7 @@ def runtime_errors(base: str, routes: list[str], limit: int = 5) -> list[str]:
             try:
                 for route in routes[:3]:
                     refused: set[str] = set()
-                    context = safe_context(browser, base, refused, viewport=DESKTOP)
+                    context = safe_context(browser, base, refused, database, viewport=DESKTOP)
                     page = context.new_page()
                     page.on("console", lambda m, r=route, blocked=refused: found.append(f"{r}: {m.text[:200]}")
                             if m.type == "error" and "Failed to load resource" not in m.text
@@ -301,9 +303,9 @@ def runtime_errors(base: str, routes: list[str], limit: int = 5) -> list[str]:
 
 
 def judge(request: str, shots: list[bytes], budget_usd: float | None = None, stock_photos: bool = False,
-          original: list[bytes] = ()) -> Verdict:
+          original: list[bytes] = (), rows: bool = False) -> Verdict:
     """`original`: pictures of the website the owner wants to follow, to compare with."""
-    system = prompts.JUDGE + (prompts.JUDGE_PHOTOS if stock_photos else "")
+    system = prompts.JUDGE + (prompts.JUDGE_ROWS if rows else prompts.JUDGE_EMPTY) + (prompts.JUDGE_PHOTOS if stock_photos else "")
     if original:
         system += prompts.JUDGE_FOLLOWS.format(count=len(original))
     verdict, _ = gateway.call_vision(TASKS["judge"], Verdict, system,
@@ -316,14 +318,14 @@ def run_qa(sandbox: Sandbox, tests: list[Test], routes: list[str], request: str,
            use_axe: bool = True, budget_usd: float | None = None, original: list[bytes] = ()) -> QaReport:
     """One QA round on the site as it is now. Never raises for a site or model problem: it goes in the report."""
     try:
-        base = sandbox.start_preview()
+        with site_running(sandbox) as (base, database):
+            report, shots = browse(base, tests, routes or ["/"], axe_source(sandbox) if use_axe else "", database)
     except Exception as error:
         return QaReport(problem=f"the preview did not start: {error}")
-    report, shots = browse(base, tests, routes or ["/"], axe_source(sandbox) if use_axe else "")
     if use_judge and shots and not report.problem:
         try:
             stock = (sandbox.root / "src" / "photos.json").is_file()
-            verdict = judge(request, shots, budget_usd, stock, **({"original": original} if original else {}))
+            verdict = judge(request, shots, budget_usd, stock, **({"original": original} if original else {}), **({"rows": True} if database else {}))
             report.judge_score, report.judge_fixes = verdict.score, verdict.fixes
         except gateway.ModelCallError as error:
             report.problem = f"the judge could not be reached: {str(error)[:200]}"
@@ -343,17 +345,21 @@ class Review(BaseModel):
 
 
 MAX_DIFF_CHARS = 60_000
+_NOTHING = "Nothing"                   # how the finding starts when there is nothing for a model to read
 _UNFINISHED = re.compile(r"\b(TODO|FIXME|lorem ipsum|coming soon|placeholder text)\b", re.IGNORECASE)
 
 
 def program_findings(sandbox: Sandbox, base: str) -> list[Finding]:
     """What code can see without a model: nothing was built, or work was left unfinished."""
-    changed = [f for f in sandbox.changed_since(base) if f.startswith("src/")]
-    if not changed:
-        return [Finding(blocking=True, issue="Nothing in src/ was changed: the site is still the empty template.")]
+    first = sandbox.git("rev-list", "--max-parents=0", "HEAD").output.strip()
+    if not any(f.startswith("src/") for f in sandbox.changed_since(first)):
+        return [Finding(blocking=True, issue=f"{_NOTHING} in src/ was changed: the site is still the empty template.")]
+    changed = sandbox.changed_since(base)                 # a request can also be only about the data, or the browser tab's title
+    if all(f.startswith(("spec/", "qa/")) for f in changed):
+        return [Finding(blocking=True, issue=f"{_NOTHING} was changed for this request.")]
     found = []
     for rel in changed:
-        if not (sandbox.root / rel).is_file():
+        if not rel.startswith("src/") or not (sandbox.root / rel).is_file():
             continue
         for number, line in enumerate(sandbox.read_file(rel).split("\n"), 1):
             if m := _UNFINISHED.search(line):
@@ -365,7 +371,7 @@ def program_findings(sandbox: Sandbox, base: str) -> list[Finding]:
 
 def review(sandbox: Sandbox, base: str, request: str, use_model: bool = True, budget_usd: float | None = None) -> Review:
     found = program_findings(sandbox, base)
-    if use_model and not any("empty template" in f.issue for f in found):
+    if use_model and not any(f.issue.startswith(_NOTHING) for f in found):
         diff = sandbox.diff(base)
         if len(diff) > MAX_DIFF_CHARS:
             diff = diff[:MAX_DIFF_CHARS] + "\n[the diff was cut here]"
@@ -373,7 +379,7 @@ def review(sandbox: Sandbox, base: str, request: str, use_model: bool = True, bu
             spec = sandbox.read_file("spec/sitemap.json")
         except Exception:
             spec = "(no written plan)"
-        system, matrix = prompts.REVIEWER, ""
+        system, matrix = prompts.REVIEWER + (prompts.REVIEWER_ROWS if has_content(sandbox.root) else ""), ""
         if "supabase/migrations/" in diff:                # Phase 2: the policies are read against the access matrix
             from lib.backend.prompts import REVIEWER_BACKEND_CHECKLIST
             system += "\n\n" + REVIEWER_BACKEND_CHECKLIST

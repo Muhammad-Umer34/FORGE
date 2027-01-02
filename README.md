@@ -12,7 +12,7 @@ version of FORGE is on the `forge-next` branch; nothing here uses it.
 ```
 
 Then open <http://localhost:3000>, create an account and describe a site. The first account becomes the team owner
-(the only kind of account that may publish). The only setting you must have is `OPENROUTER_API_KEY` in `.env`.
+(the only kind of account that may publish). The only setting you must have is `CLAUDE_API_KEY` in `.env`.
 
 Needs Python 3.11+, Node 20+, git, and Edge or Chrome (QA drives a real browser).
 

@@ -32,6 +32,7 @@ sys.path[:0] = [str(ROOT.parent), str(ROOT)]
 from lib.agents import qa                                          # noqa: E402
 from lib.models import gateway                                    # noqa: E402
 from lib.models.config import load_config                         # noqa: E402
+from lib.backend.testdb import site_running                       # noqa: E402
 from lib.agents.planner import Test                               # noqa: E402
 from lib.orchestrator.pipeline import run_project                            # noqa: E402
 from lib.sandbox.sandbox import open_sandbox                       # noqa: E402
@@ -65,7 +66,7 @@ def palette_overlap(pages: list[set]) -> float | None:
     return round(sum(len(a & b) / (len(a | b) or 1) for a, b in pairs) / len(pairs), 2) if pairs else None
 
 
-def consistency(base: str, routes: list[str], root: Path) -> dict:
+def consistency(base: str, routes: list[str], root: Path, database: str = "") -> dict:
     """Plan: "cross-page consistency (design-token reuse and palette variance across pages)". From the running site:
     the colours and fonts each page really shows. From the source: colours typed into components instead of taken
     from the design tokens in src/index.css (0 is full token reuse)."""
@@ -76,7 +77,7 @@ def consistency(base: str, routes: list[str], root: Path) -> dict:
             browser = qa._launch(p)
             try:
                 for route in routes:
-                    page = qa.safe_context(browser, base, set(), viewport=qa.DESKTOP).new_page()
+                    page = qa.safe_context(browser, base, set(), database, viewport=qa.DESKTOP).new_page()
                     page.goto(base + route, wait_until="networkidle", timeout=15000)
                     seen = page.evaluate(_LOOK)
                     pages.append(set(seen["colours"]))
@@ -141,9 +142,9 @@ def score(project: str, task: dict, with_lighthouse: bool = False, with_judge: b
     sandbox = open_sandbox("local", project)
     judged, database = None, None
     try:
-        base = sandbox.start_preview()
-        report, shots = qa.browse(base, tests, routes, qa.axe_source(sandbox))
-        look = consistency(base, routes, sandbox.root)
+        with site_running(sandbox) as (base, database):
+            report, shots = qa.browse(base, tests, routes, qa.axe_source(sandbox), database)
+            look = consistency(base, routes, sandbox.root, database)
         if with_judge and shots and not report.problem:
             try:
                 with gateway.pinned_models({"judge": JUDGE_MODEL}, False):

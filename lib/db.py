@@ -48,7 +48,8 @@ CREATE TABLE IF NOT EXISTS supabase_links (
     expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS supabase_sites (
     project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE, ref TEXT NOT NULL,
-    key TEXT NOT NULL DEFAULT '', configured INTEGER NOT NULL DEFAULT 0);
+    key TEXT NOT NULL DEFAULT '', configured INTEGER NOT NULL DEFAULT 0,
+    covered TEXT NOT NULL DEFAULT '[]', admin INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS photo_searches (query TEXT PRIMARY KEY, answer TEXT NOT NULL, at TEXT NOT NULL);
 """
 _ready: set[str] = set()
@@ -71,6 +72,10 @@ def connect():
         # A database from before email confirmation: its accounts keep working, so they count as confirmed.
         if "confirmed" not in {c["name"] for c in conn.execute("PRAGMA table_info(users)")}:
             conn.execute("ALTER TABLE users ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 1")
+        known = {c["name"] for c in conn.execute("PRAGMA table_info(supabase_sites)")}
+        for name, kind in (("covered", "TEXT NOT NULL DEFAULT '[]'"), ("admin", "INTEGER NOT NULL DEFAULT 0")):
+            if name not in known:
+                conn.execute(f"ALTER TABLE supabase_sites ADD COLUMN {name} {kind}")
         _ready.add(path)
     try:
         yield conn

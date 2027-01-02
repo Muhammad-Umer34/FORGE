@@ -1,10 +1,11 @@
 "use client";
 
 import { Database } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, errorText } from "@/lib/api";
 import { plural } from "@/lib/format";
-import type { SiteDatabase } from "@/lib/types";
+import type { AdminLogin, Run, SiteDatabase } from "@/lib/types";
+import { Field } from "./AuthCard";
 import { Button, ConfirmDialog, ErrorNote, LINK_BUTTON_PRIMARY } from "./ui";
 
 const CAME_BACK: Record<string, string> = {
@@ -12,16 +13,46 @@ const CAME_BACK: Record<string, string> = {
   failed: "Supabase could not be connected. Please try again.",
 };
 
+/** The email and password the owner will open the live admin page with. They are sent on and kept nowhere in the studio. */
+function LoginForm({ onSave }: { onSave: (login: AdminLogin) => void }) {
+  const [error, setError] = useState("");
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const typed = new FormData(event.currentTarget);
+    const password = String(typed.get("password"));
+    if (password !== typed.get("again")) return setError("The two passwords are not the same.");
+    onSave({ email: String(typed.get("email")).trim(), password });
+  }
+
+  return (
+    <form id="admin-login" onSubmit={submit} className="mt-4 flex flex-col gap-3 text-ink">
+      <Field label="Email for the admin panel" name="email" type="email" maxLength={254} autoComplete="email" />
+      <Field
+        label="Password for the admin panel"
+        hint="8 to 72 characters. FORGE does not keep it."
+        name="password"
+        type="password"
+        minLength={8}
+        maxLength={72}
+        autoComplete="new-password"
+      />
+      <Field label="Repeat that password" name="again" type="password" autoComplete="new-password" />
+      <ErrorNote>{error}</ErrorNote>
+    </form>
+  );
+}
+
 /**
  * Shown only for a site that saves data. Everyone sees who can reach the data, in plain words.
  * The owner connects their own Supabase account, reads the SQL and approves it. A team member who has not connected
  * one can use the team's shared project.
  */
-export function DatabaseCard({ projectId }: { projectId: string }) {
+export function DatabaseCard({ projectId, onRun }: { projectId: string; onRun: (run: Run) => void }) {
   const [data, setData] = useState<SiteDatabase | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<"" | "live" | "disconnect">("");
+  const [confirm, setConfirm] = useState<"" | "live" | "login" | "disconnect">("");
   const [justDone, setJustDone] = useState(false);
 
   useEffect(() => {
@@ -48,7 +79,9 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
     setError("");
     setJustDone(false);
     try {
-      setData(await action());
+      const result = await action();
+      setData(result);
+      setError(result.login_problem ?? "");
       setJustDone(done);
     } catch (e) {
       setError(errorText(e));
@@ -59,9 +92,25 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
     }
   }
 
+  async function moveContent() {
+    setBusy(true);
+    setError("");
+    try {
+      onRun(await api.moveContent(projectId));
+      setData((old) => old && { ...old, can_move: false });
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!data?.has_database) return <ErrorNote>{error}</ErrorNote>;
   const waiting = data.pending.length;
   const { available, linked, dashboard } = data.supabase;
+  const moving = Object.entries(data.sql.find((change) => change.rows)?.rows ?? {});
+  const needsLogin = data.login === "needed";
+  const goLive = (login?: AdminLogin) => run(() => api.pushDatabase(projectId, data.approval, login), true);
 
   return (
     <section aria-labelledby="database-title" className="card flex flex-col gap-3 p-4">
@@ -78,6 +127,18 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
             ))}
           </ul>
           <p className="hint mt-1.5">Every rule was tried for real on a test copy of the database before the build finished.</p>
+        </div>
+      )}
+
+      {data.can_move && (
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-sm">
+            The site&apos;s content, such as its menu and prices, is still written in its pages. FORGE can move it into the database and add an admin
+            page where you change it yourself. This uses one build, and you can undo it in the chat.
+          </p>
+          <Button busy={busy} onClick={moveContent}>
+            Move the content into the database
+          </Button>
         </div>
       )}
 
@@ -122,9 +183,17 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
               : `${plural(waiting, "database change")} ${waiting === 1 ? "is" : "are"} tested and waiting for your approval. ${
                   data.connected
                     ? "Until you approve, the site keeps using the database as it is."
-                    : "Until you approve, the site shows its pages but cannot save anything."
+                    : data.trial
+                      ? "Until you approve, the preview saves in a trial database on FORGE's server."
+                      : "Until you approve, the site shows its pages but cannot save anything."
                 }`}
           </p>
+          {moving.length > 0 && (
+            <p className="text-sm">
+              Goes along, as it is in the preview now: {moving.map(([table, rows]) => `${table.replaceAll("_", " ")} (${rows})`).join(", ")}.
+              Accounts, orders and other things people saved while trying the preview stay behind.
+            </p>
+          )}
           <Button
             variant={available && !linked ? "secondary" : "primary"}
             busy={busy}
@@ -145,11 +214,24 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
         <p className="rounded-lg bg-ok-soft px-3 py-2 text-sm text-ok">
           {justDone ? "Done. " : ""}The database is live and up to date.{" "}
           {data.connected
-            ? "The site is connected to it: sign-up and saved data now work in the preview."
+            ? "The site is connected to it: sign-up and saved data now work in the preview, and what is saved there is real."
             : linked
               ? "The site could not be rebuilt with it. Ask for any change to the site to build it again."
               : "The site is not connected to it yet: the server has no Supabase address and public key set."}
         </p>
+      )}
+
+      {linked && !data.problem && data.connected && data.login && (
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-sm">
+            {needsLogin
+              ? "Nobody can open the live admin panel yet, because it has no login."
+              : "Open the live admin panel by adding /admin to the site's address. There is no link to it on the site."}
+          </p>
+          <Button busy={busy} onClick={() => setConfirm("login")}>
+            {needsLogin ? "Create your admin login" : "Set a new admin login"}
+          </Button>
+        </div>
       )}
 
       {linked && (
@@ -177,7 +259,8 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
         title="Put the database live?"
         confirmLabel="Put it live"
         cancelLabel="Not now"
-        onConfirm={() => run(() => api.pushDatabase(projectId, data.approval), true)}
+        form={needsLogin ? "admin-login" : undefined}
+        onConfirm={needsLogin ? undefined : () => goLive()}
         onCancel={() => setConfirm("")}
       >
         {!linked
@@ -186,6 +269,26 @@ export function DatabaseCard({ projectId }: { projectId: string }) {
             ? "This sends the SQL shown on the card to this site's project in your Supabase account."
             : "This creates a free project for this site in your Supabase account and sends it the SQL shown on the card."}{" "}
         It is tested once more first, and nothing is sent if a test fails. It cannot be undone from here.
+        {needsLogin && confirm === "live" && (
+          <>
+            <p className="mt-3">Choose the login you will open the site&apos;s admin panel with.</p>
+            <LoginForm onSave={goLive} />
+          </>
+        )}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirm === "login"}
+        title={needsLogin ? "Create your admin login?" : "Set a new admin login?"}
+        confirmLabel="Save this login"
+        cancelLabel="Not now"
+        form="admin-login"
+        onCancel={() => setConfirm("")}
+      >
+        {needsLogin
+          ? "You will open the live site's admin panel with it."
+          : "It replaces the login you have now. To keep your email address and change only the password, type the same address."}
+        {confirm === "login" && <LoginForm onSave={(login) => run(() => api.setAdminLogin(projectId, login), false)} />}
       </ConfirmDialog>
 
       <ConfirmDialog

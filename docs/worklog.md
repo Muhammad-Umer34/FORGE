@@ -1,5 +1,134 @@
 # Work log
 
+## 2027-01-02: the Claude API with a spending cap (branch `feat/memory`)
+
+- FORGE uses the Claude API (`CLAUDE_API_KEY`) with Claude Sonnet 5.5 at low effort for every role. `BUILDER_PROVIDER=openrouter` brings the models from before back; the evaluation
+  configs name OpenRouter and need that line (B-054).
+- Costs: new tokens, tokens written to the cache, tokens read from it and the answer each have their own price (`models.json`). A reply that breaks off is counted by an estimate.
+- Cap: $7 for everything FORGE sends to the Claude API, in every data folder (`lib/models/spend.py`, `data/spend.db`). Before a call the most it can cost is put aside; if that could
+  pass the cap nothing is sent. The build ends with a plain message, the home page shows it, and no new run starts.
+- Checks: `test/test_claude.py` (8 tests, nothing sent) and six small real calls ($0.013): text, a picture, tools, the cache.
+- Known issues: money spent with the same key outside FORGE is not seen. Near the cap FORGE stops 10 to 30 cents early. The two real builds with this model were still running
+  when this was written.
+
+## 2027-01-02: sites that exist can move their content into the database, part 7 of the data plan, first half (branch `feat/memory`)
+
+- The Database card of a site from before `supabase/content` has a button "Move the content into the database". It starts one change: a program updates the plan of the
+  data (`pipeline.move_content`), then the Builder writes the rows, takes the typed lists out of the pages and removes the site's own admin page (`MOVE_TASK`). FORGE's page takes
+  its place. If the change fails or is stopped, the site goes back to how it was (B-053).
+- A site that is live already gets the rows as one waiting change. It adds them only if all its content tables are still empty, and the SQL shown on the card says so.
+- When the account at the AI service has no credit, the message now says that in plain words. The log keeps the provider's own text.
+- Checks: all server tests and 76 studio tests pass. `test_move.py` and `test_whole.py` use the same stand-in database, so they must not run at the same time.
+- Not done, because the OpenRouter account ran out of credit ($5.14 used of $5.00): the two real builds stopped while the pages were being written, after the tables and rows of both
+  sites had passed the database check. The move was tried on copies of Cravv and MFC and stopped at the first model call; both copies were put back to the same files.
+- Known issues:
+  - No real model has moved a site's content yet, and no real model has finished a site of the new kind.
+  - Nothing of this was tried on a real Supabase project.
+  - `test_pages_that_hide_a_fault_are_found` failed once while six test groups ran together, and passed alone. Probably the page was too slow to read its list. On a busy server the
+    check of the three states could be skipped for a page in the same way, without a word.
+
+## 2027-01-02: one test of the whole way, and new sites start with rows, part 6 of the data plan (branch `feat/memory`)
+
+- `test/test_whole.py` goes the whole way in one test: a request in the studio, the plan approved, tables, rows and page built, every check passed, an order and a new
+  price in the preview, the database put live, an order and a new price on the live site, a price change asked for in the chat and put live, then publishing. The API, the
+  queue, the checks, npm, PostgreSQL, PostgREST and the browser are real. The models are scripted, a second local database plays Supabase, and the upload to Cloudflare is
+  replaced by a check of the built files.
+- It found a fault: the Reviewer's program check called every change without a file in `src/` "still the empty template". A new price, or a new browser tab title, was sent
+  back to the Builder as unfinished. Now only a site whose `src/` was never changed is called empty, and a request that changed no file is called that (`qa.program_findings`).
+- `content` in `lib/models/config.py` is on: a new site with data starts with rows and gets the admin panel. Sites that exist stay as they are. Where PostgREST is missing the
+  API leaves it off, because the preview could not show the rows.
+- The evaluation config `full-backend.json` does not name `content`, so its next runs build the new kind of site. Compare them with earlier runs only after setting it to false.
+- Checks: all 482 server tests pass. The studio was not changed. No model was used.
+- Known issues: the scripted models always write correct code, so how well real models follow the new rules is not known until the two real builds of part 7. The test takes
+  about two and a half minutes.
+
+## 2027-01-02: going live takes the preview's content along, part 5 of the data plan (branch `feat/memory`)
+
+- Only for sites of the new kind (`content`, still off).
+- "Put the database live" sends the tables and then the content as it is in the preview at that moment (`previews.starting_rows`). Accounts, orders and the made-up
+  admin of the preview stay behind. The card shows how many rows go in each table. All of it is first tried in an empty local database (B-052).
+- The window asks for the email and password of the admin. FORGE makes that account on the live site and puts it on the list of admins (`connect.set_admin`).
+  The password goes to Supabase and is not kept or logged. If this step fails the database stays live and the card shows "Create your admin login".
+  "Set a new admin login" replaces it, also for a forgotten password.
+- Publishing is refused until the database is live and nothing waits, and when Supabase cannot be asked.
+- A change of what the site lists, asked for in the chat, becomes a new file in `supabase/content/` (`CONTENT_CHANGE_RULES`). Before going live the finished change has an
+  "Open admin panel" button; after it, the chat says that the change waits in Details.
+- The chat's guide knows the new buttons. `supabase_sites` has two new columns; an older `forge.db` gets them by itself.
+- Checks: `test/test_move.py` (6 tests; a second local PostgreSQL with PostgREST plays the owner's Supabase). All 478 server tests and 73 studio tests pass. No model was used.
+- Known issues:
+  - Not tried on a real Supabase project (part 7). Supabase calls the address used for the admin login (`/database/query`) a beta, and its size limit for one SQL text is not known.
+  - Such a site cannot go in the team's shared project: a team member must connect a Supabase account too.
+  - A price change asked for in the chat finds the row by its name. If the owner renamed it in the live admin panel, nothing changes and nothing says so.
+  - After a new admin login, a browser that is signed in with the old password of the same account stays signed in until its session ends.
+  - The new window was tested by program and not looked at in a browser.
+
+## 2027-01-02: pages show only what the database gives, part 4 of the data plan (branch `feat/memory`)
+
+- Only for sites of the new kind (`content`, still off).
+- The Builder gets rules for its pages in every build, change and fix (`CONTENT_PAGE_RULES`): no second copy of the rows, a message for loading, empty and no answer, and
+  "it worked" only after the database said so. The Reviewer calls a typed list and a false "it worked" blocking.
+- `check` refuses code that repeats the starting rows (`lib/verify/copies.py`, B-051).
+- A program looks at the pages with an empty database, with one that does not answer, and while saving fails (`lib/agents/states.py`). What it finds goes back to the Builder.
+  It also reports a table of the owner that no page reads. It takes about 13 seconds for a small correct site.
+- Checks: `test/test_states.py` (13 tests; correct and broken pages in a real browser on a real database). All 471 server tests pass; one needed a correction in the test itself (it looked for a field before the form was open). No model was used.
+- Known issues:
+  - Made-up items that differ from the rows are found only when they hide that the database does not answer, or by the Reviewer.
+  - Not looked at: pages with a changing address such as /menu/:id, pages behind a sign-in, and more than 8 pages.
+  - Not tried: how well a real model follows the rules (part 7).
+
+## 2027-01-02: the admin page and "Open admin panel", part 3 of the data plan (branch `feat/memory`)
+
+- Only for sites of the new kind (`content`, still off).
+- FORGE adds an admin page to the site at `/admin` during the check (`templates/admin`, `lib/backend/admin.py`, B-050). It has a list for each table that the access matrix
+  lets an admin read, with search, add, change, hide and delete as far as the matrix allows. No model writes the page; the Builder may only translate its words.
+- The studio has a button "Open admin panel" above the preview. It opens the page in a new tab, signed in, through a link that works once and for two minutes.
+  Everybody else gets the sign-in. Once the site is live the button is gone and only the real login works.
+- The chat, the guide, the Planner and the Builder know about the page.
+- Found and fixed while testing: searching failed on every list that has an id column, and on a phone the page was wider than the screen.
+- Checks: `test/test_admin.py` (5 tests; one goes through the lists in a real browser on a real database, with the accessibility checker). All 458 server tests and 69 studio tests passed,
+  two of the server tests only when run again: one expected the old form of the database check's result (the test was corrected), one in `test/test_datatest.py` asked the test writer
+  twice while four groups ran at once and the computer slept, and passed 3 of 3 times alone. No model was used.
+- Known issues:
+  - Leaving a form without saving gives no warning. A choice from another list offers at most 1,000 rows.
+  - The page uses the site's own sign-in, so opening it in the preview also signs that browser in on the site.
+  - The preview's made-up admin account must not move to the live database: part 5.
+  - Not tried: a real Supabase project, and how well a real model follows the new instructions (part 7).
+
+## 2027-01-01: a database behind every preview, part 2 of the data plan (branch `feat/memory`)
+
+- Only for sites of the new kind (`content`, still off; see part 1 below). Other sites keep working as before, apart from the last point.
+- FORGE's own browser tests, the Builder's look at the site and the Judge's pictures use a test database with the starting rows (`site_running` in `lib/backend/testdb.py`).
+- After a good build FORGE makes the preview's database, or adds only the new files to it (`lib/backend/previews.py`, B-049). Orders and accounts made in the preview stay.
+  It starts at the first visit (about 3 seconds) and stops after 15 minutes without one (`BUILDER_PREVIEW_IDLE_MINUTES`). It is deleted with the project.
+- Limits of a preview: 1,000 rows in a table, 1,000 accounts, 1 MB in one request, 10 seconds for one query.
+- Publishing waits until the database is live. "Go back to this version" leaves the database files as they are.
+- For all sites: going back to an earlier version no longer removes `.env.local`, which cut the site off from its live database. A test database starts about 1 second faster.
+- Checks: `test/test_previews.py` (7 tests; one builds a real site and orders in a real browser, and finds the order in the database). All 452 server tests pass. No model was used, so this part cost nothing.
+- Known issues:
+  - New tables that do not fit the rows in a preview (a new required column without a value) are refused. The chat says so, and a next change has to repair it.
+  - The studio's database card and the guide still say that a site saves nothing before it is live: part 5.
+  - When FORGE is killed instead of stopped, a PostgREST program of an open preview can stay behind.
+  - Sites that run in Docker cannot use a test database yet, so they cannot be tested in this new way.
+
+## 2027-01-01: starting rows and admin rules, part 1 of the data plan (branch `feat/memory`)
+
+- The admin link: the Planner and the Builder now put an admin page at `/admin` without a link to it on the site, and add a button when the owner asks for one.
+  The Reviewer no longer sees the missing link as a fault (B-048). This is on for every build.
+- The rest is behind `content` in `lib/models/config.py`, off until `plans/data-plan.md` is finished (B-047). When it is on, for a new site with data:
+  - a program decides from the access matrix which tables start with rows, and sends the plan back when such a table needs a person's id;
+  - the Builder writes those rows in `supabase/content/`. The check finds a missing row, rows in a table for visitors, accounts, and SQL that is not about rows;
+  - FORGE writes the admin migration itself (`lib/backend/admin.py`), and the access checks also act as an admin;
+  - a data test can no longer add rows that the site itself should have.
+- Repaired on the way, for all sites: in a table without an owner column, the access check used "None" as the user's id. Deleting a row that other rows use
+  counted as "could not check"; the rules do allow it, so it now counts as allowed.
+- Checks: 445 server tests pass, 14 of them new (`test/test_content.py`). Real model: four plans (burger shop, dog salon, habit tracker, yoga studio) chose the
+  right tables, and for two of them the database was written and passed on the first check. Cost: about $0.01.
+- Known issues:
+  - Pages, the preview and going live do not use the rows yet: parts 2 to 5 of the plan.
+  - A right that is taken away from admins later is reported by the check, but FORGE does not remove it by itself.
+  - Starting rows with dates (a class timetable) are counted from the day they are added, so they get old.
+  - The admin link habit was not tried in a full build with the real model.
+
 ## 2026-12-30: FORGE tries everything a site does with its data in a test database (branch `feat/memory`)
 
 - Before, nothing checked whether a site's data was really saved. Now the running site is used in a real browser with a throwaway database, through

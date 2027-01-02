@@ -4,7 +4,8 @@
 
     start / finish      the approval round trip; `finish` saves the access
     status              which migrations are live and which wait for the owner's approval
-    go_live             create the project if there is none, set it up, send the waiting migrations
+    go_live             create the project if there is none, set it up, send the waiting migrations and rows
+    set_admin           the owner's login for the site's admin page
     disconnect          give the access back to Supabase and forget it
     overview            the state of a site's database, in the owner's Supabase or the team's
 
@@ -21,19 +22,24 @@ import re
 import secrets
 import threading
 import time
+import uuid
 from urllib.parse import urlencode
 
 import httpx
+import psycopg
 from cryptography.fernet import Fernet, InvalidToken
+from psycopg import sql
 
 from lib import db, settings
-from lib.backend import hosted
+from lib.backend import admin, hosted, previews, provider
+from lib.backend.access_matrix import can_move, filled, has_content
 
 API = "https://api.supabase.com"
 APPROVAL_MINUTES = 10
 READY_SECONDS, READY_PAUSE = 180, 3               # how long to wait for a new project to start
 _REF = re.compile(r"[a-z]{20}")
 _KEY = re.compile(r"sb_publishable_[A-Za-z0-9_-]+")
+STARTING = "starting_rows.sql"                    # the content as it was in the preview when the site went live
 _AGAIN = "Your Supabase connection has ended. Connect Supabase again."
 
 _started: dict[str, dict] = {}                    # state -> who started an approval, for which site
@@ -185,6 +191,32 @@ def waiting(root, applied: list[str]) -> list[dict]:
     return [{"name": p.name, "sql": p.read_text(encoding="utf-8")} for p in sorted(folder.glob("*.sql")) if p.name not in applied]
 
 
+def _into_empty(root) -> str:
+    """All content files as one change for a database that is live already. Its owner may have filled these tables by hand: then it does nothing."""
+    files = [p.read_text(encoding="utf-8").strip() for p in sorted((root / "supabase" / "content").glob("*.sql"))]
+    if not files:
+        return ""
+    text, tables = "\n\n".join(files), filled(root)
+    full = " OR ".join(f'EXISTS (SELECT 1 FROM public."{t}")' for t in tables)
+    return (f"-- Only if these tables are still empty: {', '.join(tables)}. If one of them has rows, nothing is added.\n"
+            f"DO $forge$ BEGIN IF NOT ({full}) THEN EXECUTE $rows$\n{text}\n$rows$; END IF; END $forge$;\n")
+
+
+def _rows_waiting(root, project_id: str, applied: list[str], row: dict | None) -> list[dict]:
+    """The content that is not live yet. Going live the first time it is what the preview has now, in one piece; later it is each new file."""
+    if previews.uses(project_id) and STARTING not in applied:
+        try:
+            text, counts = previews.starting_rows(project_id)
+        except provider.BackendError as error:
+            raise ConnectError(str(error)) from None
+        return [{"name": STARTING, "sql": text, "rows": counts}] if text else []
+    if row and STARTING not in applied and (old := _into_empty(root)):      # live since before the site had content files
+        return [{"name": STARTING, "sql": old}]
+    done = json.loads(row["covered"]) if row else []
+    files = [p for p in sorted((root / "supabase" / "content").glob("*.sql")) if p.name not in done]
+    return [{"name": name, "sql": p.read_text(encoding="utf-8")} for p in files if (name := f"{p.stem}_content.sql") not in applied]
+
+
 def approval_of(pending: list[dict]) -> str:
     """Names exactly this SQL, so an approval can never cover something the owner was not shown."""
     return hashlib.sha256(json.dumps(pending, sort_keys=True).encode()).hexdigest()
@@ -210,9 +242,11 @@ def _applied(user_id: str, ref: str, wait: float) -> list[str]:
 def status(root, project_id: str, user_id: str, wait: float = 90) -> dict:
     row = site(project_id)
     applied = _applied(user_id, row["ref"], wait) if row and row["configured"] else []
-    pending = waiting(root, applied)
+    pending, moved = waiting(root, applied), STARTING in applied
+    if has_content(root):                         # rows after the tables of the same second, as in the tests
+        pending = sorted(pending + _rows_waiting(root, project_id, applied, row), key=lambda p: (p["name"][:14], p["name"].endswith("_content.sql"), p["name"]))
     applied = [p.name for p in sorted((root / "supabase" / "migrations").glob("*.sql")) if p.name in applied]
-    return {"applied": applied, "pending": pending, "approval": approval_of(pending)}
+    return {"applied": applied, "pending": pending, "approval": approval_of(pending), "moved": moved}
 
 
 def _create(user_id: str, project_id: str) -> str:
@@ -283,9 +317,15 @@ def go_live(root, project_id: str, user_id: str, approval: str, address: str) ->
         now = status(root, project_id, user_id)
         if approval != now["approval"]:
             raise ConnectError("Nothing was sent: the database changes are not the ones you were shown. Reload the page and look again.")
+        rows = next((change["sql"] for change in now["pending"] if change["name"] == STARTING), "")
+        if rows and (why := provider.rows_fit(root, project_id, rows)):
+            raise ConnectError(f"Nothing was sent: the preview's rows do not fit in a new database. {why}")
         ref = (site(project_id) or {}).get("ref") or _create(user_id, project_id)
         if not site(project_id)["configured"]:
             _configure(user_id, project_id, ref, address)
+        if not now["moved"]:      # written down before sending: an answer that gets lost must not send the rows twice
+            db.run("UPDATE supabase_sites SET covered = ? WHERE project_id = ?",
+                   json.dumps([p.name for p in (root / "supabase" / "content").glob("*.sql")]), project_id)
         done = []
         for change in now["pending"]:
             reply = _call(user_id, "POST", f"/v1/projects/{ref}/database/migrations",
@@ -311,6 +351,76 @@ def set_address(user_id: str, project_id: str, address: str) -> bool:
         return False
 
 
+# ---------------------------------------------------------------- the login for the admin page
+def login_state(project_id: str) -> str:
+    """"" when the site has no admin page, "needed" until its owner has a login for the live one, then "set"."""
+    root = settings.PROJECTS / project_id
+    if not (has_content(root) and admin.has_page(root)):
+        return ""
+    return "set" if (site(project_id) or {}).get("admin") else "needed"
+
+
+def login_problem(email: str, password: str) -> str:
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return "Type your email address for the admin panel."
+    if len(password) < 8 or len(password.encode()) > 72:         # 72 bytes: Supabase takes no more
+        return "The password for the admin panel needs 8 to 72 characters."
+    return ""
+
+
+def _query(user_id: str, ref: str, query: str) -> None:
+    """One SQL call that Supabase does not keep in the site's history, as it does with migrations."""
+    if not _call(user_id, "POST", f"/v1/projects/{ref}/database/query", json={"query": query}).is_success:
+        raise ConnectError("Supabase did not save the admin login. Try again.")
+
+
+def set_admin(user_id: str, project_id: str, email: str, password: str) -> None:
+    """Make this login the one admin of the live site. It is an account like any other, made with the site's own sign-up; what makes it an admin is its id
+    on a list that only the owner of the Supabase project can write. The password goes to Supabase and is kept nowhere here."""
+    row = site(project_id)
+    if not row or not row["configured"]:
+        raise ConnectError("Put the database live first.")
+    if problem := login_problem(email, password):
+        raise ConnectError(problem)
+    who = {"email": email, "password": password}
+
+    def ask(path: str, body: dict, token: str = ""):
+        try:
+            reply = httpx.post(f"https://{row['ref']}.supabase.co{path}", json=body, timeout=30,
+                               headers={"apikey": row["key"], **({"Authorization": f"Bearer {token}"} if token else {})})
+            return reply.json()
+        except (httpx.HTTPError, ValueError):
+            raise ConnectError("The site's database did not answer. Try again in a minute.") from None
+
+    def sign_in() -> dict:
+        return ask("/auth/v1/token?grant_type=password", who)
+
+    found = ask("/auth/v1/signup", who)
+    if not found.get("access_token"):
+        known = found.get("error_code") in ("user_already_exists", "email_exists")
+        why = "" if known else found.get("msg") or "Supabase wants this address confirmed first: open the link in its email, then press the button again."
+        found = sign_in()
+        if known and not found.get("access_token"):            # a forgotten password: only for somebody who is an admin already
+            try:
+                secret = previews.hashed(project_id, password)
+            except psycopg.Error:
+                raise ConnectError("FORGE's own database did not answer. Try again in a minute.") from None
+            _query(user_id, row["ref"], sql.SQL("UPDATE auth.users SET encrypted_password = {} WHERE lower(email) = lower({}) AND id IN (SELECT user_id FROM "
+                                                "private.site_admins)").format(sql.Literal(secret), sql.Literal(email)).as_string(None))
+            found = sign_in()
+        if not found.get("access_token"):
+            raise ConnectError(why or "Somebody has an account on your site with this email address and another password. Use that password, or another address.")
+    person = uuid.UUID(found["user"]["id"])
+    _query(user_id, row["ref"], f"INSERT INTO private.site_admins (user_id) VALUES ('{person}') ON CONFLICT DO NOTHING; "
+                                f"DELETE FROM private.site_admins WHERE user_id <> '{person}'")
+    for _ in range(5):                            # Supabase's API may need a moment to know new tables and functions
+        if ask("/rest/v1/rpc/am_i_admin", {}, sign_in().get("access_token") or "none") is True:
+            db.run("UPDATE supabase_sites SET admin = 1 WHERE project_id = ?", project_id)
+            return
+        time.sleep(READY_PAUSE)
+    raise ConnectError("The account was made, but it cannot open the admin panel yet. Try again in a minute.")
+
+
 # ---------------------------------------------------------------- what the studio and the chat show
 def missing(project_id: str, user_id: str) -> str:
     """Whether the studio offers "Connect Supabase" for this site: "first", "again" when its pages use a live database already, or "". Asks nobody."""
@@ -327,7 +437,8 @@ def overview(project_id: str, user: dict, wait: float = 90) -> dict:
     root = settings.PROJECTS / project_id
     names = sorted(p.name for p in (root / "supabase" / "migrations").glob("*.sql")) if root.is_dir() else []
     view = {"has_database": bool(names), "rules": [], "migrations": names, "can_push": False, "applied": [],
-            "pending": [], "problem": "", "connected": (root / ".env.local").is_file(), "sql": [], "approval": "",
+            "pending": [], "problem": "", "connected": (root / ".env.local").is_file(), "sql": [], "approval": "", "admin": previews.has_admin(project_id),
+            "login": login_state(project_id), "can_move": can_move(root), "trial": previews.uses(project_id),
             "supabase": {"available": available(), "linked": linked(user["id"]), "dashboard": ""}}
     if not names:
         return view
@@ -349,6 +460,9 @@ def overview(project_id: str, user: dict, wait: float = 90) -> dict:
             view["supabase"]["linked"] = linked(user["id"])      # Supabase may have ended it just now
     elif own:
         view["problem"] = "The site keeps working, but FORGE is no longer connected to its Supabase project."
+    elif has_content(root):                               # the team's project has no place for an owner's login
+        if not available():
+            view["problem"] = "This site's database goes into its owner's own Supabase account, and connecting one is not set up on this server."
     elif not user["is_team"]:
         if not available():
             view["problem"] = "Only team members can put a database live. Until then the site shows its pages without saved data."

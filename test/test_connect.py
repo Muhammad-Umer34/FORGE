@@ -194,7 +194,7 @@ def test_access_is_renewed_and_the_new_refresh_token_is_kept(studio, supabase, s
         assert supabase.refresh == expected
     supabase.refresh = supabase.access = "taken back"              # the owner removed FORGE in Supabase
     db.run("UPDATE supabase_sites SET configured = 1")
-    db.run("INSERT INTO supabase_sites VALUES (?,?,?,1)", site, REF, "k")
+    db.run("INSERT INTO supabase_sites (project_id, ref, key, configured) VALUES (?,?,?,1)", site, REF, "k")
     ended = card(studio, site)
     assert "Connect Supabase again" in ended["problem"] and not ended["supabase"]["linked"] and not ended["can_push"]
     assert push(studio, site, "").status_code == 409

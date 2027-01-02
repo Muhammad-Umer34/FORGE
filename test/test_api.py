@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from lib import db, settings
 from lib.api import app as api
 from lib.api import preview
+from lib.backend import testdb
 from lib.auth import accounts as auth
 from lib.queue import worker
 from lib.orchestrator import pipeline as flow
@@ -37,7 +38,7 @@ def studio(tmp_path, monkeypatch):
             return type("R", (), {"ok": True, "seconds": 0.1})()
         def stop(self): pass
         def head(self): return f"v{len(restored)}"
-        def restore(self, sha, message): restored.append(sha)
+        def restore(self, sha, message, keep=()): restored.append(sha)
 
     def questions(state, ctx):
         asked = [{"text": "Which pages?", "options": ["Home", "Menu"]}] if ctx.config.agents.questions else []
@@ -327,6 +328,12 @@ def test_quick_mode_uses_the_router_only_once_a_site_exists(monkeypatch):
     body = RunBody(message="Which pages does my site have?", mode="quick")
     assert _config(body, has_site=True).agents.router and not _config(body, has_site=False).agents.router
     assert not _config(body, has_site=True).agents.planner
+
+
+@pytest.mark.parametrize("missing", ["", "PostgREST is not on this computer"])
+def test_sites_start_with_rows_only_where_the_preview_can_show_them(monkeypatch, missing):
+    monkeypatch.setattr(testdb, "problem", lambda: missing)
+    assert api._config(api.RunBody(message="A menu")).content is not bool(missing)
 
 
 def test_quick_build_switched_off_sends_everything_to_the_full_team(studio, monkeypatch):

@@ -1,4 +1,4 @@
-import type { Activity, CostRow, Health, NewRun, Project, Run, SiteDatabase, User } from "./types";
+import type { Activity, AdminLogin, CostRow, Health, NewRun, Project, Run, SiteDatabase, User } from "./types";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
@@ -88,11 +88,16 @@ export const api = {
     request<{ path: string; content: string }>(`/api/projects/${enc(id)}/file?path=${enc(path)}`),
   imageUrl: (id: string, path: string) => `${API_URL}/api/projects/${enc(id)}/image?path=${enc(path)}`,
   zipUrl: (id: string) => `${API_URL}/api/projects/${enc(id)}/zip`,
+  moveContent: (id: string) => request<Run>(`/api/projects/${enc(id)}/database/move`, "POST"),
   database: (id: string) => request<SiteDatabase>(`/api/projects/${enc(id)}/database`),
-  pushDatabase: (id: string, approval: string) =>
-    request<SiteDatabase>(`/api/projects/${enc(id)}/database/push`, "POST", { approval }),
+  pushDatabase: (id: string, approval: string, login?: AdminLogin) =>
+    request<SiteDatabase>(`/api/projects/${enc(id)}/database/push`, "POST", { approval, ...login }),
+  setAdminLogin: (id: string, login: AdminLogin) =>
+    request<SiteDatabase>(`/api/projects/${enc(id)}/database/admin`, "POST", login),
   connectSupabaseUrl: (id: string) => `${API_URL}/api/supabase/connect?project_id=${enc(id)}`,
   disconnectSupabase: () => request<unknown>("/api/supabase/disconnect", "POST"),
+  /** A link to the admin panel of the site's preview. It works once, for two minutes. */
+  openAdmin: (id: string) => request<{ url: string }>(`/api/projects/${enc(id)}/admin`, "POST"),
   publish: (id: string) => request<{ published_url: string }>(`/api/projects/${enc(id)}/publish`, "POST"),
 
   run: (id: string) => request<Run>(`/api/runs/${enc(id)}`),

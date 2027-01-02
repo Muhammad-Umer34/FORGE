@@ -81,7 +81,7 @@ class RunLog:
                      role={"judge": "qa"}.get(call.task, call.task),
                      **{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in row.items()
                         if k in ("task", "provider", "model", "model_used", "attempt", "is_fallback", "input_tokens",
-                                 "output_tokens", "cached_tokens", "reasoning_tokens", "cost_usd", "cost_source",
+                                 "output_tokens", "cached_tokens", "cache_write_tokens", "reasoning_tokens", "cost_usd", "cost_source",
                                  "status", "error", "latency_ms")})
             if outer:
                 outer(call)

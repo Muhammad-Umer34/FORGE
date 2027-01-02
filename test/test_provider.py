@@ -84,9 +84,9 @@ def test_check_project_reads_the_site_folder(tmp_path):
     (tmp_path / "spec").mkdir()
     (tmp_path / "spec" / "access-matrix.yaml").write_text("tables:\n  - table: notes\n    owner: {select: allow, insert: allow, update: allow, delete: allow}\n", encoding="utf-8")
     (tmp_path / "spec" / "data-model.json").write_text(MODEL.model_dump_json(), encoding="utf-8")
-    problems, access, types = provider.check_project(tmp_path, "test_folder")
-    assert "notes: {" in types and "owner_id: string" in types
-    assert problems == [] and access == ["notes: another signed-in user could read rows they do not own (expected deny)"]
+    found = provider.check_project(tmp_path, "test_folder")
+    assert "notes: {" in found.types and "owner_id: string" in found.types
+    assert found.problems == [] and found.admin == [] and found.rows == {} and found.access == ["notes: another signed-in user could read rows they do not own (expected deny)"]
 
 
 def test_types_are_written_the_way_supabase_writes_them():

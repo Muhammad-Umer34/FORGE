@@ -49,7 +49,7 @@ export type Run = {
   failure: string;
   result: RunResult | null;
   /** What an answer named and the owner can use: shown as buttons under the newest answer. */
-  buttons: ("connect_supabase" | "open_details" | "open_preview" | "open_code" | "download")[];
+  buttons: ("connect_supabase" | "open_details" | "open_preview" | "open_code" | "open_admin" | "download")[];
   requests: number;
   tokens: number;
   cost_usd: number;
@@ -84,6 +84,8 @@ export type Project = {
   last_status: RunStatus | "";
   /** Only on the site's own page. "first": the site saves data and has no database yet. "again": the connection to Supabase ended. */
   connect?: "" | "first" | "again";
+  /** Only on the site's own page: its preview has an admin panel that opens without a password. */
+  admin?: boolean;
 };
 
 export type User = {
@@ -123,8 +125,16 @@ export type SiteDatabase = {
   problem: string;
   /** The site's pages talk to the live database. */
   connected: boolean;
-  /** The exact SQL that waits for approval. Only for an owner who connected their own Supabase. */
-  sql: { name: string; sql: string }[];
+  /** The preview saves in a trial database on this server, because the site is not live yet. */
+  trial: boolean;
+  /** The site is from before its content was kept in the database, and can be changed to that. */
+  can_move: boolean;
+  /** The owner's login for the live admin page. Empty: the site has no such page. */
+  login: "" | "needed" | "set";
+  /** Only right after going live: why the login could not be made. */
+  login_problem?: string;
+  /** The exact SQL that waits for approval. Only for an owner who connected their own Supabase. `rows`: how many go in each table. */
+  sql: { name: string; sql: string; rows?: Record<string, number> }[];
   /** Sent back with the approval, so only the SQL shown here can go live. */
   approval: string;
   supabase: {
@@ -135,6 +145,8 @@ export type SiteDatabase = {
     dashboard: string;
   };
 };
+
+export type AdminLogin = { email: string; password: string };
 
 export type CostRow = {
   role: string;

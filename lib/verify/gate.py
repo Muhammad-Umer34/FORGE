@@ -7,7 +7,8 @@ Ladder, stopping at the first step that fails:
 2. safety: React patterns that compile but break at runtime, and unsafe HTML (safety_scan.mjs);
 3. typecheck: `tsc --noEmit`;
 4. build: `vite build`.
-Between 2 and 3: secrets, photos (each one exists, and stock photos are credited), and for a site with data its database.
+Between 2 and 3: secrets, photos (each one exists, and stock photos are credited), and for a site with data its database,
+and no copies of its rows in the code.
 """
 import json
 import re
@@ -17,8 +18,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from lib import settings
-from lib.backend import secret_scan, sql_safety
+from lib.backend import admin, secret_scan, sql_safety
 from lib.sandbox.sandbox import IMAGES, TEMPLATE, Sandbox
+from lib.verify import copies
 
 SCAN = Path(__file__).with_name("safety_scan.mjs")
 MAX_INSTALLS = 5
@@ -135,6 +137,7 @@ def _site_code(sandbox: Sandbox) -> dict[str, str]:
 
 
 MIGRATIONS = "supabase/migrations/"
+CONTENT = "supabase/content/"
 
 
 def secret_issues(sandbox: Sandbox) -> list[Issue]:
@@ -222,17 +225,28 @@ def _read(sandbox: Sandbox, rel: str) -> str:
         return ""
 
 
+def _sql_files(sandbox: Sandbox, folder: str) -> tuple[dict[str, str], list[Issue]]:
+    """The .sql files of a folder, and an issue for each one that was saved before and is not the same now."""
+    now = {rel[len(folder):]: sandbox.read_file(rel) for rel in sandbox.list_files() if rel.startswith(folder) and rel.endswith(".sql")}
+    before = {}
+    for rel in sandbox.git("ls-tree", "-r", "--name-only", "HEAD", folder).output.splitlines():
+        if rel.strip().endswith(".sql"):
+            before[rel.strip()[len(folder):]] = sandbox.git("show", f"HEAD:{rel.strip()}").output
+    return now, [Issue(folder + name, 0, 0, "this file was already saved and must not be edited or deleted: "
+                       "put the change in a new file in the same folder", "MIGRATION")
+                 for name in sql_safety.changed_old_migrations(before, now)]
+
+
+def content_issues(sandbox: Sandbox) -> list[Issue]:
+    """The files with the rows a site starts with: rows only, and old ones never edited."""
+    now, issues = _sql_files(sandbox, CONTENT)
+    return issues + [Issue(CONTENT + name, 0, 0, problem, "CONTENT") for name, text in now.items()
+                     for problem in sql_safety.content_rule_problems(name, text)]
+
+
 def migration_issues(sandbox: Sandbox) -> list[Issue]:
     """The SQL migrations follow the rules: named and written safely, nothing destructive, old ones never edited."""
-    now = {rel[len(MIGRATIONS):]: sandbox.read_file(rel) for rel in sandbox.list_files()
-           if rel.startswith(MIGRATIONS) and rel.endswith(".sql")}
-    before = {}
-    for rel in sandbox.git("ls-tree", "-r", "--name-only", "HEAD", MIGRATIONS).output.splitlines():
-        if rel.strip().endswith(".sql"):
-            before[rel.strip()[len(MIGRATIONS):]] = sandbox.git("show", f"HEAD:{rel.strip()}").output
-    issues = [Issue(MIGRATIONS + name, 0, 0, "this migration was already saved and must not be edited or deleted: "
-                    "put the change in a new migration file", "MIGRATION")
-              for name in sql_safety.changed_old_migrations(before, now)]
+    now, issues = _sql_files(sandbox, MIGRATIONS)
     visitors = _visitor_rights(sandbox)
     for name, sql in now.items():
         issues += [Issue(MIGRATIONS + name, 0, 0, problem, "MIGRATION") for problem in sql_safety.migration_rule_problems(name, sql)]
@@ -286,9 +300,10 @@ def run_gate(sandbox: Sandbox, typecheck_timeout: float = 180, build_timeout: fl
     if found:
         return result
 
+    admin.write(sandbox)
     for name, found in (("secrets", secret_issues(sandbox)), ("photos", photo_issues(sandbox)),
                         ("other site's name", copied_name_issues(sandbox)),
-                        ("migrations", migration_issues(sandbox))):
+                        ("migrations", migration_issues(sandbox)), ("content", content_issues(sandbox))):
         if found or name == "secrets":
             result.steps.append(Step(name, not found, 0.0, found))
         if found:
@@ -296,15 +311,23 @@ def run_gate(sandbox: Sandbox, typecheck_timeout: float = 180, build_timeout: fl
 
     if settings.CHECK_DB_URL and any(rel.startswith(MIGRATIONS) and rel.endswith(".sql") for rel in sandbox.list_files()):
         from lib.backend import provider           # Phase 2 gate row: the migrations on a real Postgres, then the live checks
+        copied: list[Issue] = []
         try:
             checked = provider.check_project(sandbox.root, sandbox.project_id)
             found = [Issue(MIGRATIONS, 0, 0, line, "DATABASE") for line in checked.problems]
             if checked.types and not found and _read(sandbox, provider.TYPES_FILE) != checked.types:
                 sandbox.write_file(provider.TYPES_FILE, checked.types)      # the type check below reads it
+            if not found:
+                admin.write_page(sandbox, checked.admin)
+                copied = [Issue(rel, line, 0, f"{what}: these rows are in the database, and this is a second copy. It stays as it is when the owner changes "
+                                "them. Delete it and show what the database gives, also for options to choose from", "COPY")
+                          for rel, line, what in copies.in_code(sandbox, checked.rows)]
         except Exception as error:
             found = [Issue(MIGRATIONS, 0, 0, f"the database checks could not run: {str(error)[:200]}", "DATABASE")]
         result.steps.append(Step("database", not found, 0.0, found))
-        if found:
+        if not found and copied:
+            result.steps.append(Step("copies", False, 0.0, copied))
+        if found or copied:
             return result
 
     for name, command, parser, timeout in (("typecheck", ["npm", "run", "typecheck"], parse_tsc, typecheck_timeout),
